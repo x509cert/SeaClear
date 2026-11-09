@@ -34,7 +34,8 @@ public static class ColorProcessor
     {
         if (settings.Strength == 0 && settings.Warmth == 0 && settings.Tint == 0 && settings.Exposure == 0
             && settings.Contrast == 0 && settings.Saturation == 0 && settings.Dehaze == 0
-            && settings.RedGain == 1 && settings.GreenGain == 1 && settings.BlueGain == 1)
+            && settings.RedGain == 1 && settings.GreenGain == 1 && settings.BlueGain == 1
+            && settings.RedLuminosity == 0 && settings.GreenLuminosity == 0 && settings.BlueLuminosity == 0)
         {
             source.AsSpan().CopyTo(destination);
             cancellationToken.ThrowIfCancellationRequested();
@@ -73,6 +74,7 @@ public static class ColorProcessor
     {
         private readonly double redGain, greenGain, blueGain, exposure, contrast, saturation, haze;
         private readonly double redChannel, greenChannel, blueChannel;
+        private readonly double redLuminosity, greenLuminosity, blueLuminosity;
 
         internal Transform(CorrectionSettings settings)
         {
@@ -89,6 +91,9 @@ public static class ColorProcessor
             redChannel = settings.RedGain;
             greenChannel = settings.GreenGain;
             blueChannel = settings.BlueGain;
+            redLuminosity = settings.RedLuminosity;
+            greenLuminosity = settings.GreenLuminosity;
+            blueLuminosity = settings.BlueLuminosity;
         }
 
         internal void ProcessRow(ReadOnlySpan<byte> source, Span<byte> result, CancellationToken token)
@@ -150,9 +155,9 @@ public static class ColorProcessor
             r = luma + (r - luma) * saturation;
             g = luma + (g - luma) * saturation;
             b = luma + (b - luma) * saturation;
-            result[2] = SrgbEncoding.Encode(Grade(r, exposure, contrast) * redChannel);
-            result[1] = SrgbEncoding.Encode(Grade(g, exposure, contrast) * greenChannel);
-            result[0] = SrgbEncoding.Encode(Grade(b, exposure, contrast) * blueChannel);
+            result[2] = SrgbEncoding.Encode(Grade(r, exposure, contrast) * redChannel + redLuminosity);
+            result[1] = SrgbEncoding.Encode(Grade(g, exposure, contrast) * greenChannel + greenLuminosity);
+            result[0] = SrgbEncoding.Encode(Grade(b, exposure, contrast) * blueChannel + blueLuminosity);
             result[3] = source[3];
         }
 
@@ -177,9 +182,9 @@ public static class ColorProcessor
             b = Vector128.Max(Vector128<double>.Zero, (b - Vector128.Create(haze * 0.22)) / divisor);
             var luma = LumaVector(r, g, b);
             var saturationVector = Vector128.Create(saturation);
-            r = GradeVector(luma + (r - luma) * saturationVector) * Vector128.Create(redChannel);
-            g = GradeVector(luma + (g - luma) * saturationVector) * Vector128.Create(greenChannel);
-            b = GradeVector(luma + (b - luma) * saturationVector) * Vector128.Create(blueChannel);
+            r = GradeVector(luma + (r - luma) * saturationVector) * Vector128.Create(redChannel) + Vector128.Create(redLuminosity);
+            g = GradeVector(luma + (g - luma) * saturationVector) * Vector128.Create(greenChannel) + Vector128.Create(greenLuminosity);
+            b = GradeVector(luma + (b - luma) * saturationVector) * Vector128.Create(blueChannel) + Vector128.Create(blueLuminosity);
             result[2] = SrgbEncoding.Encode(r.GetElement(0));
             result[1] = SrgbEncoding.Encode(g.GetElement(0));
             result[0] = SrgbEncoding.Encode(b.GetElement(0));

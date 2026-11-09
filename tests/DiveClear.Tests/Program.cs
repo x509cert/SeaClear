@@ -282,6 +282,40 @@ internal static class Program
             Check(Enumerable.Range(0, input.Length).All(i => i % 4 == 1 ? after[i] == 0 : before[i] == after[i]),
                 "Grading renormalized a channel gain or prevented zero from removing a channel.");
         });
+        Test("RGB luminosity independently lifts and lowers channels without changing source or alpha", () =>
+        {
+            byte[] input = Enumerable.Range(0, 256)
+                .SelectMany(i => new byte[] { (byte)i, (byte)(255 - i), (byte)((i * 3) % 256), (byte)i }).ToArray();
+            byte[] original = (byte[])input.Clone();
+            for (int channel = 0; channel < 3; channel++)
+                foreach (double offset in new[] { -1, -0.1, 0.1, 1.0 })
+                {
+                    var settings = channel switch
+                    {
+                        0 => CorrectionSettings.Neutral with { RedLuminosity = offset },
+                        1 => CorrectionSettings.Neutral with { GreenLuminosity = offset },
+                        _ => CorrectionSettings.Neutral with { BlueLuminosity = offset }
+                    };
+                    byte[] output = ColorProcessor.Process(input, 256, 1, settings);
+                    for (int i = 0; i < input.Length; i++)
+                        Check(i % 4 != 2 - channel ? output[i] == input[i]
+                            : offset < 0 ? output[i] <= input[i] : output[i] >= input[i],
+                            "Luminosity changed another channel, alpha, or brightness in the wrong direction.");
+                }
+            Check(input.SequenceEqual(original), "Luminosity modified the source.");
+            Check(ColorProcessor.Process([0, 0, 0, 37, 255, 255, 255, 198], 2, 1,
+                CorrectionSettings.Neutral with { RedLuminosity = 0.25, GreenLuminosity = -1, BlueLuminosity = 1 })
+                .SequenceEqual(new byte[] { 255, 0, 137, 37, 255, 0, 255, 198 }),
+                "Luminosity did not lift black in linear light or clamp its endpoints.");
+            Check(ColorProcessor.Process([0, 0, 0, 37], 1, 1,
+                CorrectionSettings.Neutral with { RedGain = 0, RedLuminosity = 0.25 })
+                .SequenceEqual(new byte[] { 0, 0, 137, 37 }), "Luminosity was applied before gain.");
+            var graded = new CorrectionSettings { Exposure = 1, Contrast = -0.5, Saturation = 0.7 };
+            byte[] before = ColorProcessor.Process(input, 256, 1, graded);
+            byte[] after = ColorProcessor.Process(input, 256, 1, graded with { GreenLuminosity = -1 });
+            Check(Enumerable.Range(0, input.Length).All(i => i % 4 == 1 ? after[i] <= before[i] : before[i] == after[i]),
+                "Grading renormalized a channel luminosity adjustment.");
+        });
         Test("All slider extremes produce valid pixels", () =>
         {
             var input = new byte[4000];
@@ -301,7 +335,10 @@ internal static class Program
                     Dehaze = 0.5,
                     RedGain = sign < 0 ? 0 : 2,
                     GreenGain = sign < 0 ? 2 : 0,
-                    BlueGain = sign < 0 ? 0 : 2
+                    BlueGain = sign < 0 ? 0 : 2,
+                    RedLuminosity = sign,
+                    GreenLuminosity = -sign,
+                    BlueLuminosity = sign
                 });
                 Check(output.Length == input.Length, "Output has wrong size.");
                 for (int i = 3; i < input.Length; i += 4)
@@ -321,6 +358,12 @@ internal static class Program
                     new() { RedGain = gain }, new() { GreenGain = gain }, new() { BlueGain = gain }
                 })
                     Throws<ArgumentOutOfRangeException>(() => settings.Validate());
+            foreach (double luminosity in new[] { double.NaN, double.NegativeInfinity, double.PositiveInfinity, -1.01, 1.01 })
+                foreach (var settings in new CorrectionSettings[]
+                {
+                    new() { RedLuminosity = luminosity }, new() { GreenLuminosity = luminosity }, new() { BlueLuminosity = luminosity }
+                })
+                    Throws<ArgumentOutOfRangeException>(() => settings.Validate());
         });
         Test("Processing observes cancellation", () =>
         {
@@ -336,7 +379,8 @@ internal static class Program
                 new(), CorrectionSettings.Neutral,
                 new() { Warmth = 1, Tint = -1, Exposure = 3, Contrast = 1, Saturation = 1, Dehaze = 0.5 },
                 new() { Water = WaterType.Green, Warmth = -1, Tint = 1, Exposure = -3, Contrast = -1, Saturation = -1 },
-                CorrectionSettings.Neutral with { RedGain = 0, GreenGain = 2, BlueGain = 0.5 }
+                CorrectionSettings.Neutral with { RedGain = 0, GreenGain = 2, BlueGain = 0.5 },
+                CorrectionSettings.Neutral with { RedLuminosity = 1, GreenLuminosity = -1, BlueLuminosity = 0.02 }
             };
             for (int i = 0; i < 6; i++)
                 settings.Add(new()
@@ -354,7 +398,10 @@ internal static class Program
                     Dehaze = random.NextDouble() * 0.5,
                     RedGain = random.NextDouble() * 2,
                     GreenGain = random.NextDouble() * 2,
-                    BlueGain = random.NextDouble() * 2
+                    BlueGain = random.NextDouble() * 2,
+                    RedLuminosity = random.NextDouble() * 0.4 - 0.2,
+                    GreenLuminosity = random.NextDouble() * 0.4 - 0.2,
+                    BlueLuminosity = random.NextDouble() * 0.4 - 0.2
                 });
             foreach (int width in new[] { 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 4095, 4096, 4097 })
                 foreach (int height in new[] { 1, 3 })
@@ -642,17 +689,24 @@ internal static class Program
             var original = PhotoService.Load(source, preview: false);
             Check(frame.Pixels[2] > original.Pixels[2], "JPEG export did not apply warm correction.");
         });
-        Test("Lossless photo export applies independent RGB gains", () =>
+        Test("Lossless photo export applies independent RGB gains and luminosity", () =>
         {
             string source = Path.Combine(TemporaryDirectory, "source.png");
             string output = Path.Combine(TemporaryDirectory, "rgb-gains.png");
-            var settings = CorrectionSettings.Neutral with { RedGain = 1.5, GreenGain = 0.5, BlueGain = 0 };
+            var settings = CorrectionSettings.Neutral with
+            {
+                RedGain = 1.5,
+                GreenGain = 0.5,
+                BlueGain = 0,
+                RedLuminosity = 0.05,
+                GreenLuminosity = -0.02
+            };
             var frame = PhotoService.Load(source, false);
             PhotoService.Export(source, output, settings);
             var actual = PhotoService.Load(output, false);
             Check(actual.Pixels.SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings))
                 && Enumerable.Range(0, actual.Pixels.Length / 4).All(i => actual.Pixels[i * 4] == 0),
-                "Photo export ignored the RGB gains.");
+                "Photo export ignored the RGB gains or luminosity.");
         });
         Test("Tagged sRGB photos decode consistently and export a color profile", () =>
         {
@@ -999,16 +1053,30 @@ internal static class Program
             await TestAsync("RGB controls update previews and parade; rotation and original comparison stay synchronized", async () =>
             {
                 var chart = (RgbParadeControl)window.FindName("ParadeChart");
-                foreach (var (label, gain) in new[] { ("Red (%)", 150.0), ("Green (%)", 50.0), ("Blue (%)", 0.0) })
+                foreach (var (label, value) in new[]
+                {
+                    ("Red (%)", 150.0), ("Green (%)", 50.0), ("Blue (%)", 0.0),
+                    ("Red luminosity (%)", 5.0), ("Green luminosity (%)", -2.0), ("Blue luminosity (%)", 3.0)
+                })
                 {
                     var adjustment = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == label);
-                    FindVisuals<Slider>(adjustment).Single().SetCurrentValue(Slider.ValueProperty, gain);
+                    FindVisuals<Slider>(adjustment).Single().SetCurrentValue(Slider.ValueProperty, value);
                 }
                 await WaitForPreview(editor);
-                Check(editor.RedGain == 150 && editor.GreenGain == 50 && editor.BlueGain == 0,
+                Check(editor.RedGain == 150 && editor.GreenGain == 50 && editor.BlueGain == 0
+                    && editor.RedLuminosity == 5 && editor.GreenLuminosity == -2 && editor.BlueLuminosity == 3,
                     "The channel sliders did not update their bindings.");
                 var input = PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true);
-                var settings = new CorrectionSettings { DepthMeters = 45, RedGain = 1.5, GreenGain = 0.5, BlueGain = 0 };
+                var settings = new CorrectionSettings
+                {
+                    DepthMeters = 45,
+                    RedGain = 1.5,
+                    GreenGain = 0.5,
+                    BlueGain = 0,
+                    RedLuminosity = 0.05,
+                    GreenLuminosity = -0.02,
+                    BlueLuminosity = 0.03
+                };
                 Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(input, settings).Pixels),
                     "The preview ignored the RGB sliders.");
                 await CheckParadeMatchesPreview(chart, editor);
@@ -1017,7 +1085,7 @@ internal static class Program
                 editor.Comparison = ComparisonMode.Single;
                 editor.ShowOriginal = true;
                 await CheckParadeMatchesPreview(chart, editor);
-                Check(ReadPixels(editor.Preview!).SequenceEqual(input.Pixels), "RGB gains affected original comparison.");
+                Check(ReadPixels(editor.Preview!).SequenceEqual(input.Pixels), "RGB adjustments affected original comparison.");
                 editor.Reset();
                 editor.ShowOriginal = false;
                 editor.Comparison = ComparisonMode.Vertical;
@@ -1027,6 +1095,11 @@ internal static class Program
                     && FindVisuals<AdjustmentControl>(window).Where(control =>
                         control.Label is "Red (%)" or "Green (%)" or "Blue (%)").All(control => control.Value == 100),
                     "Reset did not restore neutral channel gains.");
+                Check(editor.RedLuminosity == 0 && editor.GreenLuminosity == 0 && editor.BlueLuminosity == 0
+                    && FindVisuals<AdjustmentControl>(window).Where(control =>
+                        control.Label is "Red luminosity (%)" or "Green luminosity (%)" or "Blue luminosity (%)")
+                        .All(control => control.Value == 0),
+                    "Reset did not restore neutral channel luminosity.");
                 window.UpdateLayout();
                 var bitmap = new RenderTargetBitmap((int)chart.ActualWidth, (int)chart.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                 bitmap.Render(chart);
@@ -1289,7 +1362,7 @@ internal static class Program
             {
                 listener.Flush();
                 Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
-                Check(FindVisuals<Slider>(window).Count() == 14, "Not all adjustment and timeline sliders were rendered.");
+                Check(FindVisuals<Slider>(window).Count() == 17, "Not all adjustment and timeline sliders were rendered.");
             });
             Test("RGB chart renders all three channels and handles an empty histogram", () =>
             {
@@ -1439,7 +1512,10 @@ internal static class Program
             Exposure = 0.5,
             Contrast = 0.22,
             Saturation = 0.3,
-            Dehaze = 0.15
+            Dehaze = 0.15,
+            RedLuminosity = 0.03,
+            GreenLuminosity = -0.02,
+            BlueLuminosity = 0.01
         };
         try
         {
@@ -1456,6 +1532,9 @@ internal static class Program
                 editor.Contrast = carried.Contrast * 100;
                 editor.Saturation = carried.Saturation * 100;
                 editor.Dehaze = carried.Dehaze * 100;
+                editor.RedLuminosity = carried.RedLuminosity * 100;
+                editor.GreenLuminosity = carried.GreenLuminosity * 100;
+                editor.BlueLuminosity = carried.BlueLuminosity * 100;
                 editor.UnitIndex = 1;
                 await editor.LoadAsync(folder);
                 Check(editor.HasFolder && editor.MediaItems.Count == 4 && editor.SelectedMediaIndex == 0,
@@ -1884,7 +1963,15 @@ internal static class Program
             var info = await VideoService.ProbeAsync(source);
             byte[] originalFile = await File.ReadAllBytesAsync(source);
             string output = Path.Combine(TemporaryDirectory, "corrected video.mp4");
-            var settings = new CorrectionSettings { RedGain = 0.5, GreenGain = 1.5, BlueGain = 0 };
+            var settings = new CorrectionSettings
+            {
+                RedGain = 0.5,
+                GreenGain = 1.5,
+                BlueGain = 0,
+                RedLuminosity = 0.05,
+                GreenLuminosity = -0.02,
+                BlueLuminosity = 0.03
+            };
             await Task.Run(() => VideoService.ExportAsync(info, output, settings));
             var exportedInfo = await VideoService.ProbeAsync(output);
             Check(exportedInfo.Width == 64 && exportedInfo.Height == 48

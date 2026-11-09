@@ -18,6 +18,9 @@ public sealed record CorrectionSettings
     public double RedGain { get; init; } = 1;
     public double GreenGain { get; init; } = 1;
     public double BlueGain { get; init; } = 1;
+    public double RedLuminosity { get; init; }
+    public double GreenLuminosity { get; init; }
+    public double BlueLuminosity { get; init; }
 
     public static CorrectionSettings Neutral { get; } = new()
     {
@@ -42,6 +45,9 @@ public sealed record CorrectionSettings
         Check(RedGain, 0, 2, nameof(RedGain));
         Check(GreenGain, 0, 2, nameof(GreenGain));
         Check(BlueGain, 0, 2, nameof(BlueGain));
+        Check(RedLuminosity, -1, 1, nameof(RedLuminosity));
+        Check(GreenLuminosity, -1, 1, nameof(GreenLuminosity));
+        Check(BlueLuminosity, -1, 1, nameof(BlueLuminosity));
         if (!Enum.IsDefined(Water))
             throw new ArgumentOutOfRangeException(nameof(Water));
     }

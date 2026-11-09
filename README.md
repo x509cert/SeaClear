@@ -49,6 +49,8 @@ Canceling video work terminates the owned FFmpeg process directly instead of tra
 
 The **Rotate left / Rotate right** buttons above the preview turn the current photo or video by 90 degrees per click. Both comparison panes and fullscreen use the same orientation. Export and **Keep corrected** include the rotation at full resolution, after source orientation; the original stays unchanged. Rotation is specific to the current media and resets on a successful media open or **Reset**. Failed opens retain the current orientation.
 
+**RGB CHANNEL LUMINOSITY** provides separate **Red / Green / Blue luminosity (%)** sliders from -100 to +100, with 0 unchanged. Unlike gain, which multiplies a channel, luminosity adds a linear-light brightness offset after grading and gain. Positive values lift the channel, including black; negative values lower it. The other channels and alpha are unchanged. Values outside the displayable range clip to black or full intensity. These adjustments update the scopes and photo/video previews, apply to exports and **Keep corrected**, carry between media, and return to 0 with **Reset**. Viewing the original does not apply them.
+
 ## Fullscreen
 
 Press **F12** or click the fullscreen button above the preview to show the current photo or video against a black background. Videos start playing if paused and continue looping. Use **P**, **Space**, or the onscreen Play/Pause button to pause or resume in fullscreen. **Escape** or **F12** returns to the editor without changing its comparison layout, corrections, rotation, or playback state.

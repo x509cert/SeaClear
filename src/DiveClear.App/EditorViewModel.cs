@@ -169,6 +169,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public double RedGain { get => settings.RedGain * 100; set => Update(settings with { RedGain = value / 100 }); }
     public double GreenGain { get => settings.GreenGain * 100; set => Update(settings with { GreenGain = value / 100 }); }
     public double BlueGain { get => settings.BlueGain * 100; set => Update(settings with { BlueGain = value / 100 }); }
+    public double RedLuminosity { get => settings.RedLuminosity * 100; set => Update(settings with { RedLuminosity = value / 100 }); }
+    public double GreenLuminosity { get => settings.GreenLuminosity * 100; set => Update(settings with { GreenLuminosity = value / 100 }); }
+    public double BlueLuminosity { get => settings.BlueLuminosity * 100; set => Update(settings with { BlueLuminosity = value / 100 }); }
 
     public async Task LoadAsync(string path)
     {

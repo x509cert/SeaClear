@@ -424,6 +424,13 @@
                                 ToolTip="Left: green. Right: magenta."/>
                             <local:AdjustmentControl Label="Saturation" Value="{Binding Saturation}" Minimum="-100"
                                 ToolTip="Overall color intensity. -100 creates a grayscale image."/>
+                            <TextBlock Text="RGB CHANNEL LUMINOSITY" Style="{StaticResource SectionTitle}"/>
+                            <local:AdjustmentControl Label="Red luminosity (%)" Value="{Binding RedLuminosity}" Minimum="-100"
+                                ToolTip="Lift or lower only red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
+                            <local:AdjustmentControl Label="Green luminosity (%)" Value="{Binding GreenLuminosity}" Minimum="-100"
+                                ToolTip="Lift or lower only green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
+                            <local:AdjustmentControl Label="Blue luminosity (%)" Value="{Binding BlueLuminosity}" Minimum="-100"
+                                ToolTip="Lift or lower only blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
                             <TextBlock Text="RGB CHANNEL GAIN" Style="{StaticResource SectionTitle}"/>
                             <local:AdjustmentControl Label="Red (%)" Value="{Binding RedGain}" Maximum="200"
                                 ToolTip="Red-only linear-light gain after grading. 100% is unchanged; 0% removes red."/>

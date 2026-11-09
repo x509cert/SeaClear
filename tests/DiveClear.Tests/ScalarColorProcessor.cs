@@ -53,9 +53,9 @@ internal static class ScalarColorProcessor
                 r = luma + (r - luma) * saturation;
                 g = luma + (g - luma) * saturation;
                 b = luma + (b - luma) * saturation;
-                result[i + 2] = Encode(Math.Max(0, (r * exposure - 0.18) * contrast + 0.18) * settings.RedGain);
-                result[i + 1] = Encode(Math.Max(0, (g * exposure - 0.18) * contrast + 0.18) * settings.GreenGain);
-                result[i] = Encode(Math.Max(0, (b * exposure - 0.18) * contrast + 0.18) * settings.BlueGain);
+                result[i + 2] = Encode(Math.Max(0, (r * exposure - 0.18) * contrast + 0.18) * settings.RedGain + settings.RedLuminosity);
+                result[i + 1] = Encode(Math.Max(0, (g * exposure - 0.18) * contrast + 0.18) * settings.GreenGain + settings.GreenLuminosity);
+                result[i] = Encode(Math.Max(0, (b * exposure - 0.18) * contrast + 0.18) * settings.BlueGain + settings.BlueLuminosity);
                 result[i + 3] = source[i + 3];
             }
         });
