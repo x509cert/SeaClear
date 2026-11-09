@@ -882,13 +882,36 @@ internal static class Program
                 Check(fullscreen.IsVisible && fullscreen.Owner == window && fullscreen.WindowStyle == WindowStyle.None
                     && fullscreen.WindowState == WindowState.Maximized && ReferenceEquals(preview.Source, editor.Preview)
                     && preview.LayoutTransform is RotateTransform { Angle: 90 }, "Photo fullscreen lost its preview, rotation, or borderless presentation.");
+                var comparison = (Button)fullscreen.FindName("FullscreenOriginalButton");
+                Check(comparison.IsVisible && comparison.IsEnabled, "Fullscreen comparison is not available over the photo.");
+                comparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(30);
+                Check(fullscreen.ShowOriginal && ReferenceEquals(preview.Source, editor.OriginalPreview)
+                    && editor.IsVerticalSplit && !editor.ShowOriginal,
+                    "Fullscreen did not show the original photo independently of the editor layout.");
+                comparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(30);
+                Check(!fullscreen.ShowOriginal && ReferenceEquals(preview.Source, editor.EditedPreview),
+                    "Fullscreen comparison did not return to the edited photo.");
                 PresentationKey(fullscreen, System.Windows.Input.Key.Escape);
                 Check(!fullscreen.IsVisible && window.IsVisible && editor.IsVerticalSplit && editor.RotationDegrees == 90,
                     "Escape did not return to the unchanged editor view.");
+                editor.Comparison = ComparisonMode.Single;
+                editor.ShowOriginal = true;
                 PresentationKey(window, System.Windows.Input.Key.F12);
                 fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
+                Check(fullscreen.ShowOriginal
+                    && ReferenceEquals(((Image)fullscreen.FindName("FullscreenImage")).Source, editor.OriginalPreview),
+                    "Fullscreen did not inherit an original-only editor view.");
+                ((Button)fullscreen.FindName("FullscreenOriginalButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(30);
+                Check(!fullscreen.ShowOriginal
+                    && ReferenceEquals(((Image)fullscreen.FindName("FullscreenImage")).Source, editor.EditedPreview),
+                    "Fullscreen did not switch an original-only entry view to edited.");
                 PresentationKey(fullscreen, System.Windows.Input.Key.F12);
-                Check(!fullscreen.IsVisible, "F12 did not close fullscreen.");
+                Check(!fullscreen.IsVisible && editor.Comparison == ComparisonMode.Single && editor.ShowOriginal,
+                    "F12 did not close fullscreen without changing the editor comparison.");
+                editor.Comparison = ComparisonMode.Vertical;
                 string output = Path.Combine(TemporaryDirectory, "editor-rotated.png");
                 await editor.ExportAsync(output);
                 var result = PhotoService.Load(output, false);
@@ -916,15 +939,34 @@ internal static class Program
                 var preview = (Image)fullscreen.FindName("FullscreenImage");
                 Check(ReferenceEquals(preview.Source, editor.Preview) && preview.LayoutTransform is RotateTransform { Angle: 270 },
                     "Fullscreen video lost synchronization or orientation.");
+                var comparison = (Button)fullscreen.FindName("FullscreenOriginalButton");
+                Check(comparison.IsVisible && comparison.IsEnabled, "Fullscreen comparison is not available during playback.");
+                comparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(30);
+                Check(fullscreen.ShowOriginal && ReferenceEquals(preview.Source, editor.OriginalPreview)
+                    && editor.IsPlaying && editor.IsVerticalSplit && !editor.ShowOriginal,
+                    "Fullscreen original comparison stopped playback or changed the main editor.");
+                await WaitForPlaybackFrame(editor, 0.8);
+                Check(ReferenceEquals(preview.Source, editor.OriginalPreview), "Original comparison stopped receiving live video frames.");
+                comparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(30);
+                Check(!fullscreen.ShowOriginal && ReferenceEquals(preview.Source, editor.EditedPreview) && editor.IsPlaying,
+                    "Fullscreen did not return to the live edited video.");
                 PresentationKey(fullscreen, System.Windows.Input.Key.Space);
                 await WaitForPreview(editor);
                 Check(!editor.IsPlaying, "Fullscreen Space did not pause playback.");
+                double paused = editor.FramePosition;
+                comparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(30);
+                Check(ReferenceEquals(preview.Source, editor.OriginalPreview) && !editor.IsPlaying
+                    && editor.FramePosition == paused, "Paused fullscreen comparison resumed or sought the video.");
                 PresentationKey(fullscreen, System.Windows.Input.Key.F12);
                 Check(!fullscreen.IsVisible && !editor.IsPlaying && editor.RotationDegrees == 270,
                     "Returning to the editor resumed a paused video or lost rotation.");
                 PresentationKey(window, System.Windows.Input.Key.F12);
                 fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
-                Check(editor.IsPlaying, "Reentering fullscreen did not start a paused video.");
+                Check(editor.IsPlaying && !fullscreen.ShowOriginal,
+                    "Reentering fullscreen did not start playback using the unchanged editor comparison.");
                 PresentationKey(fullscreen, System.Windows.Input.Key.Escape);
                 Check(editor.IsPlaying && !fullscreen.IsVisible, "Leaving fullscreen unexpectedly stopped playback.");
                 editor.PausePlayback();
@@ -1441,6 +1483,39 @@ internal static class Program
                 Check(viewer.VerticalOffset > 0, "Lower adjustment controls cannot be reached.");
                 viewer.ScrollToHome();
                 await Task.Delay(40);
+                window.UpdateLayout();
+                var water = FindVisuals<ComboBox>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetName(control) == "Water type");
+                var recovery = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Color recovery (%)");
+                var gains = new[] { "Red (%)", "Green (%)", "Blue (%)" }
+                    .Select(label => FindVisuals<AdjustmentControl>(window).Single(control => control.Label == label)).ToArray();
+                double previousBottom = water.TranslatePoint(new Point(0, water.ActualHeight), window).Y;
+                foreach (var gain in gains)
+                {
+                    double top = gain.TranslatePoint(new Point(), window).Y;
+                    Check(top >= previousBottom && top < recovery.TranslatePoint(new Point(), window).Y,
+                        "RGB gains are not ordered directly below Water Type and before recovery.");
+                    previousBottom = top + gain.ActualHeight;
+                }
+                Check(gains[0].TranslatePoint(new Point(), window).Y
+                    - water.TranslatePoint(new Point(0, water.ActualHeight), window).Y < 35,
+                    "Excessive spacing separates Water Type from the RGB gains.");
+                var rgb = FindVisuals<AdjustmentControl>(window).Where(control =>
+                    control.Label is "Red (%)" or "Green (%)" or "Blue (%)"
+                    or "Red luminosity (%)" or "Green luminosity (%)" or "Blue luminosity (%)").ToArray();
+                Check(rgb.Length == 6 && rgb.All(control => control.IsCompact && control.ActualHeight <= 22),
+                    "RGB controls did not use compact single-row layouts.");
+                foreach (var control in rgb)
+                {
+                    var slider = FindVisuals<Slider>(control).Single();
+                    Check(slider.ActualWidth >= 150 && slider.ActualHeight >= 14
+                        && System.Windows.Automation.AutomationProperties.GetName(slider) == control.Label,
+                        "A compact RGB slider is too narrow, clipped, or lost its accessible name.");
+                    Check(FindVisuals<TextBlock>(control).Any(label => label.Text == control.CompactLabel),
+                        "A compact RGB slider lost its visible channel label.");
+                }
+                Check(!recovery.IsCompact && recovery.ActualHeight > rgb[0].ActualHeight,
+                    "Compacting RGB changed the regular adjustment layout.");
                 foreach (var combo in FindVisuals<ComboBox>(window))
                 {
                     var label = FindVisuals<TextBlock>(combo).First(block => !string.IsNullOrEmpty(block.Text));

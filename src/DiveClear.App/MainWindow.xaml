@@ -406,10 +406,20 @@
                                         AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
                                         ToolTip="Estimated shooting depth. Switching units preserves the same physical depth."/>
                                 <TextBlock Text="Water type" FontSize="13" Margin="0,0,0,7"/>
-                                <ComboBox SelectedIndex="{Binding WaterIndex}" Margin="0,0,0,18" AutomationProperties.Name="Water type">
+                                <ComboBox SelectedIndex="{Binding WaterIndex}" Margin="0,0,0,6" AutomationProperties.Name="Water type">
                                     <ComboBoxItem Content="Blue / open ocean"/>
                                     <ComboBoxItem Content="Green / coastal water"/>
                                 </ComboBox>
+                                <TextBlock Text="RGB CHANNEL GAIN (%)" Style="{StaticResource SectionTitle}" Margin="0,2,0,4"/>
+                                <local:AdjustmentControl Label="Red (%)" CompactLabel="R" IsCompact="True" Foreground="#FF6A75"
+                                    Value="{Binding RedGain}" Maximum="200"
+                                    ToolTip="Red-only linear-light gain after grading. 100% is unchanged; 0% removes red."/>
+                                <local:AdjustmentControl Label="Green (%)" CompactLabel="G" IsCompact="True" Foreground="#55DD98"
+                                    Value="{Binding GreenGain}" Maximum="200"
+                                    ToolTip="Green-only linear-light gain after grading. 100% is unchanged; 0% removes green."/>
+                                <local:AdjustmentControl Label="Blue (%)" CompactLabel="B" IsCompact="True" Foreground="#61A8FF"
+                                    Value="{Binding BlueGain}" Maximum="200"
+                                    ToolTip="Blue-only linear-light gain after grading. 100% is unchanged; 0% removes blue."/>
                                 <local:AdjustmentControl Label="Color recovery (%)" Value="{Binding Strength}"
                                     ToolTip="How strongly to compensate for the underwater color cast."/>
                                 <local:AdjustmentControl Label="Subject distance (m)" Value="{Binding Distance}" Maximum="15" Step="0.1"
@@ -424,20 +434,16 @@
                                 ToolTip="Left: green. Right: magenta."/>
                             <local:AdjustmentControl Label="Saturation" Value="{Binding Saturation}" Minimum="-100"
                                 ToolTip="Overall color intensity. -100 creates a grayscale image."/>
-                            <TextBlock Text="RGB CHANNEL LUMINOSITY" Style="{StaticResource SectionTitle}"/>
-                            <local:AdjustmentControl Label="Red luminosity (%)" Value="{Binding RedLuminosity}" Minimum="-100"
+                            <TextBlock Text="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionTitle}" Margin="0,8,0,4"/>
+                            <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" Foreground="#FF6A75"
+                                Value="{Binding RedLuminosity}" Minimum="-100"
                                 ToolTip="Lift or lower only red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
-                            <local:AdjustmentControl Label="Green luminosity (%)" Value="{Binding GreenLuminosity}" Minimum="-100"
+                            <local:AdjustmentControl Label="Green luminosity (%)" CompactLabel="G" IsCompact="True" Foreground="#55DD98"
+                                Value="{Binding GreenLuminosity}" Minimum="-100"
                                 ToolTip="Lift or lower only green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
-                            <local:AdjustmentControl Label="Blue luminosity (%)" Value="{Binding BlueLuminosity}" Minimum="-100"
+                            <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" Foreground="#61A8FF"
+                                Value="{Binding BlueLuminosity}" Minimum="-100"
                                 ToolTip="Lift or lower only blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
-                            <TextBlock Text="RGB CHANNEL GAIN" Style="{StaticResource SectionTitle}"/>
-                            <local:AdjustmentControl Label="Red (%)" Value="{Binding RedGain}" Maximum="200"
-                                ToolTip="Red-only linear-light gain after grading. 100% is unchanged; 0% removes red."/>
-                            <local:AdjustmentControl Label="Green (%)" Value="{Binding GreenGain}" Maximum="200"
-                                ToolTip="Green-only linear-light gain after grading. 100% is unchanged; 0% removes green."/>
-                            <local:AdjustmentControl Label="Blue (%)" Value="{Binding BlueGain}" Maximum="200"
-                                ToolTip="Blue-only linear-light gain after grading. 100% is unchanged; 0% removes blue."/>
                             <TextBlock Text="LIGHT &amp; DETAIL" Style="{StaticResource SectionTitle}"/>
                             <local:AdjustmentControl Label="Exposure (EV)" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
                                 ToolTip="Brighten or darken in exposure stops."/>

@@ -16,11 +16,17 @@ public partial class AdjustmentControl : UserControl
         nameof(Maximum), typeof(double), typeof(AdjustmentControl), new PropertyMetadata(100.0));
     public static readonly DependencyProperty StepProperty = DependencyProperty.Register(
         nameof(Step), typeof(double), typeof(AdjustmentControl), new PropertyMetadata(1.0));
+    public static readonly DependencyProperty IsCompactProperty = DependencyProperty.Register(
+        nameof(IsCompact), typeof(bool), typeof(AdjustmentControl), new PropertyMetadata(false));
+    public static readonly DependencyProperty CompactLabelProperty = DependencyProperty.Register(
+        nameof(CompactLabel), typeof(string), typeof(AdjustmentControl), new PropertyMetadata(""));
     public string Label { get => (string)GetValue(LabelProperty); set => SetValue(LabelProperty, value); }
     public double Value { get => (double)GetValue(ValueProperty); set => SetValue(ValueProperty, value); }
     public double Minimum { get => (double)GetValue(MinimumProperty); set => SetValue(MinimumProperty, value); }
     public double Maximum { get => (double)GetValue(MaximumProperty); set => SetValue(MaximumProperty, value); }
     public double Step { get => (double)GetValue(StepProperty); set => SetValue(StepProperty, value); }
+    public bool IsCompact { get => (bool)GetValue(IsCompactProperty); set => SetValue(IsCompactProperty, value); }
+    public string CompactLabel { get => (string)GetValue(CompactLabelProperty); set => SetValue(CompactLabelProperty, value); }
 
     public AdjustmentControl() => InitializeComponent();
 }

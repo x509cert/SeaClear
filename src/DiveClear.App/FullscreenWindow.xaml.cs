@@ -5,16 +5,28 @@ namespace DiveClear.App;
 
 public partial class FullscreenWindow : Window
 {
+    public static readonly DependencyProperty ShowOriginalProperty = DependencyProperty.Register(
+        nameof(ShowOriginal), typeof(bool), typeof(FullscreenWindow), new PropertyMetadata(false));
+
     private readonly EditorViewModel editor;
+
+    public bool ShowOriginal
+    {
+        get => (bool)GetValue(ShowOriginalProperty);
+        private set => SetValue(ShowOriginalProperty, value);
+    }
 
     public FullscreenWindow(EditorViewModel editor)
     {
         this.editor = editor;
         InitializeComponent();
         DataContext = editor;
+        ShowOriginal = editor.ShowOriginal;
     }
 
     private void Playback_Click(object sender, RoutedEventArgs e) => editor.TogglePlayback();
+
+    private void ToggleOriginal_Click(object sender, RoutedEventArgs e) => ShowOriginal = !ShowOriginal;
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
