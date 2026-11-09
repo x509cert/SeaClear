@@ -1,0 +1,2412 @@
+using System.Diagnostics;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using DiveClear.App;
+using DiveClear.Core;
+
+namespace DiveClear.Tests;
+
+internal static class Program
+{
+    private static int failures;
+    private static int passed;
+    private static readonly string TemporaryDirectory = Path.Combine(Path.GetTempPath(), "DiveClear.Tests-" + Guid.NewGuid().ToString("N"));
+
+    [STAThread]
+    private static int Main()
+    {
+        if (Environment.GetCommandLineArgs().Contains("--idle-child"))
+        {
+            Console.WriteLine("ready");
+            Thread.Sleep(Timeout.Infinite);
+            return 0;
+        }
+        Directory.CreateDirectory(TemporaryDirectory);
+        var app = new DiveClear.App.App();
+        app.InitializeComponent();
+        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        app.Startup += async (_, _) =>
+        {
+            await Task.Yield();
+            try
+            {
+                if (Environment.GetCommandLineArgs().Contains("--playback-benchmark"))
+                {
+                    await RunPlaybackBenchmark();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--diagnostics-only"))
+                {
+                    await RunDiagnosticsTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--core-only"))
+                    Console.WriteLine($"CPU: {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}; SIMD128: {System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated}; AVX2: {System.Runtime.Intrinsics.X86.Avx2.IsSupported}");
+                RunCoreTests();
+                if (Environment.GetCommandLineArgs().Contains("--core-only"))
+                    return;
+                await RunDiagnosticsTests();
+                RunPhotoTests();
+                await RunVideoTests();
+                await RunPresentationTests();
+                await RunEditorTests();
+                await RunFolderTests();
+                await RunReviewTests();
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                Console.WriteLine($"FAIL Unexpected test failure: {ex}");
+            }
+            finally
+            {
+                Directory.Delete(TemporaryDirectory, recursive: true);
+                Console.WriteLine($"\n{passed} passed; {failures} failed.");
+                app.Shutdown(failures == 0 ? 0 : 1);
+            }
+        };
+        return app.Run();
+    }
+
+    private static async Task RunDiagnosticsTests()
+    {
+        await TestAsync("Access-denied process cleanup cannot escape a cancellation callback", async () =>
+        {
+            var start = new ProcessStartInfo(Environment.ProcessPath!)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true
+            };
+            if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                start.ArgumentList.Add(typeof(Program).Assembly.Location);
+            start.ArgumentList.Add("--idle-child");
+            using var child = Process.Start(start)!;
+            try
+            {
+                Check(await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)) == "ready",
+                    "The owned cleanup test process did not start.");
+                using var cancellation = new CancellationTokenSource();
+                using var registration = cancellation.Token.Register(() => VideoService.Stop(child,
+                    _ => throw new System.ComponentModel.Win32Exception(5)));
+                cancellation.Cancel();
+                Check(cancellation.IsCancellationRequested && VideoService.LastCleanupWarning is not null,
+                    "Denied termination did not complete cancellation or retain a diagnostic warning.");
+                VideoService.Stop(child, static process => process.Kill());
+                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                VideoService.Stop(child, _ => throw new Exception("Exited processes must not be terminated again."));
+                using var unstarted = new Process();
+                VideoService.Stop(unstarted, _ => throw new Exception("Unstarted processes must not be terminated."));
+            }
+            finally
+            {
+                if (!child.HasExited)
+                {
+                    child.Kill();
+                    await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                }
+            }
+        });
+        Test("Diagnostics pressure classification handles missing data and the high-load threshold", () =>
+        {
+            Check(RuntimeDiagnostics.DescribePressure(0, 0) == "Unavailable", "Missing pressure data was treated as low pressure.");
+            Check(RuntimeDiagnostics.DescribePressure(50, 100).StartsWith("Normal", StringComparison.Ordinal),
+                "Pressure below the high-load threshold was reported as high.");
+            Check(RuntimeDiagnostics.DescribePressure(100, 100).StartsWith("HIGH", StringComparison.Ordinal)
+                && RuntimeDiagnostics.DescribePressure(120, 100).StartsWith("HIGH", StringComparison.Ordinal),
+                "Pressure at or above the threshold was not reported as high.");
+        });
+        await TestAsync("Alt+D diagnostics routes from editing controls, refreshes, and stops when closed", async () =>
+        {
+            var window = new MainWindow();
+            window.Show();
+            try
+            {
+                await window.Editor.LoadAsync(CreateFixture("diagnostics.png", 16, 16));
+                await WaitForPreview(window.Editor);
+                var adjustment = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Warmth");
+                var field = FindVisuals<Slider>(adjustment).Single();
+                field.Focus();
+                var binding = window.InputBindings.OfType<System.Windows.Input.KeyBinding>().Single(key =>
+                    key.Key == System.Windows.Input.Key.D && key.Modifiers == System.Windows.Input.ModifierKeys.Alt);
+                var command = (System.Windows.Input.RoutedCommand)binding.Command;
+                Check(command.CanExecute(null, field), "Diagnostics cannot open from an editing control.");
+                command.Execute(null, field);
+                var diagnostics = Application.Current.Windows.OfType<DiagnosticsWindow>().Single();
+                Check(diagnostics.Owner == window && window.IsEnabled && diagnostics.IsSampling,
+                    "Diagnostics is not a live modeless owned window.");
+                var text = (TextBox)diagnostics.FindName("DiagnosticsText");
+                Check(text.IsReadOnly && !text.IsUndoEnabled && text.Text.Contains("PROCESS MEMORY")
+                    && text.Text.Contains("Managed heap estimate") && text.Text.Contains("MEMORY PRESSURE")
+                    && text.Text.Contains("Collections Gen 0/1/2") && text.Text.Contains("Total GC pause"),
+                    "The diagnostics panel is missing memory, pressure, or GC counters.");
+                string first = text.Text;
+                text.Select(0, 7);
+                var timer = Stopwatch.StartNew();
+                while (text.Text == first && timer.Elapsed < TimeSpan.FromSeconds(5))
+                    await Task.Delay(30);
+                Check(text.Text != first && text.Text.Contains("MiB/s") && text.SelectionStart == 0 && text.SelectionLength == 7,
+                    "Diagnostics did not refresh its rates or preserve text selection.");
+                var closeBinding = diagnostics.InputBindings.OfType<System.Windows.Input.KeyBinding>().Single(key =>
+                    key.Key == System.Windows.Input.Key.D && key.Modifiers == System.Windows.Input.ModifierKeys.Alt);
+                ((System.Windows.Input.RoutedCommand)closeBinding.Command).Execute(null, text);
+                Check(!diagnostics.IsVisible && !diagnostics.IsSampling, "Closing diagnostics left its sampling timer running.");
+                string closed = text.Text;
+                await Task.Delay(1100);
+                Check(text.Text == closed, "A closed diagnostics panel continued sampling.");
+                command.Execute(null, field);
+                var reopened = Application.Current.Windows.OfType<DiagnosticsWindow>().Single();
+                Check(!ReferenceEquals(reopened, diagnostics) && reopened.IsSampling, "Diagnostics could not reopen after closing.");
+                var escape = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(reopened), Environment.TickCount, System.Windows.Input.Key.Escape)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                reopened.RaiseEvent(escape);
+                Check(escape.Handled && !reopened.IsVisible && !reopened.IsSampling, "Escape did not close and stop diagnostics.");
+            }
+            finally { window.Close(); }
+        });
+        await TestAsync("Closing the editor also closes diagnostics and releases its sampler", async () =>
+        {
+            var window = new MainWindow();
+            window.Show();
+            try
+            {
+                MainWindow.DiagnosticsCommand.Execute(null, window);
+                var diagnostics = Application.Current.Windows.OfType<DiagnosticsWindow>().Single();
+                window.Close();
+                await Task.Delay(30);
+                Check(!diagnostics.IsVisible && !diagnostics.IsSampling,
+                    "Closing the diagnostics owner left a window or sampling timer alive.");
+            }
+            finally
+            {
+                if (window.IsVisible)
+                    window.Close();
+            }
+        });
+    }
+
+    private static void RunCoreTests()
+    {
+        Test("Neutral correction is byte-exact and non-mutating", () =>
+        {
+            var bytes = Enumerable.Range(0, 256).SelectMany(i => new byte[] { (byte)i, (byte)(255 - i), (byte)((i * 3) % 256), (byte)i }).ToArray();
+            byte[] copy = (byte[])bytes.Clone();
+            var output = ColorProcessor.Process(bytes, 256, 1, CorrectionSettings.Neutral);
+            Check(output.SequenceEqual(bytes), "Neutral settings changed pixels.");
+            Check(bytes.SequenceEqual(copy) && !ReferenceEquals(output, bytes), "Source was modified or reused.");
+        });
+        Test("Depth restores warm-channel balance with bounded output", () =>
+        {
+            byte[] input = [170, 140, 65, 255];
+            var shallow = ColorProcessor.Process(input, 1, 1, CorrectionSettings.Neutral with { Strength = 1, DepthMeters = 0, DistanceMeters = 0 });
+            var deep = ColorProcessor.Process(input, 1, 1, CorrectionSettings.Neutral with { Strength = 1, DepthMeters = 30 });
+            Check(deep[2] > shallow[2] && deep[0] < shallow[0], "Depth did not warm the image.");
+        });
+        Test("Strobe reduces depth correction", () =>
+        {
+            byte[] input = [170, 140, 65, 255];
+            var settings = CorrectionSettings.Neutral with { Strength = 1, DepthMeters = 30, DistanceMeters = 0 };
+            var natural = ColorProcessor.Process(input, 1, 1, settings);
+            var lit = ColorProcessor.Process(input, 1, 1, settings with { ArtificialLight = 1 });
+            Check(natural[2] > lit[2] && lit.SequenceEqual(input), "Strobe mix did not suppress depth compensation.");
+        });
+        Test("Subject distance contributes with strobe", () =>
+        {
+            byte[] input = [170, 140, 65, 255];
+            var settings = CorrectionSettings.Neutral with { Strength = 1, ArtificialLight = 1, DistanceMeters = 0 };
+            var close = ColorProcessor.Process(input, 1, 1, settings);
+            var distant = ColorProcessor.Process(input, 1, 1, settings with { DistanceMeters = 10 });
+            Check(distant[2] > close[2], "Subject distance did not affect correction.");
+        });
+        Test("Green water removes more green than blue-water mode", () =>
+        {
+            byte[] input = [140, 170, 65, 255];
+            var settings = CorrectionSettings.Neutral with { Strength = 1, DepthMeters = 25 };
+            var blue = ColorProcessor.Process(input, 1, 1, settings);
+            var green = ColorProcessor.Process(input, 1, 1, settings with { Water = WaterType.Green });
+            Check((double)green[1] / green[2] < (double)blue[1] / blue[2], "Green cast was not reduced.");
+        });
+        Test("Alpha survives correction and black stays black", () =>
+        {
+            byte[] input = [0, 0, 0, 37, 255, 255, 255, 198];
+            var output = ColorProcessor.Process(input, 2, 1, new());
+            Check(output[3] == 37 && output[7] == 198, "Alpha was changed.");
+            Check(output[0] == 0 && output[1] == 0 && output[2] == 0, "Black gained fabricated color.");
+        });
+        Test("Exposure and desaturation operate in linear light", () =>
+        {
+            byte[] input = [90, 120, 60, 255];
+            var bright = ColorProcessor.Process(input, 1, 1, CorrectionSettings.Neutral with { Exposure = 1 });
+            Check(bright[0] > input[0] && bright[1] > input[1] && bright[2] > input[2], "Exposure did not brighten all channels.");
+            var gray = ColorProcessor.Process(input, 1, 1, CorrectionSettings.Neutral with { Saturation = -1 });
+            Check(gray[0] == gray[1] && gray[1] == gray[2], "Desaturation is not gray.");
+        });
+        Test("RGB gains change only their own channel, preserve alpha, and use linear light", () =>
+        {
+            byte[] input = Enumerable.Range(0, 256)
+                .SelectMany(i => new byte[] { (byte)i, (byte)(255 - i), (byte)((i * 3) % 256), (byte)i }).ToArray();
+            byte[] original = (byte[])input.Clone();
+            for (int channel = 0; channel < 3; channel++)
+                foreach (double gain in new[] { 0, 0.5, 2.0 })
+                {
+                    var settings = channel switch
+                    {
+                        0 => CorrectionSettings.Neutral with { RedGain = gain },
+                        1 => CorrectionSettings.Neutral with { GreenGain = gain },
+                        _ => CorrectionSettings.Neutral with { BlueGain = gain }
+                    };
+                    byte[] output = ColorProcessor.Process(input, 256, 1, settings);
+                    for (int i = 0; i < input.Length; i++)
+                    {
+                        if (i % 4 != 2 - channel)
+                            Check(output[i] == input[i], "A channel gain changed another channel or alpha.");
+                        else
+                            Check(gain == 0 ? output[i] == 0 : gain < 1 ? output[i] <= input[i] : output[i] >= input[i],
+                                "Channel gain was ignored or changed in the wrong direction.");
+                    }
+                }
+            Check(input.SequenceEqual(original), "Channel adjustments modified the source.");
+            Check(ColorProcessor.Process([128, 128, 128, 37], 1, 1,
+                CorrectionSettings.Neutral with { RedGain = 0.5 }).SequenceEqual(new byte[] { 128, 128, 92, 37 }),
+                "The gain was not applied in linear light.");
+            var graded = new CorrectionSettings { Exposure = 1, Contrast = -0.5, Saturation = 0.7 };
+            byte[] before = ColorProcessor.Process(input, 256, 1, graded);
+            byte[] after = ColorProcessor.Process(input, 256, 1, graded with { GreenGain = 0 });
+            Check(Enumerable.Range(0, input.Length).All(i => i % 4 == 1 ? after[i] == 0 : before[i] == after[i]),
+                "Grading renormalized a channel gain or prevented zero from removing a channel.");
+        });
+        Test("All slider extremes produce valid pixels", () =>
+        {
+            var input = new byte[4000];
+            new Random(14).NextBytes(input);
+            foreach (double sign in new[] { -1.0, 1.0 })
+            {
+                var output = ColorProcessor.Process(input, 100, 10, new()
+                {
+                    DepthMeters = 60,
+                    DistanceMeters = 15,
+                    Strength = 1,
+                    Warmth = sign,
+                    Tint = sign,
+                    Exposure = 3 * sign,
+                    Contrast = sign,
+                    Saturation = sign,
+                    Dehaze = 0.5,
+                    RedGain = sign < 0 ? 0 : 2,
+                    GreenGain = sign < 0 ? 2 : 0,
+                    BlueGain = sign < 0 ? 0 : 2
+                });
+                Check(output.Length == input.Length, "Output has wrong size.");
+                for (int i = 3; i < input.Length; i += 4)
+                    Check(output[i] == input[i], "Alpha changed at an extreme.");
+            }
+
+        });
+        Test("Invalid settings and buffers are rejected", () =>
+        {
+            Throws<ArgumentException>(() => ColorProcessor.Process([0], 1, 1, new()));
+            Throws<ArgumentException>(() => ColorProcessor.Process([], -1, 1, new()));
+            Throws<ArgumentOutOfRangeException>(() => ColorProcessor.Process([0, 0, 0, 255], 1, 1, new() { DepthMeters = double.NaN }));
+            Throws<ArgumentOutOfRangeException>(() => ColorProcessor.Process([0, 0, 0, 255], 1, 1, new() { Water = (WaterType)42 }));
+            foreach (double gain in new[] { double.NaN, double.PositiveInfinity, -0.01, 2.01 })
+                foreach (var settings in new CorrectionSettings[]
+                {
+                    new() { RedGain = gain }, new() { GreenGain = gain }, new() { BlueGain = gain }
+                })
+                    Throws<ArgumentOutOfRangeException>(() => settings.Validate());
+        });
+        Test("Processing observes cancellation", () =>
+        {
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            Throws<OperationCanceledException>(() => ColorProcessor.Process([0, 0, 0, 255], 1, 1, new(), cancellation.Token));
+        });
+        Test("Optimized processing and reusable buffers match the scalar contract at SIMD and row boundaries", () =>
+        {
+            var random = new Random(731);
+            var settings = new List<CorrectionSettings>
+            {
+                new(), CorrectionSettings.Neutral,
+                new() { Warmth = 1, Tint = -1, Exposure = 3, Contrast = 1, Saturation = 1, Dehaze = 0.5 },
+                new() { Water = WaterType.Green, Warmth = -1, Tint = 1, Exposure = -3, Contrast = -1, Saturation = -1 },
+                CorrectionSettings.Neutral with { RedGain = 0, GreenGain = 2, BlueGain = 0.5 }
+            };
+            for (int i = 0; i < 6; i++)
+                settings.Add(new()
+                {
+                    DepthMeters = random.NextDouble() * 60,
+                    DistanceMeters = random.NextDouble() * 15,
+                    Water = (WaterType)(i % 2),
+                    Strength = random.NextDouble(),
+                    ArtificialLight = random.NextDouble(),
+                    Warmth = random.NextDouble() * 2 - 1,
+                    Tint = random.NextDouble() * 2 - 1,
+                    Exposure = random.NextDouble() * 6 - 3,
+                    Contrast = random.NextDouble() * 2 - 1,
+                    Saturation = random.NextDouble() * 2 - 1,
+                    Dehaze = random.NextDouble() * 0.5,
+                    RedGain = random.NextDouble() * 2,
+                    GreenGain = random.NextDouble() * 2,
+                    BlueGain = random.NextDouble() * 2
+                });
+            foreach (int width in new[] { 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 4095, 4096, 4097 })
+                foreach (int height in new[] { 1, 3 })
+                {
+                    var source = new byte[width * height * 4];
+                    random.NextBytes(source);
+                    source.AsSpan(0, 4).Clear();
+                    var original = (byte[])source.Clone();
+                    var destination = new byte[source.Length];
+                    foreach (var correction in settings)
+                    {
+                        var expected = ScalarColorProcessor.Process(source, width, height, correction);
+                        var actual = ColorProcessor.Process(source, width, height, correction);
+                        destination.AsSpan().Fill(0xCD);
+                        ColorProcessor.ProcessInto(source, destination, width, height, correction);
+                        Check(actual.SequenceEqual(expected) && destination.SequenceEqual(expected),
+                            $"Optimized pixels differ from scalar at {width} x {height}: {correction}.");
+                        Check(source.SequenceEqual(original), "Optimized processing changed its source.");
+                    }
+                }
+        });
+        Test("Fast sRGB encoding preserves exact rounding at byte transitions and lookup boundaries", () =>
+        {
+            void Compare(double value) => Check(SrgbEncoding.Encode(value) == ScalarColorProcessor.Encode(value),
+                $"Fast sRGB encoding differs at {value:R}.");
+            foreach (double value in new[] { double.NaN, double.NegativeInfinity, -1, -0.0, 0, 1, 2, double.PositiveInfinity, 0.0031308 })
+                Compare(value);
+            for (int i = 0; i <= 4096; i++)
+            {
+                double value = i / 4096.0;
+                Compare(Math.BitDecrement(value));
+                Compare(value);
+                Compare(Math.BitIncrement(value));
+            }
+            for (int i = 0; i < 255; i++)
+            {
+                double srgb = (i + 0.5) / 255;
+                double value = srgb <= 0.04045 ? srgb / 12.92 : Math.Pow((srgb + 0.055) / 1.055, 2.4);
+                for (int j = 0; j < 32; j++)
+                    value = Math.BitDecrement(value);
+                for (int j = 0; j <= 64; j++, value = Math.BitIncrement(value))
+                    Compare(value);
+            }
+            var random = new Random(839);
+            for (int i = 0; i < 100000; i++)
+                Compare(random.NextDouble());
+        });
+        Test("Reusable processing rejects overlapping or incomplete buffers and observes cancellation", () =>
+        {
+            byte[] source = [0, 0, 0, 255];
+            Throws<ArgumentException>(() => ColorProcessor.ProcessInto(source, source, 1, 1, new()));
+            Throws<ArgumentException>(() => ColorProcessor.ProcessInto(source, new byte[3], 1, 1, new()));
+            Throws<ArgumentException>(() => ColorProcessor.ProcessInto(source, new byte[4], 2, 1, new()));
+            Throws<ArgumentNullException>(() => ColorProcessor.ProcessInto(source, null!, 1, 1, new()));
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            byte[] destination = [1, 2, 3, 4];
+            Throws<OperationCanceledException>(() => ColorProcessor.ProcessInto(source, destination, 1, 1,
+                CorrectionSettings.Neutral, cancellation.Token));
+            Check(destination.SequenceEqual(new byte[] { 1, 2, 3, 4 }), "Canceled processing wrote its destination.");
+        });
+        Test("Feet and meters round-trip accurately", () =>
+        {
+            Check(Math.Abs(DepthUnits.ToMeters(100) - 30.48) < 1e-10, "100 ft conversion is wrong.");
+            Check(Math.Abs(DepthUnits.ToMeters(DepthUnits.ToFeet(60)) - 60) < 1e-10, "Unit conversion drifted.");
+        });
+        Test("RGB parade preserves channel levels, horizontal position, and density", () =>
+        {
+            byte[] pixels = [5, 15, 25, 255, 45, 55, 65, 255, 5, 15, 25, 128, 255, 255, 255, 0];
+            byte[] original = (byte[])pixels.Clone();
+            var parade = RgbParade.Calculate(pixels, 2, 2);
+            Check(parade.SampleCount == 3 && parade.PeakCount == 2, "Parade sample count or density is incorrect.");
+            Check(parade[0, 0, 25] == 2 && parade[0, 48, 65] == 1
+                && parade[1, 0, 15] == 2 && parade[1, 48, 55] == 1
+                && parade[2, 0, 5] == 2 && parade[2, 48, 45] == 1,
+                "The parade confused channel level, frequency, or image position.");
+            for (int channel = 0; channel < 3; channel++)
+            {
+                int sum = 0;
+                for (int column = 0; column < RgbParade.Columns; column++)
+                    for (int level = 0; level < 256; level++)
+                        sum += parade[channel, column, level];
+                Check(sum == 3, "The parade included transparent pixels or lost samples.");
+            }
+            Check(pixels.SequenceEqual(original), "The parade modified the image.");
+            var right = RgbParade.Calculate(pixels, 2, 2, 90);
+            var upsideDown = RgbParade.Calculate(pixels, 2, 2, 180);
+            var left = RgbParade.Calculate(pixels, 2, 2, 270);
+            Check(right[0, 48, 25] == 1 && right[0, 48, 65] == 1 && right[0, 0, 25] == 1
+                && upsideDown[0, 48, 25] == 2 && upsideDown[0, 0, 65] == 1
+                && left[0, 0, 25] == 1 && left[0, 0, 65] == 1 && left[0, 48, 25] == 1,
+                "Parade positions do not follow the displayed rotation.");
+        });
+        Test("RGB parade handles black, white, transparency, cancellation, and invalid input", () =>
+        {
+            var endpoints = RgbParade.Calculate([0, 0, 0, 255, 255, 255, 255, 255], 2, 1);
+            Check(endpoints[0, 0, 0] == 1 && endpoints[2, 48, 255] == 1, "Parade endpoints were lost.");
+            var transparent = RgbParade.Calculate([255, 255, 255, 0], 1, 1);
+            Check(transparent.SampleCount == 0 && transparent.PeakCount == 0, "Transparent input produced a waveform.");
+            Throws<ArgumentException>(() => RgbParade.Calculate([], 0, 0));
+            Throws<ArgumentException>(() => RgbParade.Calculate([0, 0, 0], 1, 1));
+            Throws<ArgumentException>(() => RgbParade.Calculate([0, 0, 0, 255], int.MaxValue, int.MaxValue));
+            Throws<ArgumentOutOfRangeException>(() => RgbParade.Calculate([0, 0, 0, 255], 1, 1, 45));
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            Throws<OperationCanceledException>(() => RgbParade.Calculate([0, 0, 0, 255], 1, 1, token: cancellation.Token));
+        });
+        Test("RGB histogram counts channels and ignores fully transparent pixels", () =>
+        {
+            byte[] pixels = [10, 20, 30, 255, 255, 0, 30, 128, 100, 100, 100, 0, 0, 255, 255, 255];
+            byte[] original = (byte[])pixels.Clone();
+            var histogram = RgbHistogram.Calculate(pixels);
+            Check(histogram.SampleCount == 3 && histogram.PeakCount == 2, "Histogram sample count or shared peak is incorrect.");
+            Check(histogram.Red[30] == 2 && histogram.Red[255] == 1, "Red channel bins are wrong.");
+            Check(histogram.Green[20] == 1 && histogram.Green[0] == 1 && histogram.Green[255] == 1, "Green channel bins are wrong.");
+            Check(histogram.Blue[10] == 1 && histogram.Blue[255] == 1 && histogram.Blue[0] == 1, "Blue channel bins are wrong.");
+            Check(histogram.Red.Sum() == 3 && histogram.Green.Sum() == 3 && histogram.Blue.Sum() == 3, "Channels counted different pixels.");
+            Check(pixels.SequenceEqual(original), "Histogram modified its source.");
+        });
+        Test("RGB histogram handles empty, black, and white images", () =>
+        {
+            var empty = RgbHistogram.Calculate([]);
+            var transparent = RgbHistogram.Calculate([255, 255, 255, 0]);
+            Check(empty.PeakCount == 0 && transparent.SampleCount == 0, "Empty images should have no histogram peaks.");
+            var endpoints = RgbHistogram.Calculate([0, 0, 0, 255, 255, 255, 255, 255]);
+            foreach (var channel in new[] { endpoints.Red, endpoints.Green, endpoints.Blue })
+                Check(channel[0] == 1 && channel[255] == 1 && channel.Sum() == 2, "Black/white endpoint bins are wrong.");
+            Throws<ArgumentException>(() => RgbHistogram.Calculate([0, 0, 0]));
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            Throws<OperationCanceledException>(() => RgbHistogram.Calculate([], cancellation.Token));
+        });
+        Test("Parallel histograms match scalar bins across partition boundaries and transparency", () =>
+        {
+            var random = new Random(927);
+            foreach (int length in new[] { 0, 4, 65532, 65536, 65540, 1048572, 1048576, 1048580, 5760000 })
+            {
+                var pixels = new byte[length];
+                random.NextBytes(pixels);
+                for (int i = 3; i < pixels.Length; i += 28)
+                    pixels[i] = 0;
+                var original = (byte[])pixels.Clone();
+                var expected = ScalarRgbHistogram.Calculate(pixels);
+                var actual = RgbHistogram.Calculate(pixels);
+                Check(actual.Red.SequenceEqual(expected.Red) && actual.Green.SequenceEqual(expected.Green)
+                    && actual.Blue.SequenceEqual(expected.Blue) && actual.SampleCount == expected.SampleCount
+                    && actual.PeakCount == expected.PeakCount, $"Parallel histogram differs at {length} bytes.");
+                Check(pixels.SequenceEqual(original), "Histogram counting changed its input.");
+            }
+        });
+    }
+
+    private static async Task RunPlaybackBenchmark()
+    {
+        string path = Path.Combine(TemporaryDirectory, "playback-benchmark.mp4");
+        await RunVideoToolAsync("ffmpeg",
+        [
+            "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=5",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path
+        ]);
+        var window = (MainWindow)Application.Current.MainWindow;
+        var editor = window.Editor;
+        await editor.LoadAsync(path);
+        editor.PausePlayback();
+        await WaitForPreview(editor);
+        var fullFrame = PhotoService.Load(CreateFixture("processing-benchmark.png", 1600, 900), true);
+        Console.WriteLine($"PIPELINE 1600x900: original {await MeasureFramePipeline(fullFrame, scalar: true):F2}"
+            + $" -> optimized {await MeasureFramePipeline(fullFrame):F2} ms/frame");
+        var smallFrame = PhotoService.Load(Path.Combine(TemporaryDirectory, "processing-benchmark.png"), true, 640);
+        Console.WriteLine($"PIPELINE 640x360: original {await MeasureFramePipeline(smallFrame, scalar: true):F2}"
+            + $" -> optimized {await MeasureFramePipeline(smallFrame):F2} ms/frame");
+        int frames = 0;
+        double firstPosition = -1;
+        int playbackWidth = 0, playbackHeight = 0;
+        var clock = new Stopwatch();
+        editor.PropertyChanged += (_, e) =>
+        {
+            if (editor.IsPlaying && e.PropertyName == nameof(EditorViewModel.FramePosition))
+            {
+                if (!clock.IsRunning)
+                {
+                    clock.Start();
+                    firstPosition = editor.FramePosition;
+                }
+                playbackWidth = editor.OriginalPreview!.PixelWidth;
+                playbackHeight = editor.OriginalPreview.PixelHeight;
+                frames++;
+            }
+        };
+        editor.TogglePlayback();
+        var timeout = Stopwatch.StartNew();
+        while (editor.IsPlaying && timeout.Elapsed < TimeSpan.FromSeconds(20))
+            await Task.Delay(20);
+        clock.Stop();
+        double last = editor.FramePosition;
+        editor.PausePlayback();
+        await WaitForPreview(editor);
+        Console.WriteLine($"PLAYBACK 1080p/30: {frames} displayed frames in {clock.Elapsed.TotalSeconds:F2}s"
+            + $" = {frames / clock.Elapsed.TotalSeconds:F2} fps; media advanced {last - firstPosition:F2}s;"
+            + $" playback size {playbackWidth}x{playbackHeight}; paused size"
+            + $" {editor.OriginalPreview!.PixelWidth}x{editor.OriginalPreview.PixelHeight}");
+    }
+
+    private static Task<double> MeasureFramePipeline(PhotoFrame frame, bool scalar = false) => Task.Run(() =>
+    {
+        void ProcessFrame()
+        {
+            var corrected = scalar
+                ? frame with { Pixels = ScalarColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, new()) }
+                : PhotoService.Correct(frame, new());
+            if (scalar)
+            {
+                ScalarRgbHistogram.Calculate(frame.Pixels);
+                ScalarRgbHistogram.Calculate(corrected.Pixels);
+            }
+            else
+            {
+                RgbHistogram.Calculate(frame.Pixels);
+                RgbHistogram.Calculate(corrected.Pixels);
+            }
+            frame.ToBitmap();
+            corrected.ToBitmap();
+        }
+        for (int i = 0; i < 20; i++)
+            ProcessFrame();
+        var timer = Stopwatch.StartNew();
+        for (int i = 0; i < 100; i++)
+            ProcessFrame();
+        return timer.Elapsed.TotalMilliseconds / 100;
+    });
+
+    private static void RunPhotoTests()
+    {
+        Test("Quarter-turn photo exports preserve oriented pixels, alpha, and source bytes", () =>
+        {
+            byte[] pixels =
+            [
+                10,20,30,255, 40,50,60,128, 70,80,90,255,
+                100,110,120,255, 130,140,150,255, 160,170,180,255
+            ];
+            string source = Path.Combine(TemporaryDirectory, "rotation-source.png");
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(new PhotoFrame(pixels, 3, 2, 96, 96).ToBitmap()));
+            using (var stream = File.Create(source))
+                encoder.Save(stream);
+            byte[] original = File.ReadAllBytes(source);
+            foreach (var (angle, order) in new (int, int[])[]
+            {
+                (90, [3,0,4,1,5,2]), (180, [5,4,3,2,1,0]), (270, [2,5,1,4,0,3])
+            })
+            {
+                string destination = Path.Combine(TemporaryDirectory, $"rotation-{angle}.png");
+                PhotoService.Export(source, destination, CorrectionSettings.Neutral, rotationDegrees: angle);
+                var result = PhotoService.Load(destination, false);
+                byte[] expected = order.SelectMany(index => pixels.Skip(index * 4).Take(4)).ToArray();
+                Check(result.Width == (angle == 180 ? 3 : 2) && result.Height == (angle == 180 ? 2 : 3)
+                    && result.Pixels.SequenceEqual(expected), $"Rotation {angle} changed pixels or orientation.");
+            }
+            Check(File.ReadAllBytes(source).SequenceEqual(original), "Rotation overwrote the source photo.");
+        });
+        Test("PNG decode and neutral export preserve pixels and original", () =>
+        {
+            string source = CreateFixture("source.png", 240, 160);
+            byte[] originalFile = File.ReadAllBytes(source);
+            var frame = PhotoService.Load(source, preview: false);
+            string output = Path.Combine(TemporaryDirectory, "corrected.png");
+            PhotoService.Export(source, output, CorrectionSettings.Neutral);
+            var exported = PhotoService.Load(output, preview: false);
+            Check(frame.Pixels.SequenceEqual(exported.Pixels), "Lossless neutral export changed pixels.");
+            Check(File.ReadAllBytes(source).SequenceEqual(originalFile), "Original file changed.");
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            Throws<OperationCanceledException>(() => PhotoService.Export(source, output, new(), canceled.Token));
+            Check(PhotoService.Load(output, false).Pixels.SequenceEqual(frame.Pixels), "Canceled export replaced its destination.");
+            Throws<IOException>(() => PhotoService.Export(source, source, new()));
+            Throws<NotSupportedException>(() => PhotoService.Export(source, Path.Combine(TemporaryDirectory, "wrong.bmp"), new()));
+        });
+        Test("JPEG export is full-resolution and applies correction", () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "source.png");
+            string output = Path.Combine(TemporaryDirectory, "corrected.jpg");
+            PhotoService.Export(source, output, new());
+            var frame = PhotoService.Load(output, preview: false);
+            Check(frame.Width == 240 && frame.Height == 160, "JPEG export resized the photo.");
+            var original = PhotoService.Load(source, preview: false);
+            Check(frame.Pixels[2] > original.Pixels[2], "JPEG export did not apply warm correction.");
+        });
+        Test("Lossless photo export applies independent RGB gains", () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "source.png");
+            string output = Path.Combine(TemporaryDirectory, "rgb-gains.png");
+            var settings = CorrectionSettings.Neutral with { RedGain = 1.5, GreenGain = 0.5, BlueGain = 0 };
+            var frame = PhotoService.Load(source, false);
+            PhotoService.Export(source, output, settings);
+            var actual = PhotoService.Load(output, false);
+            Check(actual.Pixels.SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings))
+                && Enumerable.Range(0, actual.Pixels.Length / 4).All(i => actual.Pixels[i * 4] == 0),
+                "Photo export ignored the RGB gains.");
+        });
+        Test("Tagged sRGB photos decode consistently and export a color profile", () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "tagged.png");
+            var input = PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), false);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(input.ToBitmap(), null, null,
+                new ReadOnlyCollection<ColorContext>([new ColorContext(PixelFormats.Bgra32)])));
+            using (var stream = File.Create(source))
+                encoder.Save(stream);
+            var loaded = PhotoService.Load(source, true);
+            for (int channel = 0; channel < 3; channel++)
+                Check(Math.Abs(loaded.Pixels[channel] - input.Pixels[channel]) <= 1, "sRGB profile conversion changed colors.");
+            using var exported = File.OpenRead(Path.Combine(TemporaryDirectory, "corrected.jpg"));
+            var decoder = BitmapDecoder.Create(exported, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            Check(decoder.Frames[0].ColorContexts is { Count: > 0 }, "Export is missing its sRGB color profile.");
+        });
+        Test("PNG export preserves transparency through color management", () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "alpha.png");
+            var bitmap = BitmapSource.Create(2, 1, 96, 96, PixelFormats.Bgra32, null,
+                new byte[] { 170, 140, 65, 37, 100, 120, 50, 198 }, 8);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using (var stream = File.Create(source))
+                encoder.Save(stream);
+            string output = Path.Combine(TemporaryDirectory, "alpha-export.png");
+            PhotoService.Export(source, output, new());
+            var exported = PhotoService.Load(output, false);
+            Check(exported.Pixels[3] == 37 && exported.Pixels[7] == 198, "PNG export lost alpha.");
+        });
+        Test("Preview is bounded but export keeps original dimensions", () =>
+        {
+            string source = CreateFixture("large.png", 2000, 1000);
+            var preview = PhotoService.Load(source, preview: true);
+            Check(preview.Width == PhotoService.PreviewSize && preview.Height == 800, "Preview was not scaled proportionally.");
+            string output = Path.Combine(TemporaryDirectory, "large-export.png");
+            PhotoService.Export(source, output, new());
+            var full = PhotoService.Load(output, preview: false);
+            Check(full.Width == 2000 && full.Height == 1000, "Full-resolution export used the preview.");
+        });
+        Test("EXIF rotations and mirrors normalize pixels before export", () =>
+        {
+            foreach (ushort orientation in Enumerable.Range(1, 8).Select(i => (ushort)i))
+            {
+                var metadata = new BitmapMetadata("tiff");
+                metadata.SetQuery("/ifd/{ushort=274}", orientation);
+                var bitmap = BitmapSource.Create(2, 3, 96, 96, PixelFormats.Bgra32, null,
+                    new byte[] { 10, 0, 0, 255, 20, 0, 0, 255, 30, 0, 0, 255, 40, 0, 0, 255, 50, 0, 0, 255, 60, 0, 0, 255 }, 8);
+                var encoder = new TiffBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap, null, metadata, null));
+                string path = Path.Combine(TemporaryDirectory, $"orientation-{orientation}.tif");
+                using (var stream = File.Create(path))
+                    encoder.Save(stream);
+                var frame = PhotoService.Load(path, preview: false);
+                byte[][] expected =
+                [
+                    [10, 20, 30, 40, 50, 60], [20, 10, 40, 30, 60, 50],
+                    [60, 50, 40, 30, 20, 10], [50, 60, 30, 40, 10, 20],
+                    [10, 30, 50, 20, 40, 60], [50, 30, 10, 60, 40, 20],
+                    [60, 40, 20, 50, 30, 10], [20, 40, 60, 10, 30, 50]
+                ];
+                var actual = Enumerable.Range(0, 6).Select(i => frame.Pixels[i * 4]);
+                Check(actual.SequenceEqual(expected[orientation - 1]), $"EXIF orientation {orientation} is wrong.");
+                Check(frame.Width == (orientation >= 5 ? 3 : 2), "Oriented width is wrong.");
+            }
+        });
+        Test("Photo metadata reads camera, capture date, exposure, and oriented source dimensions", () =>
+        {
+            var metadata = new BitmapMetadata("tiff")
+            {
+                CameraManufacturer = "Test Camera",
+                CameraModel = "Underwater",
+                DateTaken = "2026-11-08 12:34:56"
+            };
+            metadata.SetQuery("/ifd/{ushort=274}", (ushort)6);
+            metadata.SetQuery("/ifd/exif/{ushort=33434}", ((ulong)125 << 32) | 1);
+            metadata.SetQuery("/ifd/exif/{ushort=33437}", ((ulong)10 << 32) | 28);
+            metadata.SetQuery("/ifd/exif/{ushort=34855}", (ushort)400);
+            metadata.SetQuery("/ifd/exif/{ushort=37386}", ((ulong)1 << 32) | 35);
+            var bitmap = BitmapSource.Create(2, 3, 96, 96, PixelFormats.Bgra32, null, new byte[24], 8);
+            var encoder = new TiffBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap, null, metadata, null));
+            string path = Path.Combine(TemporaryDirectory, "metadata.tif");
+            using (var stream = File.Create(path))
+                encoder.Save(stream);
+            string details = PhotoService.ReadMetadata(path);
+            Check(details.Contains("3 x 2") && details.Contains("Test Camera Underwater") && details.Contains("2026")
+                && details.Contains("1/125 s") && details.Contains("f/2.8") && details.Contains("ISO 400") && details.Contains("35 mm"),
+                $"EXIF metadata was missing or decoded incorrectly: {details}");
+        });
+    }
+
+    private static void PresentationKey(UIElement target, System.Windows.Input.Key key)
+    {
+        var args = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(target), Environment.TickCount, key)
+        { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+        target.RaiseEvent(args);
+        Check(args.Handled, $"{key} did not route to the presentation handler.");
+    }
+
+    private static async Task RunPresentationTests()
+    {
+        string photo = Path.Combine(TemporaryDirectory, "source.png");
+        string video = Path.Combine(TemporaryDirectory, "underwater clip.mp4");
+        await TestAsync("Video quarter-turn exports rotate pixels and dimensions while retaining duration and audio", async () =>
+        {
+            var info = await VideoService.ProbeAsync(video);
+            var source = await VideoService.ReadFrameAsync(info, 0, false);
+            byte[] original = File.ReadAllBytes(video);
+            foreach (int angle in new[] { 90, 180, 270 })
+            {
+                string destination = Path.Combine(TemporaryDirectory, $"video-rotation-{angle}.mp4");
+                await VideoService.ExportAsync(info, destination, CorrectionSettings.Neutral, rotationDegrees: angle);
+                var result = await VideoService.ProbeAsync(destination);
+                int width = angle == 180 ? source.Width : source.Height;
+                int height = angle == 180 ? source.Height : source.Width;
+                Check(result.Width == width && result.Height == height
+                    && Math.Abs(result.DurationSeconds - info.DurationSeconds) < 0.1, "Rotated export has incorrect dimensions or duration.");
+                var frame = await VideoService.ReadFrameAsync(result, 0, false);
+                byte[] expected = new byte[source.Pixels.Length];
+                for (int y = 0; y < source.Height; y++)
+                    for (int x = 0; x < source.Width; x++)
+                    {
+                        int targetX = angle == 90 ? source.Height - 1 - y : angle == 180 ? source.Width - 1 - x : y;
+                        int targetY = angle == 90 ? x : angle == 180 ? source.Height - 1 - y : source.Width - 1 - x;
+                        Array.Copy(source.Pixels, (y * source.Width + x) * 4, expected, (targetY * width + targetX) * 4, 4);
+                    }
+                double error = Enumerable.Range(0, expected.Length).Where(i => i % 4 != 3)
+                    .Average(i => Math.Abs(frame.Pixels[i] - expected[i]));
+                Check(error < 12, $"Video rotation {angle} is incorrect (mean channel error {error:F2}).");
+                string metadata = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", destination]);
+                using var json = JsonDocument.Parse(metadata);
+                Check(json.RootElement.GetProperty("streams").EnumerateArray().Any(stream =>
+                    stream.GetProperty("codec_type").GetString() == "audio"), "Rotation discarded the audio track.");
+            }
+            Check(File.ReadAllBytes(video).SequenceEqual(original), "Rotation overwrote the source video.");
+        });
+        var window = new MainWindow();
+        window.Show();
+        var editor = window.Editor;
+        try
+        {
+            await TestAsync("Photo rotation controls and F12 fullscreen preserve edits and reset orientation per media", async () =>
+            {
+                await editor.LoadAsync(photo);
+                await WaitForPreview(editor);
+                var left = FindVisuals<Button>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "RotateLeft");
+                var right = FindVisuals<Button>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "RotateRight");
+                left.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(editor.RotationDegrees == 270, "Rotate left did not turn counterclockwise.");
+                right.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(editor.RotationDegrees == 0, "Opposite rotations did not cancel.");
+                for (int i = 0; i < 5; i++)
+                    right.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(30);
+                Check(editor.RotationDegrees == 90 && editor.ImageInfo.StartsWith("160 x 240", StringComparison.Ordinal),
+                    "Repeated quarter turns did not wrap or swap the displayed dimensions.");
+                foreach (string id in new[] { "PhotoPreview", "OriginalPreview" })
+                {
+                    var image = FindVisuals<Image>(window).Single(control =>
+                        System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
+                    Check(image.LayoutTransform is RotateTransform { Angle: 90 }, "Comparison panes have different orientations.");
+                }
+                var field = FindVisuals<Slider>(FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Warmth")).Single();
+                field.Focus();
+                PresentationKey(field, System.Windows.Input.Key.F12);
+                var fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
+                var preview = (Image)fullscreen.FindName("FullscreenImage");
+                Check(fullscreen.IsVisible && fullscreen.Owner == window && fullscreen.WindowStyle == WindowStyle.None
+                    && fullscreen.WindowState == WindowState.Maximized && ReferenceEquals(preview.Source, editor.Preview)
+                    && preview.LayoutTransform is RotateTransform { Angle: 90 }, "Photo fullscreen lost its preview, rotation, or borderless presentation.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Escape);
+                Check(!fullscreen.IsVisible && window.IsVisible && editor.IsVerticalSplit && editor.RotationDegrees == 90,
+                    "Escape did not return to the unchanged editor view.");
+                PresentationKey(window, System.Windows.Input.Key.F12);
+                fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
+                PresentationKey(fullscreen, System.Windows.Input.Key.F12);
+                Check(!fullscreen.IsVisible, "F12 did not close fullscreen.");
+                string output = Path.Combine(TemporaryDirectory, "editor-rotated.png");
+                await editor.ExportAsync(output);
+                var result = PhotoService.Load(output, false);
+                Check(result.Width == 160 && result.Height == 240, "Editor export did not include rotation.");
+                await editor.LoadAsync(photo + ".missing");
+                Check(editor.RotationDegrees == 90, "Failed loading discarded the current rotation.");
+                editor.Reset();
+                Check(editor.RotationDegrees == 0, "Reset did not clear rotation.");
+                editor.RotateRight();
+                await editor.LoadAsync(photo);
+                Check(editor.RotationDegrees == 0, "A new media load inherited the previous rotation.");
+            });
+            await TestAsync("Video fullscreen starts paused video, preserves rotation, and supports pause and F12 exit", async () =>
+            {
+                await editor.LoadAsync(video);
+                await WaitForPlaybackFrame(editor, 0.2);
+                editor.RotateLeft();
+                await WaitForPlaybackFrame(editor, 0.4);
+                Check(editor.RotationDegrees == 270 && editor.IsPlaying, "Rotating a playing video stopped playback.");
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                PresentationKey(window, System.Windows.Input.Key.F12);
+                var fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
+                await WaitForPlaybackFrame(editor, 0.6);
+                var preview = (Image)fullscreen.FindName("FullscreenImage");
+                Check(ReferenceEquals(preview.Source, editor.Preview) && preview.LayoutTransform is RotateTransform { Angle: 270 },
+                    "Fullscreen video lost synchronization or orientation.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Space);
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying, "Fullscreen Space did not pause playback.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.F12);
+                Check(!fullscreen.IsVisible && !editor.IsPlaying && editor.RotationDegrees == 270,
+                    "Returning to the editor resumed a paused video or lost rotation.");
+                PresentationKey(window, System.Windows.Input.Key.F12);
+                fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
+                Check(editor.IsPlaying, "Reentering fullscreen did not start a paused video.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Escape);
+                Check(editor.IsPlaying && !fullscreen.IsVisible, "Leaving fullscreen unexpectedly stopped playback.");
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                string output = Path.Combine(TemporaryDirectory, "editor-rotated.mp4");
+                await editor.ExportAsync(output);
+                var result = await VideoService.ProbeAsync(output);
+                Check(result.Width == 48 && result.Height == 64, "Editor video export ignored rotation.");
+            });
+        }
+        finally { window.Close(); }
+        await TestAsync("Corrected review applies rotation before recycling the original", async () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "rotated-review.png");
+            string recycled = Path.Combine(TemporaryDirectory, "rotated-review-original.png");
+            File.Copy(photo, source);
+            using var review = new EditorViewModel(path => { File.Move(path, recycled); return Task.CompletedTask; });
+            await review.LoadAsync(source);
+            review.RotateLeft();
+            await review.ReviewAsync(ReviewAction.KeepCorrected);
+            var result = PhotoService.Load(Path.Combine(TemporaryDirectory, "color_corrected", "rotated-review.png"), false);
+            Check(result.Width == 160 && result.Height == 240 && File.Exists(recycled) && !File.Exists(source),
+                "Corrected review omitted rotation or failed to preserve the recycled original.");
+        });
+        await TestAsync("Closing the owner closes fullscreen and stops its video playback", async () =>
+        {
+            var owner = new MainWindow();
+            owner.Show();
+            try
+            {
+                await owner.Editor.LoadAsync(video);
+                PresentationKey(owner, System.Windows.Input.Key.F12);
+                var fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
+                owner.Close();
+                await Task.Delay(30);
+                Check(!fullscreen.IsVisible && !owner.Editor.IsPlaying, "Closing the owner retained fullscreen playback.");
+            }
+            finally
+            {
+                if (owner.IsVisible)
+                    owner.Close();
+            }
+        });
+    }
+
+    private static async Task RunEditorTests()
+    {
+        using var errors = new StringWriter();
+        var listener = new TextWriterTraceListener(errors);
+        PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
+        PresentationTraceSources.DataBindingSource.Listeners.Add(listener);
+        var window = (MainWindow)Application.Current.MainWindow;
+        try
+        {
+            var editor = window.Editor;
+            await TestAsync("Desktop opens with disabled image actions", async () =>
+            {
+                await Task.Delay(100);
+                Check(editor.IsEmpty && !editor.CanExport && editor.Preview is null && editor.Histogram is null, "Empty state is wrong.");
+                var appIcon = FindVisuals<Image>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "AppIcon");
+                Check(window.Icon is BitmapSource { PixelWidth: > 0 } && appIcon.Source is BitmapSource { PixelWidth: > 0 },
+                    "The application or window icon could not load from the embedded resources.");
+                var emptyIcon = FindVisuals<Image>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "EmptyStateIcon");
+                Check(emptyIcon.IsVisible && emptyIcon.ActualWidth > appIcon.ActualWidth * 3
+                    && emptyIcon.Source is BitmapSource logo && ReadPixels(logo).SequenceEqual(ReadPixels((BitmapSource)appIcon.Source)),
+                    "The empty state did not display a large version of the application icon.");
+                double height = window.Height;
+                try
+                {
+                    window.Height = window.MinHeight;
+                    window.UpdateLayout();
+                    var surface = (Border)window.FindName("PreviewSurface");
+                    var bounds = emptyIcon.TransformToAncestor(surface).TransformBounds(new Rect(emptyIcon.RenderSize));
+                    Check(bounds.Left >= 0 && bounds.Top >= 0 && bounds.Right <= surface.ActualWidth
+                        && bounds.Bottom <= surface.ActualHeight, "The empty-state icon is clipped at the minimum window height.");
+                }
+                finally
+                {
+                    window.Height = height;
+                    window.UpdateLayout();
+                }
+                Check(!FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "PhotoFileIcon").IsVisible
+                    && !FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoFileIcon").IsVisible,
+                    "Empty state shows a media type icon.");
+                Check(((ComboBox)window.FindName("ScopeSelector")).SelectedIndex == 0
+                    && ((RgbParadeControl)window.FindName("ParadeChart")).IsVisible
+                    && !((RgbHistogramControl)window.FindName("HistogramChart")).IsVisible,
+                    "The RGB parade is not the default scope.");
+            });
+            await TestAsync("Loading and rapid edits render the latest settings", async () =>
+            {
+                await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
+                Check(editor.HasImage && editor.CanExport && !editor.IsBusy, "Loading did not enable editing.");
+                Check(editor.IsVerticalSplit && !editor.ShowOriginal, "Photo did not open in vertical split.");
+                await Task.Delay(30);
+                window.UpdateLayout();
+                Check(!FindVisuals<Image>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "EmptyStateIcon").IsVisible,
+                    "The empty-state icon covered the loaded photo.");
+                Check(FindVisuals<Slider>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "DepthSlider").IsEnabled
+                    && FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Haze reduction (%)").IsEnabled,
+                    "Normal dive and haze adjustments were disabled.");
+                var photoIcon = FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "PhotoFileIcon");
+                var videoIcon = FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoFileIcon");
+                var fileName = FindVisuals<TextBlock>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "LoadedFileName");
+                Check(photoIcon.IsVisible && !videoIcon.IsVisible
+                    && photoIcon.TranslatePoint(new Point(), window).X >= fileName.TranslatePoint(new Point(fileName.ActualWidth, 0), window).X,
+                    "Loaded photo does not show its icon to the right of the filename.");
+                for (int i = 0; i < 10; i++)
+                    editor.DepthMeters = i * 5;
+                await WaitForPreview(editor);
+                var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new() { DepthMeters = 45 });
+                Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels), "A stale preview replaced the latest result.");
+                CheckHistogramMatchesPreview(editor);
+                var chart = FindVisuals<RgbHistogramControl>(window).Single();
+                Check(ReferenceEquals(chart.Histogram, editor.Histogram), "Chart did not receive the corrected histogram.");
+            });
+            await TestAsync("RGB controls update previews and parade; rotation and original comparison stay synchronized", async () =>
+            {
+                var chart = (RgbParadeControl)window.FindName("ParadeChart");
+                foreach (var (label, gain) in new[] { ("Red (%)", 150.0), ("Green (%)", 50.0), ("Blue (%)", 0.0) })
+                {
+                    var adjustment = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == label);
+                    FindVisuals<Slider>(adjustment).Single().SetCurrentValue(Slider.ValueProperty, gain);
+                }
+                await WaitForPreview(editor);
+                Check(editor.RedGain == 150 && editor.GreenGain == 50 && editor.BlueGain == 0,
+                    "The channel sliders did not update their bindings.");
+                var input = PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true);
+                var settings = new CorrectionSettings { DepthMeters = 45, RedGain = 1.5, GreenGain = 0.5, BlueGain = 0 };
+                Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(input, settings).Pixels),
+                    "The preview ignored the RGB sliders.");
+                await CheckParadeMatchesPreview(chart, editor);
+                editor.RotateRight();
+                await CheckParadeMatchesPreview(chart, editor);
+                editor.Comparison = ComparisonMode.Single;
+                editor.ShowOriginal = true;
+                await CheckParadeMatchesPreview(chart, editor);
+                Check(ReadPixels(editor.Preview!).SequenceEqual(input.Pixels), "RGB gains affected original comparison.");
+                editor.Reset();
+                editor.ShowOriginal = false;
+                editor.Comparison = ComparisonMode.Vertical;
+                await WaitForPreview(editor);
+                await CheckParadeMatchesPreview(chart, editor);
+                Check(editor.RedGain == 100 && editor.GreenGain == 100 && editor.BlueGain == 100
+                    && FindVisuals<AdjustmentControl>(window).Where(control =>
+                        control.Label is "Red (%)" or "Green (%)" or "Blue (%)").All(control => control.Value == 100),
+                    "Reset did not restore neutral channel gains.");
+                window.UpdateLayout();
+                var bitmap = new RenderTargetBitmap((int)chart.ActualWidth, (int)chart.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(chart);
+                byte[] rendered = ReadPixels(bitmap);
+                for (int channel = 0; channel < 3; channel++)
+                {
+                    int colored = 0;
+                    for (int i = 0; i < rendered.Length; i += 4)
+                        if (rendered[i + 2 - channel] > 1.5 * rendered[i + (3 - channel) % 3]
+                            && rendered[i + 2 - channel] > 1.5 * rendered[i + (4 - channel) % 3])
+                            colored++;
+                    Check(colored > 10, "A parade channel did not render.");
+                }
+            });
+            await TestAsync("Parade coalesces continuous frames and clears pending work on clear or close", async () =>
+            {
+                var chart = new RgbParadeControl { Height = 180 };
+                var scopeWindow = new Window
+                {
+                    Owner = window,
+                    Content = chart,
+                    Width = 350,
+                    Height = 220,
+                    ShowInTaskbar = false,
+                    ShowActivated = false
+                };
+                try
+                {
+                    scopeWindow.Show();
+                    BitmapSource? previous = null;
+                    int updates = 0;
+                    for (int i = 0; i < 60; i++)
+                    {
+                        chart.Source = new PhotoFrame([0, 0, (byte)i, 255], 1, 1, 96, 96).ToBitmap();
+                        await Task.Delay(8);
+                        if (chart.RenderedSource is not null && !ReferenceEquals(chart.RenderedSource, previous))
+                        {
+                            previous = chart.RenderedSource;
+                            updates++;
+                        }
+                    }
+                    Check(updates >= 2 && chart.LastError is null, "Continuous frames starved or failed the parade.");
+                    var timer = Stopwatch.StartNew();
+                    while (!ReferenceEquals(chart.RenderedSource, chart.Source) && timer.Elapsed < TimeSpan.FromSeconds(10))
+                        await Task.Delay(20);
+                    Check(ReferenceEquals(chart.RenderedSource, chart.Source) && chart.Parade![0, 0, 59] == 1,
+                        "Coalescing did not settle on the newest frame.");
+                    chart.Source = new PhotoFrame(Enumerable.Range(0, 96)
+                        .SelectMany(_ => new byte[] { 23, 87, 173, 255 }).ToArray(), 96, 1, 96, 96).ToBitmap();
+                    timer.Restart();
+                    while (!ReferenceEquals(chart.RenderedSource, chart.Source) && timer.Elapsed < TimeSpan.FromSeconds(10))
+                        await Task.Delay(20);
+                    Check(ReferenceEquals(chart.RenderedSource, chart.Source), "Flat-color scope did not update.");
+                    scopeWindow.UpdateLayout();
+                    var bitmap = new RenderTargetBitmap((int)chart.ActualWidth, 180, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(chart);
+                    byte[] rendered = ReadPixels(bitmap);
+                    for (int channel = 0; channel < 3; channel++)
+                    {
+                        int colored = 0;
+                        for (int i = 0; i < rendered.Length; i += 4)
+                            if (rendered[i + 2 - channel] > 1.5 * rendered[i + (3 - channel) % 3]
+                                && rendered[i + 2 - channel] > 1.5 * rendered[i + (4 - channel) % 3])
+                                colored++;
+                        Check(colored > 20, "Downscaling dropped a thin constant-level waveform.");
+                    }
+                    chart.Source = editor.Preview;
+                    chart.Source = null;
+                    timer.Restart();
+                    while (chart.IsUpdating && timer.Elapsed < TimeSpan.FromSeconds(10))
+                        await Task.Delay(20);
+                    Check(chart.Parade is null && chart.RenderedSource is null && !chart.IsUpdating,
+                        "Pending sampling repopulated a cleared source.");
+                    chart.Source = editor.Preview;
+                    scopeWindow.Close();
+                    timer.Restart();
+                    while (chart.IsUpdating && timer.Elapsed < TimeSpan.FromSeconds(10))
+                        await Task.Delay(20);
+                    Check(chart.Parade is null && chart.RenderedSource is null && !chart.IsUpdating,
+                        "Sampling continued after the scope window closed.");
+                }
+                finally
+                {
+                    scopeWindow.Close();
+                }
+            });
+            await TestAsync("Scope selector retains histogram and stops hidden parade work", async () =>
+            {
+                var selector = (ComboBox)window.FindName("ScopeSelector");
+                var parade = (RgbParadeControl)window.FindName("ParadeChart");
+                var histogram = (RgbHistogramControl)window.FindName("HistogramChart");
+                selector.SelectedIndex = 1;
+                await Task.Delay(150);
+                editor.RedGain = 120;
+                await WaitForPreview(editor);
+                await Task.Delay(150);
+                Check(histogram.IsVisible && !parade.IsVisible && parade.Parade is null && !parade.IsUpdating,
+                    "Selecting histogram did not release and stop the hidden parade.");
+                selector.SelectedIndex = 0;
+                await CheckParadeMatchesPreview(parade, editor);
+                editor.Reset();
+                await WaitForPreview(editor);
+                selector.SelectedIndex = 1;
+                await Task.Delay(30);
+            });
+            await TestAsync("Depth unit switching preserves physical depth in bound UI", async () =>
+            {
+                editor.DepthMeters = 60;
+                editor.UnitIndex = 1;
+                await Task.Delay(30);
+                editor.UnitIndex = 0;
+                await Task.Delay(30);
+                Check(Math.Abs(editor.DepthMeters - 60) < 1e-10, "Bound depth was clamped by switching units.");
+                Check(Math.Abs(editor.Depth - DepthUnits.ToFeet(60)) < 1e-10, "Feet label is incorrect.");
+                editor.Depth = 100;
+                Check(Math.Abs(editor.DepthMeters - 30.48) < 1e-10, "Setting feet did not update meters.");
+            });
+            await TestAsync("Original comparison and reset work", async () =>
+            {
+                editor.ShowOriginal = true;
+                var input = PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true);
+                Check(ReadPixels(editor.Preview!).SequenceEqual(input.Pixels), "Original comparison is not the source.");
+                CheckHistogramMatchesPreview(editor);
+                editor.Reset();
+                editor.ShowOriginal = false;
+                await WaitForPreview(editor);
+                Check(Math.Abs(editor.DepthMeters - 15) < 1e-10, "Reset did not restore depth.");
+                Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(input, new()).Pixels), "Reset did not restore correction.");
+                CheckHistogramMatchesPreview(editor);
+            });
+            await TestAsync("Opening photos restores vertical split without changing layout on failure", async () =>
+            {
+                foreach (var mode in new[] { ComparisonMode.Single, ComparisonMode.Horizontal })
+                {
+                    editor.Comparison = mode;
+                    editor.ShowOriginal = true;
+                    await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
+                    Check(editor.IsVerticalSplit && !editor.ShowOriginal,
+                        "Opening another photo did not restore vertical split.");
+                }
+                editor.Comparison = ComparisonMode.Horizontal;
+                await editor.LoadAsync(Path.Combine(TemporaryDirectory, "missing.png"));
+                Check(editor.IsHorizontalSplit, "A failed open changed the comparison layout.");
+            });
+            await TestAsync("Comparison icons show synchronized top/bottom and left/right photo panes", async () =>
+            {
+                Button Control(string id) => FindVisuals<Button>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
+                Image ImageControl(string id) => FindVisuals<Image>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
+                var originalImage = ImageControl("OriginalPreview");
+                var editedImage = ImageControl("PhotoPreview");
+                Control("HorizontalSplit").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(40);
+                window.UpdateLayout();
+                Check(editor.IsHorizontalSplit && originalImage.IsVisible && editedImage.IsVisible,
+                    "Horizontal icon did not show both images.");
+                Check(originalImage.TranslatePoint(new Point(), window).Y < editedImage.TranslatePoint(new Point(), window).Y,
+                    "Original is not above edited in the horizontal layout.");
+                Check(ReferenceEquals(originalImage.Source, editor.OriginalPreview)
+                    && ReferenceEquals(editedImage.Source, editor.EditedPreview), "Comparison panes use the wrong images.");
+                Control("VerticalSplit").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(40);
+                window.UpdateLayout();
+                Check(editor.IsVerticalSplit
+                    && originalImage.TranslatePoint(new Point(), window).X < editedImage.TranslatePoint(new Point(), window).X,
+                    "Original is not left of edited in the vertical layout.");
+                Control("ShowOriginal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(40);
+                Check(!editor.IsSplit && editor.ShowOriginal && !originalImage.IsVisible
+                    && ReferenceEquals(editedImage.Source, editor.OriginalPreview), "Toggle did not show full-frame original.");
+                Control("ShowOriginal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(40);
+                Check(!editor.ShowOriginal && ReferenceEquals(editedImage.Source, editor.EditedPreview),
+                    "Toggle did not return to full-frame edited.");
+                Throws<ArgumentOutOfRangeException>(() => editor.Comparison = (ComparisonMode)99);
+            });
+            await TestAsync("Actual sliders update the bound correction in both directions", async () =>
+            {
+                var warmth = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Warmth");
+                var slider = FindVisuals<Slider>(warmth).Single();
+                slider.Value = -40;
+                await Task.Delay(20);
+                Check(Math.Abs(editor.Warmth + 40) < 1e-10, "Dragging the slider did not update correction settings.");
+                editor.Warmth = 25;
+                await Task.Delay(20);
+                Check(Math.Abs(slider.Value - 25) < 1e-10, "Settings did not update the slider.");
+                editor.Reset();
+                await WaitForPreview(editor);
+            });
+            await TestAsync("Histogram updates throughout continuous slider editing", async () =>
+            {
+                int updates = 0;
+                void OnChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+                {
+                    if (args.PropertyName == nameof(EditorViewModel.Histogram))
+                    {
+                        updates++;
+                    }
+                }
+                editor.PropertyChanged += OnChanged;
+                try
+                {
+                    for (int i = 0; i < 15; i++)
+                    {
+                        editor.Warmth = -70 + i * 10;
+                        await Task.Delay(40);
+                        CheckHistogramMatchesPreview(editor);
+                    }
+                    Check(updates >= 2, "Histogram did not update until editing stopped.");
+                    await WaitForPreview(editor);
+                    CheckHistogramMatchesPreview(editor);
+                    var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new() { Warmth = 0.7 });
+                    Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels), "Continuous edits did not finish on the latest settings.");
+                }
+                finally { editor.PropertyChanged -= OnChanged; }
+                editor.Reset();
+                await WaitForPreview(editor);
+            });
+            await TestAsync("Loading another photo replaces both original and corrected histograms", async () =>
+            {
+                editor.Warmth = 60;
+                await editor.LoadAsync(Path.Combine(TemporaryDirectory, "alpha.png"));
+                editor.ShowOriginal = true;
+                CheckHistogramMatchesPreview(editor);
+                Check(editor.Histogram!.SampleCount == 2, "New source histogram retained the previous image's pixels.");
+                await WaitForPreview(editor);
+                CheckHistogramMatchesPreview(editor);
+                editor.ShowOriginal = false;
+                CheckHistogramMatchesPreview(editor);
+                editor.Reset();
+                await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
+                await WaitForPreview(editor);
+            });
+            await TestAsync("Failed loads retain the previous photo and report an error", async () =>
+            {
+                string filename = editor.FileName;
+                await editor.LoadAsync(Path.Combine(TemporaryDirectory, "missing.png"));
+                Check(editor.HasImage && editor.FileName == filename && !editor.IsBusy, "Failed load lost the current photo.");
+                Check(editor.Status.StartsWith("Could not open photo:"), "Load error was hidden.");
+                string corrupt = Path.Combine(TemporaryDirectory, "corrupt.jpg");
+                await File.WriteAllTextAsync(corrupt, "not a photo");
+                await editor.LoadAsync(corrupt);
+                Check(editor.HasImage && editor.Status.StartsWith("Could not open photo:"), "Corrupt photo errors were not handled.");
+                CheckHistogramMatchesPreview(editor);
+            });
+            await TestAsync("Export snapshots settings even while showing original", async () =>
+            {
+                editor.ShowOriginal = true;
+                string output = Path.Combine(TemporaryDirectory, "editor-export.png");
+                await editor.ExportAsync(output);
+                var result = PhotoService.Load(output, false);
+                var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), false), new());
+                Check(result.Pixels.SequenceEqual(expected.Pixels), "Export used original or stale preview.");
+                Check(editor.Status.StartsWith("Saved ") && editor.CanExport, "Export did not finish cleanly.");
+                await editor.ExportAsync(Path.Combine(TemporaryDirectory, "source.png"));
+                Check(editor.Status.StartsWith("Could not export photo:"), "Original overwrite error was hidden.");
+            });
+            Test("XAML bindings resolve without errors", () =>
+            {
+                listener.Flush();
+                Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
+                Check(FindVisuals<Slider>(window).Count() == 14, "Not all adjustment and timeline sliders were rendered.");
+            });
+            Test("RGB chart renders all three channels and handles an empty histogram", () =>
+            {
+                var chart = FindVisuals<RgbHistogramControl>(window).Single();
+                var bitmap = new RenderTargetBitmap((int)chart.ActualWidth, (int)chart.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(chart);
+                var pixels = ReadPixels(bitmap);
+                bool red = false, green = false, blue = false;
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    red |= pixels[i + 2] > 100 && pixels[i + 2] > pixels[i + 1] * 1.3;
+                    green |= pixels[i + 1] > 100 && pixels[i + 1] > pixels[i + 2] * 1.3;
+                    blue |= pixels[i] > 100 && pixels[i] > pixels[i + 1] * 1.3;
+                }
+                Check(red && green && blue, "Chart is missing a rendered RGB channel.");
+                var empty = new RgbHistogramControl { Width = 256, Height = 100, Histogram = RgbHistogram.Calculate([]) };
+                empty.Measure(new Size(256, 100));
+                empty.Arrange(new Rect(0, 0, 256, 100));
+                new RenderTargetBitmap(256, 100, 96, 96, PixelFormats.Pbgra32).Render(empty);
+            });
+            Test("A bright histogram remains readable despite an isolated black spike", () =>
+            {
+                var pixels = new byte[64_000 * 4];
+                for (int i = 0; i < 64_000; i++)
+                {
+                    byte value = i < 10_000 ? (byte)0 : (byte)(160 + (i - 10_000) % 96);
+                    pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = value;
+                    pixels[i * 4 + 3] = 255;
+                }
+                var histogram = RgbHistogram.Calculate(pixels);
+                Check(histogram.Red[0] == 10_000 && histogram.Red.Skip(160).Sum() == 54_000,
+                    "The mostly bright fixture was incorrectly counted as dark.");
+                var chart = new RgbHistogramControl { Width = 256, Height = 100, Histogram = histogram };
+                int CurveTop()
+                {
+                    chart.Measure(new Size(256, 100));
+                    chart.Arrange(new Rect(0, 0, 256, 100));
+                    var bitmap = new RenderTargetBitmap(256, 100, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(chart);
+                    var rendered = ReadPixels(bitmap);
+                    return Enumerable.Range(0, 100).First(y =>
+                        rendered[(y * 256 + 200) * 4 + 2] > 100);
+                }
+                int top = CurveTop();
+                Check(top < 60, $"The bright distribution was flattened to the baseline (curve starts at y={top}/100).");
+                chart.UseLogarithmicScale = false;
+                Check(CurveTop() > 85, "Linear counts did not retain the proportional frequency scale.");
+                Check(ReferenceEquals(chart.Histogram, histogram) && histogram.Red[0] == 10_000
+                    && histogram.Red.Skip(160).Sum() == 54_000, "Display scaling modified the actual bins.");
+                chart.Histogram = RgbHistogram.Calculate([0, 0, 0, 255]);
+                chart.UseLogarithmicScale = true;
+                var black = new RenderTargetBitmap(256, 100, 96, 96, PixelFormats.Pbgra32);
+                black.Render(chart);
+            });
+            await TestAsync("Histogram scale toggle redraws without changing the displayed photo", async () =>
+            {
+                var chart = FindVisuals<RgbHistogramControl>(window).Single();
+                var toggle = FindVisuals<CheckBox>(window).Single(control => Equals(control.Content, "Log scale"));
+                var preview = editor.Preview;
+                var histogram = editor.Histogram;
+                Check(chart.UseLogarithmicScale && toggle.IsChecked == true, "The default scale is not clearly selected.");
+                toggle.IsChecked = false;
+                await Task.Delay(20);
+                Check(!chart.UseLogarithmicScale, "Scale toggle did not update the chart.");
+                toggle.IsChecked = true;
+                await Task.Delay(20);
+                Check(chart.UseLogarithmicScale, "Scale toggle did not restore logarithmic counts.");
+                Check(ReferenceEquals(editor.Preview, preview) && ReferenceEquals(editor.Histogram, histogram),
+                    "Changing the scale reprocessed the photo or changed its histogram.");
+            });
+            await TestAsync("Adjustment pane scrolls and dropdown labels have readable contrast", async () =>
+            {
+                var viewer = FindVisuals<ScrollViewer>(window).Single(control => control.ScrollableHeight > 0);
+                viewer.ScrollToEnd();
+                await Task.Delay(40);
+                Check(viewer.VerticalOffset > 0, "Lower adjustment controls cannot be reached.");
+                viewer.ScrollToHome();
+                await Task.Delay(40);
+                foreach (var combo in FindVisuals<ComboBox>(window))
+                {
+                    var label = FindVisuals<TextBlock>(combo).First(block => !string.IsNullOrEmpty(block.Text));
+                    Check(label.Foreground is SolidColorBrush brush && brush.Color.R < 100,
+                        "A dropdown label has light text on a light background.");
+                }
+            });
+            await RunVideoEditorTests(editor, window);
+            Test("Video UI bindings resolve without errors", () =>
+            {
+                listener.Flush();
+                Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
+            });
+            string? screenshot = Environment.GetEnvironmentVariable("DIVECLEAR_TEST_SCREENSHOT");
+            if (!string.IsNullOrEmpty(screenshot))
+            {
+                await Task.Delay(150);
+                var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(window);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using var stream = File.Create(screenshot);
+                encoder.Save(stream);
+            }
+        }
+        finally
+        {
+            window.Close();
+            PresentationTraceSources.DataBindingSource.Listeners.Remove(listener);
+            listener.Dispose();
+        }
+    }
+
+    private static IEnumerable<T> FindVisuals<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T result)
+                yield return result;
+            foreach (var nested in FindVisuals<T>(child))
+                yield return nested;
+        }
+    }
+
+    private static async Task RunFolderTests()
+    {
+        string folder = Path.Combine(TemporaryDirectory, "folder workflow");
+        Directory.CreateDirectory(folder);
+        File.Copy(Path.Combine(TemporaryDirectory, "large.png"), Path.Combine(folder, "01-photo.PNG"));
+        File.Copy(Path.Combine(TemporaryDirectory, "underwater clip.mp4"), Path.Combine(folder, "02-video.mp4"));
+        File.WriteAllText(Path.Combine(folder, "03-broken.jpg"), "Not an image");
+        File.Copy(Path.Combine(TemporaryDirectory, "source.png"), Path.Combine(folder, "04-photo.png"));
+        File.WriteAllText(Path.Combine(folder, "notes.txt"), "Not media");
+        Directory.CreateDirectory(Path.Combine(folder, "nested"));
+        File.Copy(Path.Combine(TemporaryDirectory, "source.png"), Path.Combine(folder, "nested", "hidden.png"));
+        var window = new MainWindow();
+        window.Show();
+        var editor = window.Editor;
+        var carried = new CorrectionSettings
+        {
+            DepthMeters = 27,
+            DistanceMeters = 4,
+            Water = WaterType.Green,
+            Strength = 0.55,
+            ArtificialLight = 0.3,
+            Warmth = 0.4,
+            Tint = -0.2,
+            Exposure = 0.5,
+            Contrast = 0.22,
+            Saturation = 0.3,
+            Dehaze = 0.15
+        };
+        try
+        {
+            await TestAsync("Opening a folder carries all correction settings into its first image", async () =>
+            {
+                editor.DepthMeters = carried.DepthMeters;
+                editor.Distance = carried.DistanceMeters;
+                editor.WaterIndex = (int)carried.Water;
+                editor.Strength = carried.Strength * 100;
+                editor.ArtificialLight = carried.ArtificialLight * 100;
+                editor.Warmth = carried.Warmth * 100;
+                editor.Tint = carried.Tint * 100;
+                editor.Exposure = carried.Exposure;
+                editor.Contrast = carried.Contrast * 100;
+                editor.Saturation = carried.Saturation * 100;
+                editor.Dehaze = carried.Dehaze * 100;
+                editor.UnitIndex = 1;
+                await editor.LoadAsync(folder);
+                Check(editor.HasFolder && editor.MediaItems.Count == 4 && editor.SelectedMediaIndex == 0,
+                    "Folder filtering, sorting, or initial selection failed.");
+                Check(editor.FileName == "01-photo.PNG" && !editor.ShowOriginal && !editor.CanPrevious && editor.CanNext,
+                    "Initial folder navigation state is incorrect.");
+                var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(folder, "01-photo.PNG"), true), carried);
+                Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels) && editor.UnitIndex == 1,
+                    "Opening a folder reset correction settings or depth units.");
+                Check(editor.Metadata.Contains("2,000 x 1,000") && editor.Metadata.Contains("PNG") && editor.Metadata.Contains("MB"),
+                    "Source metadata used preview dimensions or omitted file details.");
+                await editor.ThumbnailsLoaded;
+                Check(editor.MediaItems[0].Thumbnail is { PixelWidth: <= 160 }
+                    && editor.MediaItems[1].Thumbnail is not null && editor.MediaItems[2].Thumbnail is null,
+                    "Photo/video thumbnails or unreadable thumbnail handling failed.");
+                await Task.Delay(50);
+                var ribbon = (ListBox)window.FindName("MediaRibbon");
+                Check(ribbon.Items.Count == 4 && ribbon.SelectedIndex == 0, "Bound ribbon did not select the first item.");
+                var details = FindVisuals<TextBlock>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "MediaMetadata");
+                Check(details.Text == editor.Metadata, "Metadata was not displayed beneath the preview.");
+            });
+            await TestAsync("Ribbon background stays dark while disabled for media loading", async () =>
+            {
+                var ribbon = (ListBox)window.FindName("MediaRibbon");
+                try
+                {
+                    ribbon.SetCurrentValue(UIElement.IsEnabledProperty, false);
+                    await Task.Delay(20);
+                    window.UpdateLayout();
+                    var bitmap = new RenderTargetBitmap((int)ribbon.ActualWidth, (int)ribbon.ActualHeight,
+                        96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(ribbon);
+                    byte[] pixels = ReadPixels(bitmap);
+                    int sample = ((bitmap.PixelHeight / 2) * bitmap.PixelWidth + bitmap.PixelWidth - 5) * 4;
+                    Check(pixels[sample] < 100 && pixels[sample + 1] < 100 && pixels[sample + 2] < 100,
+                        $"Disabled ribbon flashed a light background: RGB {pixels[sample + 2]}, {pixels[sample + 1]}, {pixels[sample]}.");
+                }
+                finally { ribbon.SetCurrentValue(UIElement.IsEnabledProperty, true); }
+            });
+            await TestAsync("Ribbon scrollbar fills the horizontal area and scrolls in the correct direction", async () =>
+            {
+                var ribbon = (ListBox)window.FindName("MediaRibbon");
+                try
+                {
+                    ribbon.Width = 400;
+                    window.UpdateLayout();
+                    await Task.Delay(20);
+                    var viewer = FindVisuals<ScrollViewer>(ribbon).Single();
+                    var bar = FindVisuals<System.Windows.Controls.Primitives.ScrollBar>(ribbon)
+                        .Single(control => control.Orientation == Orientation.Horizontal);
+                    Check(bar.IsVisible && bar.ActualWidth > 300 && bar.ActualHeight is > 0 and <= 24,
+                        $"Horizontal ribbon scrollbar is incorrectly sized: {bar.ActualWidth} x {bar.ActualHeight}, visible {bar.IsVisible}, scrollable width {viewer.ScrollableWidth}.");
+                    var track = FindVisuals<System.Windows.Controls.Primitives.Track>(bar).Single();
+                    Check(!track.IsDirectionReversed, "Horizontal scrolling runs in the wrong direction.");
+                    viewer.ScrollToRightEnd();
+                    await Task.Delay(30);
+                    double offset = viewer.HorizontalOffset;
+                    Check(offset > 0, "The ribbon cannot scroll to later media.");
+                    ((System.Windows.Input.RoutedCommand)track.DecreaseRepeatButton.Command).Execute(null, track.DecreaseRepeatButton);
+                    await Task.Delay(30);
+                    Check(viewer.HorizontalOffset < offset, "Clicking left on the ribbon scrollbar does not move toward earlier media.");
+                }
+                finally { ribbon.ClearValue(FrameworkElement.WidthProperty); }
+            });
+            await TestAsync("Folder navigation opens videos on frame zero and preserves the current item on failure", async () =>
+            {
+                editor.Exposure = 2;
+                carried = carried with { Exposure = 2 };
+                await editor.MoveMediaAsync(1);
+                Check(editor.SelectedMediaIndex == 1 && editor.IsVideo && editor.IsPlaying && editor.FramePosition == 0 && editor.Exposure == 2,
+                    "Next item reset correction or did not automatically play from the first video frame.");
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                var info = await VideoService.ProbeAsync(Path.Combine(folder, "02-video.mp4"));
+                var expected = PhotoService.Correct(await VideoService.ReadFrameAsync(info, 0, true), carried);
+                Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels) && editor.Metadata.Contains("fps"),
+                    "Video correction or metadata is missing.");
+                editor.TogglePlayback();
+                await WaitForPlaybackFrame(editor, 0.2);
+                await editor.SelectMediaAsync(3);
+                Check(!editor.IsPlaying && !editor.IsVideo && !editor.CanNext && editor.CanPrevious,
+                    "Moving to a photo did not stop playback or update boundary controls.");
+                Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(
+                    PhotoService.Load(Path.Combine(folder, "04-photo.png"), true), carried).Pixels),
+                    "Switching from video to photo lost correction settings.");
+                var preview = editor.Preview;
+                string metadata = editor.Metadata;
+                await editor.MoveMediaAsync(-1);
+                Check(editor.SelectedMediaIndex == 3 && ReferenceEquals(editor.Preview, preview)
+                    && editor.Metadata == metadata && editor.Status.StartsWith("Could not open"),
+                    "Unreadable item replaced the current selection, metadata, or preview.");
+                await editor.MoveMediaAsync(1);
+                Check(editor.SelectedMediaIndex == 3, "Next navigation ran past the last item.");
+                var ribbon = (ListBox)window.FindName("MediaRibbon");
+                ribbon.SelectedIndex = 0;
+                var timer = Stopwatch.StartNew();
+                while ((editor.IsBusy || editor.SelectedMediaIndex != 0) && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(editor.SelectedMediaIndex == 0 && ribbon.SelectedIndex == 0, "Clicking a ribbon item did not open it.");
+                await editor.MoveMediaAsync(-1);
+                Check(editor.SelectedMediaIndex == 0, "Previous navigation ran before the first item.");
+                ((Border)window.FindName("PreviewSurface")).Focus();
+                var key = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Right)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(key);
+                timer.Restart();
+                while ((editor.IsBusy || editor.SelectedMediaIndex != 1) && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(key.Handled && editor.SelectedMediaIndex == 1, "Right arrow did not navigate from the preview to the next media.");
+                var timeline = FindVisuals<Slider>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoTimeline");
+                timeline.Focus();
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                double position = editor.FramePosition;
+                var timelineKey = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Right)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(timelineKey);
+                timer.Restart();
+                while (editor.IsBusy && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(timelineKey.Handled && editor.SelectedMediaIndex == 1 && editor.FramePosition == position,
+                    "Right arrow changed the timeline instead of attempting shuttle navigation.");
+            });
+            await TestAsync("Left arrow and horizontal mouse gestures navigate one ribbon item at a time", async () =>
+            {
+                var warmth = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Warmth");
+                var slider = FindVisuals<Slider>(warmth).Single();
+                slider.Focus();
+                double value = slider.Value;
+                var left = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Left)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(left);
+                var timer = Stopwatch.StartNew();
+                while ((editor.IsBusy || editor.SelectedMediaIndex != 0) && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(left.Handled && editor.SelectedMediaIndex == 0 && slider.Value == value,
+                    "Left arrow did not navigate the shuttle without changing the focused adjustment.");
+                var preview = editor.Preview;
+                await editor.MoveMediaFromDragAsync(20);
+                Check(editor.SelectedMediaIndex == 0 && ReferenceEquals(editor.Preview, preview),
+                    "A small mouse movement accidentally changed media.");
+                await editor.MoveMediaFromDragAsync(80);
+                Check(editor.SelectedMediaIndex == 1 && editor.IsVideo && editor.IsPlaying && editor.FramePosition == 0,
+                    "Rightward mouse navigation did not select and automatically play the next video.");
+                await editor.MoveMediaFromDragAsync(-80);
+                Check(editor.SelectedMediaIndex == 0 && !editor.IsVideo, "Leftward mouse navigation did not select the previous photo.");
+                await editor.MoveMediaFromDragAsync(-1000);
+                Check(editor.SelectedMediaIndex == 0, "Mouse navigation moved before the first ribbon item.");
+                await editor.MoveMediaFromDragAsync(1000);
+                Check(editor.SelectedMediaIndex == 1, "A single large mouse gesture skipped multiple ribbon items.");
+                Throws<ArgumentOutOfRangeException>(() => editor.MoveMediaFromDragAsync(double.NaN));
+            });
+            await TestAsync("Empty and missing folders are handled and single-file opening exits folder browsing", async () =>
+            {
+                await editor.OpenFolderAsync(Path.Combine(folder, "missing"));
+                Check(editor.MediaItems.Count == 4 && editor.SelectedMediaIndex == 1, "Failed enumeration replaced the folder.");
+                await editor.OpenFolderAsync(Path.Combine(folder, "nested"));
+                await editor.ThumbnailsLoaded;
+                Check(editor.MediaItems.Count == 1 && !editor.CanPrevious && !editor.CanNext, "One-item boundaries failed.");
+                string empty = Path.Combine(folder, "empty");
+                Directory.CreateDirectory(empty);
+                await editor.OpenFolderAsync(empty);
+                Check(editor.HasFolder && editor.MediaItems.Count == 0 && editor.SelectedMediaIndex == -1
+                    && !editor.CanNext && !editor.CanPrevious && editor.Status.Contains("no supported"),
+                    "Empty-folder state is incorrect.");
+                await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
+                Check(!editor.HasFolder && editor.MediaItems.Count == 0 && editor.HasImage,
+                    "Single-file opening retained an unrelated folder ribbon.");
+                Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(
+                    PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), carried).Pixels),
+                    "Opening another folder or a single file reset correction settings.");
+                var warmth = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Warmth");
+                foreach (var control in FindVisuals<Slider>(warmth).Cast<Control>()
+                    .Concat(FindVisuals<TextBox>(warmth)).Concat(FindVisuals<ComboBox>(window)))
+                {
+                    control.Focus();
+                    foreach (var direction in new[] { System.Windows.Input.Key.Left, System.Windows.Input.Key.Right })
+                    {
+                        var key = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                            PresentationSource.FromVisual(window), Environment.TickCount, direction)
+                        { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                        window.RaiseEvent(key);
+                        Check(key.Handled && !editor.IsBusy && !editor.HasFolder,
+                            "Left / Right was passed to an editing control without an open shuttle.");
+                    }
+                }
+                ((Border)window.FindName("PreviewSurface")).Focus();
+                editor.Reset();
+                await WaitForPreview(editor);
+                Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(
+                    PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new()).Pixels),
+                    "Explicit reset no longer restores default correction.");
+            });
+        }
+        finally
+        {
+            window.Close();
+            await editor.ThumbnailsLoaded;
+        }
+    }
+
+    private static async Task RunReviewTests()
+    {
+        string folder = Path.Combine(TemporaryDirectory, "review workflow");
+        Directory.CreateDirectory(folder);
+        string recycled = Path.Combine(folder, "test-recycled");
+        Directory.CreateDirectory(recycled);
+        string corrected = Path.Combine(folder, "color_corrected");
+        Directory.CreateDirectory(corrected);
+        foreach (string name in new[] { "01-keep.png", "02-delete.png", "03-correct.png" })
+            File.Copy(Path.Combine(TemporaryDirectory, "source.png"), Path.Combine(folder, name));
+        File.Copy(Path.Combine(TemporaryDirectory, "underwater clip.mp4"), Path.Combine(folder, "04-video.mp4"));
+        var recycledPaths = new List<string>();
+        bool failRecycle = false;
+        var editor = new EditorViewModel(path =>
+        {
+            if (failRecycle)
+                throw new IOException("Test recycle failure");
+            recycledPaths.Add(path);
+            File.Move(path, Path.Combine(recycled, Path.GetFileName(path)));
+            return Task.CompletedTask;
+        });
+        var window = new MainWindow(editor);
+        window.Show();
+        try
+        {
+            await TestAsync("Space keeps the original byte-exact and advances; Delete recycles and advances", async () =>
+            {
+                await editor.OpenFolderAsync(folder);
+                await editor.ThumbnailsLoaded;
+                editor.Warmth = -20;
+                byte[] original = File.ReadAllBytes(Path.Combine(folder, "01-keep.png"));
+                ((Border)window.FindName("PreviewSurface")).Focus();
+                var key = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Space)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(key);
+                var timer = Stopwatch.StartNew();
+                while ((editor.IsBusy || editor.FileName != "02-delete.png") && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(key.Handled && editor.FileName == "02-delete.png" && editor.MediaItems.Count == 3
+                    && recycledPaths.Count == 0 && File.ReadAllBytes(Path.Combine(folder, "01-keep.png")).SequenceEqual(original),
+                    "Keep as-is changed the source, recycled it, or failed to advance.");
+                await editor.ThumbnailsLoaded;
+                var deleteKey = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Delete)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(deleteKey);
+                timer.Restart();
+                while ((editor.IsBusy || editor.FileName != "03-correct.png") && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(deleteKey.Handled && editor.FileName == "03-correct.png" && editor.MediaItems.Count == 2
+                    && recycledPaths.Count == 1 && !File.Exists(Path.Combine(folder, "02-delete.png")) && editor.Warmth == -20,
+                    $"Delete did not recycle only the selected item or advance: handled {deleteKey.Handled}, file {editor.FileName}, items {editor.MediaItems.Count}, recycled {recycledPaths.Count}, warmth {editor.Warmth}, status {editor.Status}.");
+            });
+            await TestAsync("Enter saves current full-resolution correction without overwrite before recycling", async () =>
+            {
+                string existing = Path.Combine(corrected, "03-correct.png");
+                byte[] sentinel = [12, 34, 56];
+                File.WriteAllBytes(existing, sentinel);
+                editor.Warmth = 40;
+                editor.ShowOriginal = true;
+                await editor.ThumbnailsLoaded;
+                var enter = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Enter)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(enter);
+                var timer = Stopwatch.StartNew();
+                while ((editor.IsBusy || !editor.IsVideo) && timer.Elapsed < TimeSpan.FromSeconds(15))
+                    await Task.Delay(20);
+                string output = Path.Combine(corrected, "03-correct (1).png");
+                var actual = PhotoService.Load(output, false);
+                var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(recycled, "03-correct.png"), false),
+                    new() { Warmth = 0.4 });
+                Check(enter.Handled && actual.Pixels.SequenceEqual(expected.Pixels) && actual.Width == 240
+                    && File.ReadAllBytes(existing).SequenceEqual(sentinel) && editor.IsVideo && recycledPaths.Count == 2,
+                    "Corrected keep lost edits, overwrote a file, or failed to recycle/advance.");
+                Check(!File.Exists(Path.Combine(folder, "03-correct.png")), "Uncorrected photo remained after a successful corrected keep.");
+                Check(editor.Warmth == 40, "Corrected keep reset adjustments when advancing to video.");
+            });
+            await TestAsync("Corrected video review stops playback and saves a playable full clip with audio", async () =>
+            {
+                await editor.ThumbnailsLoaded;
+                if (!editor.IsPlaying)
+                    editor.TogglePlayback();
+                await WaitForPlaybackFrame(editor, 0.2);
+                await editor.ReviewAsync(ReviewAction.KeepCorrected);
+                string output = Path.Combine(corrected, "04-video.mp4");
+                var info = await VideoService.ProbeAsync(output);
+                string json = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", output]);
+                using var document = JsonDocument.Parse(json);
+                Check(info.Width == 64 && info.Height == 48 && Math.Abs(info.DurationSeconds - 2) < 0.1
+                    && document.RootElement.GetProperty("streams").EnumerateArray().Any(stream =>
+                        stream.GetProperty("codec_type").GetString() == "audio"),
+                    "Corrected review video was truncated, resized, or lost audio.");
+                Check(!editor.IsPlaying && editor.IsEmpty && editor.MediaItems.Count == 0 && !editor.CanReview
+                    && recycledPaths.Count == 3 && !File.Exists(Path.Combine(folder, "04-video.mp4")),
+                    "Final review retained playback, original, or stale review actions.");
+            });
+            await TestAsync("Export cancellation and failures retain originals; failed recycling retains both copies", async () =>
+            {
+                string source = Path.Combine(folder, "01-keep.png");
+                await editor.LoadAsync(source);
+                string destination = Path.Combine(corrected, "01-keep.png");
+                Directory.CreateDirectory(Path.Combine(folder, "blocked"));
+                string blockedSource = Path.Combine(folder, "blocked", "source.png");
+                File.Copy(source, blockedSource);
+                File.WriteAllText(Path.Combine(folder, "blocked", "color_corrected"), "Not a directory");
+                await editor.LoadAsync(blockedSource);
+                await editor.ReviewAsync(ReviewAction.KeepCorrected);
+                Check(File.Exists(blockedSource) && recycledPaths.Count == 3 && editor.HasImage
+                    && editor.Status.Contains("Original kept"), "Export failure recycled the source or cleared the preview.");
+                await editor.LoadAsync(source);
+                failRecycle = true;
+                await editor.ReviewAsync(ReviewAction.KeepCorrected);
+                Check(File.Exists(source) && File.Exists(destination) && editor.HasImage && recycledPaths.Count == 3
+                    && editor.Status.Contains("could not be recycled"), "Recycle failure lost the original or successful correction.");
+                await editor.LoadAsync(Path.Combine(recycled, "04-video.mp4"));
+                var pending = editor.ReviewAsync(ReviewAction.KeepCorrected);
+                editor.CancelExport();
+                await pending;
+                Check(File.Exists(Path.Combine(recycled, "04-video.mp4")) && recycledPaths.Count == 3 && editor.CanReview
+                    && (!Directory.Exists(Path.Combine(recycled, "color_corrected"))
+                        || !Directory.EnumerateFiles(Path.Combine(recycled, "color_corrected")).Any()),
+                    "Canceled corrected review removed its source or left partial output.");
+            });
+        }
+        finally
+        {
+            window.Close();
+            await editor.ThumbnailsLoaded;
+        }
+        await TestAsync("Windows recycle operation preserves recoverable bytes rather than permanently deleting", async () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "recycle-test-" + Guid.NewGuid().ToString("N") + ".png");
+            File.Copy(Path.Combine(TemporaryDirectory, "source.png"), source);
+            byte[] bytes = File.ReadAllBytes(source);
+            string bin = Path.Combine(Path.GetPathRoot(source)!, "$Recycle.Bin",
+                System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value);
+            await RecycleBinService.MoveAsync(source);
+            Check(!File.Exists(source), "Recycle operation left the selected file in place.");
+            string? infoPath = Directory.EnumerateFiles(bin, "$I*").FirstOrDefault(path =>
+                System.Text.Encoding.Unicode.GetString(File.ReadAllBytes(path)).Contains(source, StringComparison.Ordinal));
+            Check(infoPath is not null, "No recoverable Recycle Bin entry exists for the test file.");
+            string dataPath = Path.Combine(bin, "$R" + Path.GetFileName(infoPath!)[2..]);
+            try
+            {
+                Check(File.ReadAllBytes(dataPath).SequenceEqual(bytes), "Recycling did not preserve the original bytes.");
+            }
+            finally
+            {
+                File.Move(dataPath, source);
+                File.Delete(infoPath!);
+            }
+            await ThrowsAsync<FileNotFoundException>(() => RecycleBinService.MoveAsync(source + ".missing"));
+        });
+    }
+
+    private static async Task WaitForPlaybackFrame(EditorViewModel editor, double position)
+    {
+        var timer = Stopwatch.StartNew();
+        while (editor.IsPlaying && editor.FramePosition < position - 0.001 && timer.Elapsed < TimeSpan.FromSeconds(10))
+            await Task.Delay(20);
+        Check(editor.IsPlaying && editor.FramePosition >= position - 0.001,
+            $"Playback did not reach {position:0.###} seconds: {editor.Status}");
+    }
+
+    private static async Task WaitForPreview(EditorViewModel editor)
+    {
+        var timer = Stopwatch.StartNew();
+        while (editor.IsUpdating && timer.Elapsed < TimeSpan.FromSeconds(30))
+            await Task.Delay(20);
+        Check(!editor.IsUpdating && editor.Preview is not null, "Preview timed out.");
+    }
+
+    private static async Task CheckParadeMatchesPreview(RgbParadeControl chart, EditorViewModel editor)
+    {
+        var source = editor.Preview!;
+        var timer = Stopwatch.StartNew();
+        while ((chart.Parade is null || !ReferenceEquals(chart.RenderedSource, source)
+            || chart.RotationDegrees != editor.RotationDegrees) && timer.Elapsed < TimeSpan.FromSeconds(10))
+            await Task.Delay(20);
+        Check(chart.Parade is not null && ReferenceEquals(chart.RenderedSource, source)
+            && chart.RotationDegrees == editor.RotationDegrees && chart.LastError is null,
+            $"The parade did not update to the displayed frame: {chart.LastError}");
+        var expected = RgbParade.Calculate(ReadPixels(source), source.PixelWidth, source.PixelHeight, editor.RotationDegrees);
+        Check(chart.Parade!.SampleCount == expected.SampleCount, "The parade retained another image's samples.");
+        for (int channel = 0; channel < 3; channel++)
+            for (int column = 0; column < RgbParade.Columns; column++)
+                for (int level = 0; level < 256; level++)
+                    Check(chart.Parade[channel, column, level] == expected[channel, column, level],
+                        "The displayed parade does not match the preview.");
+    }
+
+    private static async Task RunVideoTests()
+    {
+        string source = Path.Combine(TemporaryDirectory, "underwater clip.mp4");
+        await RunVideoToolAsync("ffmpeg",
+        [
+            "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=5:duration=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", source
+        ]);
+        await TestAsync("Video probe, first-frame decode, and seeking use real frames", async () =>
+        {
+            var video = await VideoService.ProbeAsync(source);
+            Check(video.Width == 64 && video.Height == 48 && Math.Abs(video.FrameRate - 5) < 0.01,
+                "Video metadata is incorrect.");
+            Check(Math.Abs(video.DurationSeconds - 2) < 0.1, "Video duration is incorrect.");
+            var first = await VideoService.ReadFrameAsync(video, 0, true);
+            var later = await VideoService.ReadFrameAsync(video, 1.4, true);
+            Check(first.Width == 64 && first.Height == 48 && !first.Pixels.SequenceEqual(later.Pixels),
+                "Seeking did not change the decoded frame.");
+            var last = await VideoService.ReadFrameAsync(video, 999, true);
+            var expectedLast = await VideoService.ReadFrameAsync(video, video.LastFrameSeconds, true);
+            Check(last.Pixels.SequenceEqual(expectedLast.Pixels),
+                "End-of-video seek did not clamp to a decodable frame.");
+        });
+        await TestAsync("Full video export applies the C# correction and retains audio", async () =>
+        {
+            var info = await VideoService.ProbeAsync(source);
+            byte[] originalFile = await File.ReadAllBytesAsync(source);
+            string output = Path.Combine(TemporaryDirectory, "corrected video.mp4");
+            var settings = new CorrectionSettings { RedGain = 0.5, GreenGain = 1.5, BlueGain = 0 };
+            await Task.Run(() => VideoService.ExportAsync(info, output, settings));
+            var exportedInfo = await VideoService.ProbeAsync(output);
+            Check(exportedInfo.Width == 64 && exportedInfo.Height == 48
+                && Math.Abs(exportedInfo.DurationSeconds - info.DurationSeconds) < 0.25,
+                "Export changed video dimensions or timing.");
+            var first = await VideoService.ReadFrameAsync(info, 0, false);
+            var expected = PhotoService.Correct(first, settings);
+            var actual = await VideoService.ReadFrameAsync(exportedInfo, 0, false);
+            double error = Enumerable.Range(0, actual.Pixels.Length).Where(i => i % 4 != 3)
+                .Average(i => Math.Abs(actual.Pixels[i] - expected.Pixels[i]));
+            Check(error < 12, $"Export does not match the C# correction (mean channel error {error:F2}).");
+            string metadata = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", output]);
+            using var json = JsonDocument.Parse(metadata);
+            Check(json.RootElement.GetProperty("streams").EnumerateArray().Any(stream =>
+                stream.GetProperty("codec_type").GetString() == "audio" && stream.GetProperty("codec_name").GetString() == "aac"),
+                "Export lost the original audio track.");
+            Check((await File.ReadAllBytesAsync(source)).SequenceEqual(originalFile), "Video export modified the original.");
+            await ThrowsAsync<IOException>(() => VideoService.ExportAsync(info, source, new()));
+            await ThrowsAsync<NotSupportedException>(() => VideoService.ExportAsync(info, output + ".avi", new()));
+        });
+        await TestAsync("Video export cancellation preserves existing files and removes partial output", async () =>
+        {
+            var info = await VideoService.ProbeAsync(source);
+            string output = Path.Combine(TemporaryDirectory, "canceled.mp4");
+            byte[] existing = [1, 2, 3, 4];
+            await File.WriteAllBytesAsync(output, existing);
+            using var cancellation = new CancellationTokenSource();
+            var progress = new InlineProgress(value => { if (value > 0) cancellation.Cancel(); });
+            await ThrowsAsync<OperationCanceledException>(() => Task.Run(() =>
+                VideoService.ExportAsync(info, output, new(), progress, cancellation.Token)));
+            Check((await File.ReadAllBytesAsync(output)).SequenceEqual(existing), "Canceled export replaced an existing file.");
+            Check(Directory.GetFiles(TemporaryDirectory, "canceled.mp4.*.mp4").Length == 0,
+                "Canceled export left a partial output.");
+        });
+        await TestAsync("Portrait videos normalize rotation and silent videos export without audio", async () =>
+        {
+            string portrait = Path.Combine(TemporaryDirectory, "portrait.mov");
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-display_rotation", "90", "-i", source, "-c", "copy", "-an", portrait]);
+            var info = await VideoService.ProbeAsync(portrait);
+            Check(info.Width == 48 && info.Height == 64, "Portrait display dimensions were not rotated.");
+            var first = await VideoService.ReadFrameAsync(info, 0, true);
+            Check(first.Width == 48 && first.Height == 64, "Portrait preview was not upright.");
+            string output = Path.Combine(TemporaryDirectory, "portrait-export.mp4");
+            await Task.Run(() => VideoService.ExportAsync(info, output, new()));
+            var exported = await VideoService.ProbeAsync(output);
+            Check(exported.Width == 48 && exported.Height == 64, "Portrait export applied rotation twice.");
+        });
+        await TestAsync("Invalid videos and canceled frame reads report errors", async () =>
+        {
+            string corrupt = Path.Combine(TemporaryDirectory, "corrupt.mp4");
+            await File.WriteAllTextAsync(corrupt, "not a video");
+            await ThrowsAsync<InvalidDataException>(() => VideoService.ProbeAsync(corrupt));
+            var info = await VideoService.ProbeAsync(source);
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            await ThrowsAsync<OperationCanceledException>(() => VideoService.ReadFrameAsync(info, 0, true, cancellation.Token));
+        });
+        await TestAsync("Large video previews stay bounded while export retains full resolution", async () =>
+        {
+            string large = Path.Combine(TemporaryDirectory, "large-video.mp4");
+            await RunVideoToolAsync("ffmpeg",
+            [
+                "-v", "error", "-f", "lavfi", "-i", "color=c=0x428caa:size=1920x1080:rate=1:duration=1",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", large
+            ]);
+            var info = await VideoService.ProbeAsync(large);
+            var preview = await VideoService.ReadFrameAsync(info, 0, true);
+            Check(preview.Width == 1600 && preview.Height == 900, "Video preview was not scaled proportionally.");
+            string output = Path.Combine(TemporaryDirectory, "large-video-export.mp4");
+            await Task.Run(() => VideoService.ExportAsync(info, output, new()));
+            var exported = await VideoService.ProbeAsync(output);
+            Check(exported.Width == 1920 && exported.Height == 1080, "Video export used preview resolution.");
+        });
+        await TestAsync("HDR input is rejected rather than processed as SDR", async () =>
+        {
+            string hdr = Path.Combine(TemporaryDirectory, "hdr-tagged.mp4");
+            await RunVideoToolAsync("ffmpeg",
+            [
+                "-v", "error", "-f", "lavfi", "-i", "color=size=64x48:rate=5:duration=0.2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_primaries", "bt2020",
+                "-colorspace", "bt2020nc", "-color_trc", "smpte2084",
+                "-x264-params", "transfer=smpte2084:colorprim=bt2020:colormatrix=bt2020nc", hdr
+            ]);
+            await ThrowsAsync<NotSupportedException>(() => VideoService.ProbeAsync(hdr));
+        });
+    }
+
+    private static async Task RunPlaybackTests(EditorViewModel editor, MainWindow window, string source)
+    {
+        await TestAsync("High-rate playback reduces frames before processing and pause restores preview detail", async () =>
+        {
+            string fast = Path.Combine(TemporaryDirectory, "high-rate-playback.mp4");
+            await RunVideoToolAsync("ffmpeg",
+            [
+                "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=60:duration=2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", fast
+            ]);
+            var info = await VideoService.ProbeAsync(fast);
+            int count = 0;
+            double previous = -1;
+            await foreach (var (frame, position) in VideoService.ReadPlaybackAsync(info, 0))
+            {
+                Check(frame.Width == 640 && frame.Height == 360 && position > previous,
+                    "Playback did not bound resolution or preserve monotonic timestamps.");
+                if (count > 0)
+                    Check(Math.Abs(position - previous - 1.0 / 30) < 0.000001, "Playback timestamps ignored the capped rate.");
+                previous = position;
+                count++;
+            }
+            Check(count == 60, "Excess source frames were not discarded before transfer/processing.");
+            await editor.LoadAsync(fast);
+            Check(editor.OriginalPreview!.PixelWidth == 1280, "Initial preview lost detail.");
+            Check(editor.IsPlaying, "Loaded video did not start playback automatically.");
+            ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 0;
+            var parade = (RgbParadeControl)window.FindName("ParadeChart");
+            await WaitForPlaybackFrame(editor, 0.1);
+            Check(editor.OriginalPreview!.PixelWidth == 640, "Live playback did not use bounded frames.");
+            editor.PausePlayback();
+            double paused = editor.FramePosition;
+            await WaitForPreview(editor);
+            var expected = await VideoService.ReadFrameAsync(info, paused, true);
+            Check(editor.OriginalPreview!.PixelWidth == 1280 && editor.FramePosition == paused
+                && ReadPixels(editor.OriginalPreview).SequenceEqual(expected.Pixels),
+                "Pausing did not restore the same selected frame at normal preview resolution.");
+            await CheckParadeMatchesPreview(parade, editor);
+            ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 1;
+            editor.VideoPosition = info.LastFrameSeconds - 0.2;
+            await WaitForPreview(editor);
+            editor.TogglePlayback();
+            var timer = Stopwatch.StartNew();
+            while (editor.FramePosition > 0.5 && timer.Elapsed < TimeSpan.FromSeconds(10))
+                await Task.Delay(20);
+            Check(editor.IsPlaying && editor.FramePosition <= 0.5, "Rate-capped playback did not loop.");
+            editor.PausePlayback();
+            paused = editor.FramePosition;
+            await WaitForPreview(editor);
+            Check(!editor.IsPlaying && editor.FramePosition == paused && editor.OriginalPreview!.PixelWidth == 1280,
+                "Pausing looped playback did not restore the selected frame at normal preview resolution.");
+        });
+        await TestAsync("Streaming playback decodes ordered frames from the requested position and cancels", async () =>
+        {
+            var info = await VideoService.ProbeAsync(source);
+            var expected = await VideoService.ReadFrameAsync(info, 0.8, true);
+            int count = 0;
+            double previous = -1;
+            await foreach (var (frame, position) in VideoService.ReadPlaybackAsync(info, 0.8))
+            {
+                Check(position > previous && position <= info.LastFrameSeconds, "Playback frame timestamps are invalid.");
+                if (count == 0)
+                    Check(frame.Pixels.SequenceEqual(expected.Pixels), "Playback did not start at the requested frame.");
+                previous = position;
+                count++;
+            }
+            Check(count == 6 && Math.Abs(previous - 1.8) < 0.001, "Playback did not decode the rest of the clip.");
+            using var cancellation = new CancellationTokenSource();
+            await ThrowsAsync<OperationCanceledException>(async () =>
+            {
+                await foreach (var item in VideoService.ReadPlaybackAsync(info, 0, cancellation.Token))
+                    cancellation.Cancel();
+            });
+        });
+        editor.Comparison = ComparisonMode.Horizontal;
+        await editor.LoadAsync(source);
+        Check(editor.IsVerticalSplit && !editor.ShowOriginal, "Video did not open in vertical split.");
+        editor.PausePlayback();
+        editor.Reset();
+        await WaitForPreview(editor);
+        await TestAsync("Play/pause advances synchronized video panes and resumes after seeking", async () =>
+        {
+            var play = FindVisuals<Button>(window).Single(control =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoPlayback");
+            editor.Comparison = ComparisonMode.Horizontal;
+            play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(editor.IsPlaying && !editor.CanExport, "Play did not start or allowed conflicting export.");
+            await WaitForPlaybackFrame(editor, 0.4);
+            editor.Warmth = 35;
+            await WaitForPlaybackFrame(editor, 0.8);
+            editor.PausePlayback();
+            double paused = editor.FramePosition;
+            await WaitForPreview(editor);
+            await Task.Delay(250);
+            Check(!editor.IsPlaying && editor.FramePosition == paused && editor.VideoPosition == paused && editor.CanExport,
+                "Pause did not keep the displayed frame or restore export.");
+            var originalPixels = ReadPixels(editor.OriginalPreview!);
+            var expected = ColorProcessor.Process(originalPixels, editor.OriginalPreview!.PixelWidth,
+                editor.OriginalPreview.PixelHeight, new() { Warmth = 0.35 });
+            Check(ReadPixels(editor.EditedPreview!).SequenceEqual(expected), "Playback panes used different frames or stale edits.");
+            CheckHistogramMatchesPreview(editor);
+            editor.Comparison = ComparisonMode.Vertical;
+            editor.TogglePlayback();
+            await WaitForPlaybackFrame(editor, paused + 0.2);
+            editor.VideoPosition = 0.2;
+            await WaitForPreview(editor);
+            Check(editor.IsPlaying && Math.Abs(editor.FramePosition - 0.2) < 0.001,
+                "Seeking during playback did not resume at the requested frame.");
+            await WaitForPlaybackFrame(editor, 0.4);
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            editor.ToggleOriginal();
+            Check(editor.ShowOriginal && !editor.IsSplit && ReferenceEquals(editor.Preview, editor.OriginalPreview),
+                "Video toggle did not select full-frame original.");
+            editor.ToggleOriginal();
+            editor.Reset();
+            editor.VideoPosition = 0;
+            await WaitForPreview(editor);
+        });
+        await TestAsync("Timeline seeks preserve play state, coalesce positions, and honor an explicit pause", async () =>
+        {
+            var timeline = FindVisuals<Slider>(window).Single(control =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoTimeline");
+            timeline.Value = 0.6;
+            await WaitForPreview(editor);
+            Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - 0.6) < 0.001,
+                "Clicking the timeline while paused started playback.");
+            editor.TogglePlayback();
+            await WaitForPlaybackFrame(editor, 0.8);
+            timeline.Value = 1.4;
+            timeline.Value = 0.2;
+            timeline.Value = 0.4;
+            Check(editor.IsPlaying && editor.PlaybackLabel == "Pause" && editor.IsSeeking,
+                "Timeline seeking lost the active Play mode.");
+            await WaitForPreview(editor);
+            Check(editor.IsPlaying && Math.Abs(editor.FramePosition - 0.4) < 0.001,
+                "Rapid timeline changes did not settle at the latest position in Play mode.");
+            await WaitForPlaybackFrame(editor, 0.6);
+            timeline.Value = 1.2;
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            await Task.Delay(250);
+            Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - 1.2) < 0.001 && editor.CanExport,
+                "Pausing a pending seek resumed playback or discarded the clicked position.");
+            editor.VideoPosition = 0;
+            await WaitForPreview(editor);
+        });
+        await TestAsync("Playback loops at the end until explicitly paused and play at the end restarts", async () =>
+        {
+            editor.VideoPosition = 1.4;
+            await WaitForPreview(editor);
+            editor.TogglePlayback();
+            var timer = Stopwatch.StartNew();
+            while (editor.FramePosition > 0.4 && timer.Elapsed < TimeSpan.FromSeconds(10))
+                await Task.Delay(20);
+            Check(editor.IsPlaying && editor.FramePosition <= 0.4, "Playback did not loop from the end.");
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            double paused = editor.FramePosition;
+            await Task.Delay(TimeSpan.FromSeconds(editor.VideoDuration + 0.2));
+            Check(!editor.IsPlaying && editor.FramePosition == paused, "Paused playback restarted on its own.");
+            editor.VideoPosition = editor.VideoMaximum;
+            await WaitForPreview(editor);
+            editor.TogglePlayback();
+            timer.Restart();
+            while (editor.FramePosition > 0.4 && timer.Elapsed < TimeSpan.FromSeconds(10))
+                await Task.Delay(20);
+            Check(editor.IsPlaying && editor.FramePosition <= 0.4, "Play at the end did not restart.");
+            editor.PausePlayback();
+            editor.VideoPosition = 0;
+            await WaitForPreview(editor);
+        });
+        await TestAsync("Switching media and closing cancel playback without stale frames", async () =>
+        {
+            await editor.LoadAsync(source);
+            await WaitForPreview(editor);
+            Check(editor.IsPlaying, "Switching to a video did not start playback automatically.");
+            await WaitForPlaybackFrame(editor, 0.2);
+            await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
+            await WaitForPreview(editor);
+            await Task.Delay(250);
+            Check(!editor.IsPlaying && !editor.CanPlay && !editor.IsVideo && editor.CanExport,
+                "Photo retained active video playback.");
+            Check(FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "PhotoFileIcon").IsVisible
+                && !FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoFileIcon").IsVisible,
+                "Switching from video to photo did not update the filename icon.");
+            Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(
+                PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new()).Pixels),
+                "A playback frame overwrote the photo.");
+            using var closing = new EditorViewModel();
+            await closing.LoadAsync(source);
+            await WaitForPreview(closing);
+            Check(closing.IsPlaying, "A newly loaded video did not start playback automatically.");
+            await WaitForPlaybackFrame(closing, 0.2);
+            closing.Dispose();
+            double position = closing.FramePosition;
+            await Task.Delay(250);
+            Check(!closing.IsPlaying && closing.FramePosition == position, "Disposed editor retained playback.");
+        });
+        await TestAsync("Rapid video navigation remains responsive while diagnostics samples", async () =>
+        {
+            MainWindow.DiagnosticsCommand.Execute(null, window);
+            var diagnostics = Application.Current.Windows.OfType<DiagnosticsWindow>().Single();
+            int ticks = 0;
+            var heartbeat = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background)
+            { Interval = TimeSpan.FromMilliseconds(20) };
+            heartbeat.Tick += (_, _) => ticks++;
+            heartbeat.Start();
+            try
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    await editor.LoadAsync(source);
+                    await WaitForPlaybackFrame(editor, 0.2);
+                    editor.VideoPosition = 0.4;
+                    await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
+                    await WaitForPreview(editor);
+                    Check(!editor.IsPlaying && !editor.IsVideo && !editor.IsSeeking && editor.CanExport,
+                        "Switching away during playback and seeking retained stale video state.");
+                }
+                Check(ticks > 0 && diagnostics.IsSampling, "Playback cancellation blocked dispatcher work or stopped diagnostics.");
+            }
+            finally
+            {
+                heartbeat.Stop();
+                diagnostics.Close();
+            }
+        });
+    }
+
+    private static async Task RunVideoEditorTests(EditorViewModel editor, MainWindow window)
+    {
+        string source = Path.Combine(TemporaryDirectory, "underwater clip.mp4");
+        await RunPlaybackTests(editor, window, source);
+        await TestAsync("Video editor automatically plays from frame zero with a working timeline", async () =>
+        {
+            editor.Reset();
+            await editor.LoadAsync(source);
+            Check(editor.IsPlaying && !editor.CanExport && editor.FramePosition == 0,
+                "Loaded video did not automatically play from frame zero.");
+            await WaitForPlaybackFrame(editor, 0.2);
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            Check(editor.IsVideo && editor.CanScrub && editor.CanExport,
+                "Pausing the loaded video did not restore timeline and export controls.");
+            editor.VideoPosition = 0;
+            await WaitForPreview(editor);
+            await Task.Delay(30);
+            window.UpdateLayout();
+            var videoIcon = FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoFileIcon");
+            var fileName = FindVisuals<TextBlock>(window).Single(control =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "LoadedFileName");
+            Check(videoIcon.IsVisible
+                && !FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "PhotoFileIcon").IsVisible
+                && videoIcon.TranslatePoint(new Point(), window).X >= fileName.TranslatePoint(new Point(fileName.ActualWidth, 0), window).X,
+                "Loaded video does not show its icon to the right of the filename.");
+            var info = await VideoService.ProbeAsync(source);
+            var first = await VideoService.ReadFrameAsync(info, 0, true);
+            editor.ShowOriginal = true;
+            Check(ReadPixels(editor.Preview!).SequenceEqual(first.Pixels), "Initial video preview is not frame zero.");
+            CheckHistogramMatchesPreview(editor);
+            editor.ShowOriginal = false;
+            Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(first, new()).Pixels),
+                "First video frame was not color corrected.");
+        });
+        await TestAsync("Horizontal dragging seeks both comparison views to the same frame", async () =>
+        {
+            editor.ScrubFromDrag(0, 0.6);
+            await WaitForPreview(editor);
+            Check(Math.Abs(editor.FramePosition - 1.2) < 0.001, "Horizontal drag did not move through the video.");
+            var info = await VideoService.ProbeAsync(source);
+            var frame = await VideoService.ReadFrameAsync(info, 1.2, true);
+            editor.ShowOriginal = true;
+            Check(ReadPixels(editor.Preview!).SequenceEqual(frame.Pixels), "Original comparison shows a different timestamp.");
+            CheckHistogramMatchesPreview(editor);
+            editor.ShowOriginal = false;
+            Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(frame, new()).Pixels),
+                "Corrected comparison shows a different timestamp.");
+            CheckHistogramMatchesPreview(editor);
+            editor.ScrubFromDrag(1.2, -2);
+            await WaitForPreview(editor);
+            Check(editor.FramePosition == 0, "Backward dragging did not clamp to the beginning.");
+        });
+        await TestAsync("Timeline and rapid scrubs settle on the latest frame and settings", async () =>
+        {
+            var timeline = FindVisuals<Slider>(window).Single(control =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoTimeline");
+            timeline.Value = 1.6;
+            await WaitForPreview(editor);
+            Check(Math.Abs(editor.FramePosition - 1.6) < 0.001, "Timeline did not seek the video.");
+            for (int i = 0; i < 9; i++)
+            {
+                editor.VideoPosition = i * 0.2;
+                await Task.Delay(15);
+            }
+            editor.Warmth = 50;
+            await WaitForPreview(editor);
+            Check(Math.Abs(editor.FramePosition - 1.6) < 0.001, "A stale scrub replaced the requested frame.");
+            var info = await VideoService.ProbeAsync(source);
+            var expected = PhotoService.Correct(await VideoService.ReadFrameAsync(info, 1.6, true), new() { Warmth = 0.5 });
+            Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels), "Scrubbing applied stale color settings.");
+            CheckHistogramMatchesPreview(editor);
+            editor.Reset();
+            await WaitForPreview(editor);
+        });
+        await TestAsync("Switching to a photo cancels pending video frames", async () =>
+        {
+            editor.VideoPosition = 0.4;
+            await Task.Delay(60);
+            await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
+            await WaitForPreview(editor);
+            await Task.Delay(200);
+            Check(!editor.IsVideo && !editor.CanScrub && editor.CanExport, "Photo retained video-only actions.");
+            var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new());
+            Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels), "A stale video frame overwrote the new photo.");
+            CheckHistogramMatchesPreview(editor);
+        });
+        await TestAsync("Editor exports the entire corrected video while comparing the original", async () =>
+        {
+            await editor.LoadAsync(source);
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            editor.ShowOriginal = true;
+            string output = Path.Combine(TemporaryDirectory, "editor-video.mp4");
+            await editor.ExportAsync(output);
+            var info = await VideoService.ProbeAsync(output);
+            Check(Math.Abs(info.DurationSeconds - 2) < 0.25 && editor.CanExport && !editor.IsExporting,
+                "Editor export did not include the full clip or failed to restore its controls.");
+            Check(editor.Status.StartsWith("Saved "), "Video export did not report success.");
+            editor.ShowOriginal = false;
+            editor.VideoPosition = 1;
+            await WaitForPreview(editor);
+            CheckHistogramMatchesPreview(editor);
+        });
+        await TestAsync("Canceling a video export restores editor controls without saving partial media", async () =>
+        {
+            string output = Path.Combine(TemporaryDirectory, "editor-canceled.mp4");
+            Task export = editor.ExportAsync(output);
+            Check(editor.IsExporting && !editor.CanOpen && !editor.CanScrub, "Export did not lock conflicting media actions.");
+            editor.CancelExport();
+            await export;
+            Check(!editor.IsExporting && editor.CanOpen && editor.CanScrub && editor.CanExport
+                && !File.Exists(output), "Canceling did not restore the editor or left a partial video.");
+            Check(editor.Status.StartsWith("Video export canceled."), "Canceled export was reported as success or an error.");
+        });
+    }
+
+    private static async Task<string> RunVideoToolAsync(string name, IEnumerable<string> arguments)
+    {
+        var start = new ProcessStartInfo(VideoService.FindTool(name))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (string argument in arguments)
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start video test tool.");
+        var errors = process.StandardError.ReadToEndAsync();
+        string output = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Check(process.ExitCode == 0, await errors);
+        return output;
+    }
+
+    private sealed class InlineProgress(Action<double> report) : IProgress<double>
+    {
+        public void Report(double value) => report(value);
+    }
+
+    private static async Task ThrowsAsync<T>(Func<Task> action) where T : Exception
+    {
+        try { await action(); }
+        catch (T) { return; }
+        throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+    }
+
+    private static byte[] ReadPixels(BitmapSource bitmap)
+    {
+        var pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
+        bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
+        return pixels;
+    }
+
+    private static void CheckHistogramMatchesPreview(EditorViewModel editor)
+    {
+        var expected = RgbHistogram.Calculate(ReadPixels(editor.Preview!));
+        Check(editor.Histogram is { } actual && actual.Red.SequenceEqual(expected.Red)
+            && actual.Green.SequenceEqual(expected.Green) && actual.Blue.SequenceEqual(expected.Blue),
+            "Histogram does not match the currently displayed preview.");
+    }
+
+    private static string CreateFixture(string name, int width, int height)
+    {
+        var pixels = new byte[width * height * 4];
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = 170; pixels[i + 1] = 140; pixels[i + 2] = 65; pixels[i + 3] = 255;
+        }
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4)));
+        string path = Path.Combine(TemporaryDirectory, name);
+        using var stream = File.Create(path);
+        encoder.Save(stream);
+        return path;
+    }
+
+    private static void Test(string name, Action test)
+    {
+        try { test(); passed++; Console.WriteLine($"PASS {name}"); }
+        catch (Exception ex) { failures++; Console.WriteLine($"FAIL {name}: {ex.Message}"); }
+    }
+
+    private static async Task TestAsync(string name, Func<Task> test)
+    {
+        try { await test(); passed++; Console.WriteLine($"PASS {name}"); }
+        catch (Exception ex) { failures++; Console.WriteLine($"FAIL {name}: {ex.Message}"); }
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+
+    private static void Throws<T>(Action action) where T : Exception
+    {
+        try { action(); }
+        catch (T) { return; }
+        throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+    }
+}

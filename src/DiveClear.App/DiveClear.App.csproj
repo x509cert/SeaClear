@@ -1,0 +1,30 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\DiveClear.Core\DiveClear.Core.csproj" />
+    <InternalsVisibleTo Include="DiveClear.Tests" />
+    <Resource Include="Assets\SeaClear.ico" />
+    <Resource Include="Assets\SeaClear.png" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('..\..\tools\ffmpeg')">
+    <Content Include="..\..\tools\ffmpeg\**\*">
+      <Link>tools\ffmpeg\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>SeaClear</AssemblyName>
+    <Title>SeaClear</Title>
+    <Product>SeaClear</Product>
+    <ApplicationIcon>Assets\SeaClear.ico</ApplicationIcon>
+  </PropertyGroup>
+
+</Project>

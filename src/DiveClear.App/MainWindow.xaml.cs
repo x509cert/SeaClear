@@ -1,0 +1,277 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Microsoft.Win32;
+
+namespace DiveClear.App;
+
+public partial class MainWindow : Window
+{
+    public static RoutedUICommand DiagnosticsCommand { get; } = new("Diagnostics", nameof(DiagnosticsCommand), typeof(MainWindow));
+    private DiagnosticsWindow? diagnosticsWindow;
+    private FullscreenWindow? fullscreenWindow;
+    private bool scrubbing;
+    private double scrubStartX;
+    private double scrubStartSeconds;
+    private bool navigatingMedia;
+    private double navigationStartX;
+    public EditorViewModel Editor { get; }
+
+    public MainWindow() : this(new EditorViewModel()) { }
+
+    public MainWindow(EditorViewModel editor)
+    {
+        Editor = editor;
+        InitializeComponent();
+        DataContext = Editor;
+        CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
+        Closed += (_, _) => Editor.Dispose();
+    }
+
+    private void ToggleDiagnostics()
+    {
+        if (diagnosticsWindow is not null)
+        {
+            diagnosticsWindow.Close();
+            return;
+        }
+        diagnosticsWindow = new DiagnosticsWindow { Owner = this };
+        diagnosticsWindow.Closed += (_, _) => diagnosticsWindow = null;
+        diagnosticsWindow.Show();
+    }
+
+    private void ToggleFullscreen()
+    {
+        if (fullscreenWindow is not null)
+        {
+            fullscreenWindow.Close();
+            return;
+        }
+        if (!Editor.CanEdit)
+            return;
+        fullscreenWindow = new FullscreenWindow(Editor) { Owner = this };
+        fullscreenWindow.Closed += (_, _) => fullscreenWindow = null;
+        fullscreenWindow.Show();
+        Editor.StartPlayback();
+    }
+
+    protected override async void OnContentRendered(EventArgs e)
+    {
+        base.OnContentRendered(e);
+        string[] args = Environment.GetCommandLineArgs();
+        if (args.Length > 1)
+            await Editor.LoadAsync(args[1]);
+    }
+
+    private async void Open_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Editor.CanOpen)
+            return;
+        var dialog = new OpenFileDialog
+        {
+            Title = "Open an underwater photo or video",
+            Filter = "Photos and videos|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp;*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.wmv;*.webm;*.mts;*.m2ts|Photos|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp|Videos|*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.wmv;*.webm;*.mts;*.m2ts|All files|*.*"
+        };
+        if (dialog.ShowDialog(this) == true)
+            await Editor.LoadAsync(dialog.FileName);
+    }
+
+    private async void OpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Editor.CanOpen)
+            return;
+        var dialog = new OpenFolderDialog { Title = "Open a folder of photos and videos" };
+        if (dialog.ShowDialog(this) == true)
+            await Editor.OpenFolderAsync(dialog.FolderName);
+    }
+
+    private async void Previous_Click(object sender, RoutedEventArgs e) => await Editor.MoveMediaAsync(-1);
+    private async void Next_Click(object sender, RoutedEventArgs e) => await Editor.MoveMediaAsync(1);
+
+    private async void MediaRibbon_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (MediaRibbon.SelectedIndex >= 0 && MediaRibbon.SelectedIndex != Editor.SelectedMediaIndex)
+            await Editor.SelectMediaAsync(MediaRibbon.SelectedIndex);
+        if (Editor.SelectedMediaIndex >= 0 && Editor.SelectedMediaIndex < Editor.MediaItems.Count)
+            MediaRibbon.ScrollIntoView(Editor.MediaItems[Editor.SelectedMediaIndex]);
+    }
+
+    private async void Export_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Editor.CanExport)
+            return;
+        var dialog = new SaveFileDialog
+        {
+            Title = Editor.IsVideo ? "Export corrected video" : "Export corrected photo",
+            FileName = Path.GetFileNameWithoutExtension(Editor.FileName) + (Editor.IsVideo ? "-seaclear.mp4" : "-seaclear.jpg"),
+            Filter = Editor.IsVideo ? "MP4 video (H.264 / AAC)|*.mp4" : "JPEG photo|*.jpg|PNG photo (lossless)|*.png",
+            DefaultExt = Editor.IsVideo ? ".mp4" : ".jpg",
+            AddExtension = true,
+            OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) == true)
+            await Editor.ExportAsync(dialog.FileName);
+    }
+
+    private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
+    private void CancelExport_Click(object sender, RoutedEventArgs e) => Editor.CancelExport();
+    private void HorizontalSplit_Click(object sender, RoutedEventArgs e)
+    {
+        Editor.Comparison = ComparisonMode.Horizontal;
+    }
+    private void VerticalSplit_Click(object sender, RoutedEventArgs e)
+    {
+        Editor.Comparison = ComparisonMode.Vertical;
+    }
+    private void ToggleOriginal_Click(object sender, RoutedEventArgs e) => Editor.ToggleOriginal();
+    private void Playback_Click(object sender, RoutedEventArgs e) => Editor.TogglePlayback();
+    private void RotateLeft_Click(object sender, RoutedEventArgs e) => Editor.RotateLeft();
+    private void RotateRight_Click(object sender, RoutedEventArgs e) => Editor.RotateRight();
+    private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
+    private async void Delete_Click(object sender, RoutedEventArgs e) => await Editor.ReviewAsync(ReviewAction.Delete);
+    private async void KeepAsIs_Click(object sender, RoutedEventArgs e) => await Editor.ReviewAsync(ReviewAction.KeepAsIs);
+    private async void KeepCorrected_Click(object sender, RoutedEventArgs e) => await Editor.ReviewAsync(ReviewAction.KeepCorrected);
+
+    private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.Control || !Editor.HasFolder || !Editor.CanOpen
+            || !(PreviewSurface.IsMouseOver || MediaRibbon.IsMouseOver))
+            return;
+        navigationStartX = e.GetPosition(this).X;
+        navigatingMedia = CaptureMouse();
+        if (navigatingMedia)
+            e.Handled = true;
+    }
+
+    private void Window_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (navigatingMedia)
+            e.Handled = true;
+    }
+
+    private async void Window_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!navigatingMedia)
+            return;
+        double distance = e.GetPosition(this).X - navigationStartX;
+        navigatingMedia = false;
+        ReleaseMouseCapture();
+        e.Handled = true;
+        await Editor.MoveMediaFromDragAsync(distance);
+    }
+
+    private void Window_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, this))
+            navigatingMedia = false;
+    }
+
+    private void Preview_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        PreviewSurface.Focus();
+        if (!Editor.CanScrub)
+            return;
+        Editor.PausePlayback();
+        scrubStartX = e.GetPosition(PreviewSurface).X;
+        scrubStartSeconds = Editor.VideoPosition;
+        scrubbing = PreviewSurface.CaptureMouse();
+        PreviewSurface.Focus();
+        e.Handled = true;
+    }
+
+    private void Preview_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (scrubbing && Editor.CanScrub && PreviewSurface.ActualWidth > 0)
+            Editor.ScrubFromDrag(scrubStartSeconds,
+                (e.GetPosition(PreviewSurface).X - scrubStartX) / PreviewSurface.ActualWidth);
+    }
+
+    private void Preview_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!scrubbing)
+            return;
+        Preview_MouseMove(sender, e);
+        scrubbing = false;
+        PreviewSurface.ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    private void Preview_LostMouseCapture(object sender, MouseEventArgs e) => scrubbing = false;
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = Editor.CanOpen && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (Editor.CanOpen && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths)
+            await Editor.LoadAsync(paths[0]);
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F12 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (!e.IsRepeat)
+                ToggleFullscreen();
+            e.Handled = true;
+        }
+        else if (e.IsRepeat && Keyboard.Modifiers == ModifierKeys.Alt && (e.Key == Key.D || e.SystemKey == Key.D))
+        {
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.O)
+        {
+            OpenFolder_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.O)
+        {
+            Open_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.S)
+        {
+            Export_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Delete or Key.Space or Key.Enter
+            && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox or Slider
+                or System.Windows.Controls.Primitives.ToggleButton))
+        {
+            e.Handled = true;
+            if (e.IsRepeat || !Editor.CanReview)
+                return;
+            if (e.Key == Key.Delete)
+                Delete_Click(this, new RoutedEventArgs());
+            else if (e.Key == Key.Space)
+                KeepAsIs_Click(this, new RoutedEventArgs());
+            else
+                KeepCorrected_Click(this, new RoutedEventArgs());
+        }
+        else if (Editor.CanPlay && Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.P
+            && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox))
+        {
+            if (!e.IsRepeat)
+                Editor.TogglePlayback();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Left or Key.Right)
+        {
+            if (e.Key == Key.Left && Editor.CanPrevious)
+                Previous_Click(this, new RoutedEventArgs());
+            else if (e.Key == Key.Right && Editor.CanNext)
+                Next_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (Editor.CanScrub && PreviewSurface.IsKeyboardFocusWithin
+            && Keyboard.Modifiers == ModifierKeys.Shift && e.Key is Key.Left or Key.Right)
+        {
+            Editor.VideoPosition += e.Key == Key.Right ? 1 : -1;
+            e.Handled = true;
+        }
+    }
+}

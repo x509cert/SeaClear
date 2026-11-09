@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DiveClear.App/DiveClear.App.csproj" />
+    <Project Path="src/DiveClear.Core/DiveClear.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DiveClear.Tests/DiveClear.Tests.csproj" />
+  </Folder>
+</Solution>

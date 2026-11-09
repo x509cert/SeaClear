@@ -1,0 +1,532 @@
+<Window x:Class="DiveClear.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:DiveClear.App"
+        Title="SeaClear | Underwater photo &amp; video studio" Icon="Assets/SeaClear.ico" Width="1280" Height="880"
+        MinWidth="980" MinHeight="660" WindowStartupLocation="CenterScreen"
+        Background="#0C171F" Foreground="#E8F0F4" FontFamily="Segoe UI" FontSize="14"
+        AllowDrop="True" Drop="Window_Drop" DragOver="Window_DragOver"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewMouseLeftButtonDown="Window_PreviewMouseLeftButtonDown" PreviewMouseMove="Window_PreviewMouseMove"
+        PreviewMouseLeftButtonUp="Window_PreviewMouseLeftButtonUp" LostMouseCapture="Window_LostMouseCapture">
+    <Window.InputBindings>
+        <KeyBinding Key="D" Modifiers="Alt" Command="{x:Static local:MainWindow.DiagnosticsCommand}"/>
+    </Window.InputBindings>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="82"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="42"/>
+        </Grid.RowDefinitions>
+        <Border Background="#14212A" BorderBrush="#293C48" BorderThickness="0,0,0,1">
+            <Grid Margin="26,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="Assets/SeaClear.png" Width="42" Height="42" Margin="0,0,13,0"
+                           RenderOptions.BitmapScalingMode="HighQuality"
+                           AutomationProperties.Name="SeaClear" AutomationProperties.AutomationId="AppIcon"/>
+                    <StackPanel>
+                        <TextBlock FontSize="23" FontWeight="SemiBold"><Run Text="Sea"/><Run Foreground="#4DDCC3" Text="Clear"/></TextBlock>
+                        <TextBlock Text="UNDERWATER PHOTO &amp; VIDEO STUDIO" FontSize="9" Foreground="#9EB2BE"/>
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}"
+                            ToolTip="Browse photos and videos in a folder (Ctrl+Shift+O)" Margin="0,0,10,0"
+                            AutomationProperties.AutomationId="OpenFolder"/>
+                    <Button Content="Open photo / video" Click="Open_Click" IsEnabled="{Binding CanOpen}"
+                            ToolTip="Open a photo or video (Ctrl+O)" Margin="0,0,10,0" AutomationProperties.AutomationId="OpenPhoto"/>
+                    <Button Content="Cancel export" Click="CancelExport_Click" Margin="0,0,10,0"
+                            Visibility="{Binding IsExporting, Converter={StaticResource BoolVisibility}}"/>
+                    <Button Content="{Binding ExportLabel}" Click="Export_Click" IsEnabled="{Binding CanExport}"
+                            Background="#4DDCC3" Foreground="#10252B" ToolTip="Export full resolution (Ctrl+Shift+S)"
+                            AutomationProperties.AutomationId="ExportPhoto"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="350"/>
+            </Grid.ColumnDefinitions>
+            <Grid Margin="24,20,24,18">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="42"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" IsEnabled="{Binding HasImage}">
+                        <Button Click="RotateLeft_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding CanEdit}"
+                                ToolTip="Rotate 90 degrees left" AutomationProperties.Name="Rotate left"
+                                AutomationProperties.AutomationId="RotateLeft">
+                            <Path Width="20" Height="20" Stroke="#E8F0F4" StrokeThickness="2" StrokeLineJoin="Round"
+                                  Data="M 4,7 A 7,7 0 1 1 3,14 M 4,2 L 4,7 9,7"/>
+                        </Button>
+                        <Button Click="RotateRight_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding CanEdit}"
+                                ToolTip="Rotate 90 degrees right" AutomationProperties.Name="Rotate right"
+                                AutomationProperties.AutomationId="RotateRight">
+                            <Path Width="20" Height="20" Stroke="#E8F0F4" StrokeThickness="2" StrokeLineJoin="Round"
+                                  Data="M 16,7 A 7,7 0 1 0 17,14 M 16,2 L 16,7 11,7"/>
+                        </Button>
+                        <Button Click="Fullscreen_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding CanEdit}"
+                                ToolTip="View fullscreen (F12). Escape or F12 returns to the editor."
+                                AutomationProperties.Name="Fullscreen" AutomationProperties.AutomationId="Fullscreen">
+                            <Path Width="20" Height="20" Stroke="#E8F0F4" StrokeThickness="2"
+                                  Data="M 1,7 L 1,1 7,1 M 13,1 L 19,1 19,7 M 19,13 L 19,19 13,19 M 7,19 L 1,19 1,13"/>
+                        </Button>
+                        <Button Click="HorizontalSplit_Click" Padding="10,7" Margin="0,0,6,6"
+                                ToolTip="Split horizontally: original above, edited below"
+                                AutomationProperties.Name="Horizontal split" AutomationProperties.AutomationId="HorizontalSplit">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsHorizontalSplit}" Value="True">
+                                            <Setter Property="Background" Value="#38645F"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <Path Width="20" Height="20" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="2" Data="M 1,10 L 19,10"/>
+                        </Button>
+                        <Button Click="VerticalSplit_Click" Padding="10,7" Margin="0,0,6,6"
+                                ToolTip="Split vertically: original left, edited right"
+                                AutomationProperties.Name="Vertical split" AutomationProperties.AutomationId="VerticalSplit">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsVerticalSplit}" Value="True">
+                                            <Setter Property="Background" Value="#38645F"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <Path Width="20" Height="20" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="2" Data="M 10,1 L 10,19"/>
+                        </Button>
+                        <Button Click="ToggleOriginal_Click" Padding="10,7" Margin="0,0,0,6"
+                                ToolTip="Toggle full-frame original / edited"
+                                AutomationProperties.Name="Toggle original and edited" AutomationProperties.AutomationId="ShowOriginal">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ShowOriginal}" Value="True">
+                                            <Setter Property="Background" Value="#38645F"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <Grid Width="20" Height="20">
+                                <Ellipse Stroke="#E8F0F4" StrokeThickness="2" Margin="2"/>
+                                <Path Stroke="#E8F0F4" StrokeThickness="2" Data="M 2,18 L 18,2"/>
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                    <DockPanel HorizontalAlignment="Left" Margin="0,0,14,0" VerticalAlignment="Center">
+                        <Grid DockPanel.Dock="Right" Width="20" Height="20" Margin="8,0,0,0"
+                              Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
+                            <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                  Data="M 2,3 L 18,3 18,17 2,17 Z M 2,14 L 7,9 11,13 14,10 18,14 M 12,7 A 1,1 0 1 0 14,7 A 1,1 0 1 0 12,7"
+                                  ToolTip="Photo" AutomationProperties.Name="Photo"
+                                  AutomationProperties.AutomationId="PhotoFileIcon">
+                                <Path.Style>
+                                    <Style TargetType="Path">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsVideo}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Path.Style>
+                            </Path>
+                            <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                  Data="M 2,5 L 13,5 13,15 2,15 Z M 13,8 L 18,5 18,15 13,12"
+                                  Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                                  ToolTip="Video" AutomationProperties.Name="Video"
+                                  AutomationProperties.AutomationId="VideoFileIcon"/>
+                        </Grid>
+                        <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" FontWeight="SemiBold"
+                                   AutomationProperties.AutomationId="LoadedFileName"/>
+                    </DockPanel>
+                </DockPanel>
+                <Border x:Name="PreviewSurface" Grid.Row="1" Background="#091219" BorderBrush="#243641"
+                        BorderThickness="1" CornerRadius="10" ClipToBounds="True" Focusable="True"
+                        MouseLeftButtonDown="Preview_MouseLeftButtonDown" MouseMove="Preview_MouseMove"
+                        MouseLeftButtonUp="Preview_MouseLeftButtonUp" LostMouseCapture="Preview_LostMouseCapture">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Cursor" Value="Arrow"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CanScrub}" Value="True">
+                                    <Setter Property="Cursor" Value="SizeWE"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <Grid>
+                        <Grid x:Name="ComparisonSurface">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition>
+                                    <RowDefinition.Style>
+                                        <Style TargetType="RowDefinition">
+                                            <Setter Property="Height" Value="0"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsHorizontalSplit}" Value="True">
+                                                    <Setter Property="Height" Value="*"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </RowDefinition.Style>
+                                </RowDefinition>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition>
+                                    <ColumnDefinition.Style>
+                                        <Style TargetType="ColumnDefinition">
+                                            <Setter Property="Width" Value="0"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsVerticalSplit}" Value="True">
+                                                    <Setter Property="Width" Value="*"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ColumnDefinition.Style>
+                                </ColumnDefinition>
+                            </Grid.ColumnDefinitions>
+                            <Grid Visibility="{Binding IsSplit, Converter={StaticResource BoolVisibility}}">
+                                <Image Source="{Binding OriginalPreview}" Stretch="Uniform" Margin="12"
+                                       RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.AutomationId="OriginalPreview">
+                                    <Image.LayoutTransform>
+                                        <RotateTransform Angle="{Binding RotationDegrees}"/>
+                                    </Image.LayoutTransform>
+                                </Image>
+                                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="23" Padding="9,5"
+                                        Background="#CC14212A" CornerRadius="4" IsHitTestVisible="False">
+                                    <TextBlock Text="ORIGINAL" FontSize="10" FontWeight="Bold" Foreground="#4DDCC3"/>
+                                </Border>
+                            </Grid>
+                            <Border x:Name="EditedPane">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsHorizontalSplit}" Value="True">
+                                                <Setter Property="Grid.Row" Value="1"/>
+                                                <Setter Property="BorderBrush" Value="#4DDCC3"/>
+                                                <Setter Property="BorderThickness" Value="0,1,0,0"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsVerticalSplit}" Value="True">
+                                                <Setter Property="Grid.Column" Value="1"/>
+                                                <Setter Property="BorderBrush" Value="#4DDCC3"/>
+                                                <Setter Property="BorderThickness" Value="1,0,0,0"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <Grid>
+                                    <Image Stretch="Uniform" Margin="12" RenderOptions.BitmapScalingMode="HighQuality"
+                                           AutomationProperties.AutomationId="PhotoPreview">
+                                        <Image.LayoutTransform>
+                                            <RotateTransform Angle="{Binding RotationDegrees}"/>
+                                        </Image.LayoutTransform>
+                                        <Image.Style>
+                                            <Style TargetType="Image">
+                                                <Setter Property="Source" Value="{Binding Preview}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSplit}" Value="True">
+                                                        <Setter Property="Source" Value="{Binding EditedPreview}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Image.Style>
+                                    </Image>
+                                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="23" Padding="9,5"
+                                            Background="#CC14212A" CornerRadius="4" IsHitTestVisible="False"
+                                            Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
+                                        <TextBlock FontSize="10" FontWeight="Bold" Foreground="#4DDCC3">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="{Binding PreviewLabel}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSplit}" Value="True">
+                                                            <Setter Property="Text" Value="EDITED"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                        <Viewbox VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="390" Margin="16"
+                                 StretchDirection="DownOnly" Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
+                            <StackPanel Width="390">
+                                <Image Source="Assets/SeaClear.png" Width="200" Height="200" Margin="0,0,0,24"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       AutomationProperties.Name="SeaClear" AutomationProperties.AutomationId="EmptyStateIcon"/>
+                                <TextBlock Text="Bring your dive back to life." FontSize="25" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Drop a photo or video here to start restoring its underwater colors."
+                                           TextWrapping="Wrap" TextAlignment="Center" Foreground="#9EB2BE" Margin="15,12,15,23" LineHeight="23"/>
+                                <Button Content="Choose a folder" Click="OpenFolder_Click" HorizontalAlignment="Center"
+                                        IsEnabled="{Binding CanOpen}" Background="#4DDCC3" Foreground="#10252B"/>
+                                <TextBlock Text="Photos + MP4, MOV, MKV, AVI and more" Foreground="#6F8998" HorizontalAlignment="Center" Margin="0,16,0,0" FontSize="12"/>
+                            </StackPanel>
+                        </Viewbox>
+                        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="23" Padding="10,6"
+                                Background="#E614212A" CornerRadius="4" IsHitTestVisible="False"
+                                Visibility="{Binding IsUpdating, Converter={StaticResource BoolVisibility}}">
+                            <TextBlock Text="Updating preview..." FontSize="12" Foreground="#4DDCC3"/>
+                        </Border>
+                    </Grid>
+                </Border>
+                <StackPanel Grid.Row="2" Margin="0,14,0,0"
+                            Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Left" Content="{Binding PlaybackLabel}" Click="Playback_Click"
+                                Padding="12,5" Margin="0,0,12,6" IsEnabled="{Binding CanPlay}"
+                                AutomationProperties.AutomationId="VideoPlayback" ToolTip="Play / pause looping video preview (P). F12 opens fullscreen. Preview audio is muted."/>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding VideoTimeLabel}" Foreground="#4DDCC3" FontSize="12"/>
+                        <TextBlock Text="DRAG LEFT / RIGHT TO SCRUB" Foreground="#9EB2BE" FontSize="10"/>
+                    </DockPanel>
+                    <Slider Minimum="0" Maximum="{Binding VideoMaximum}" Value="{Binding VideoPosition, Mode=TwoWay}"
+                            SmallChange="{Binding VideoFrameStep}" LargeChange="1" IsMoveToPointEnabled="True"
+                            IsEnabled="{Binding CanScrub}" AutomationProperties.Name="Video position"
+                            AutomationProperties.AutomationId="VideoTimeline"
+                            ToolTip="Choose a position; playback continues if already playing. Left / Right navigates the media shuttle; drag the preview to scrub."/>
+                </StackPanel>
+                <StackPanel Grid.Row="3" Margin="0,10,0,0">
+                    <TextBlock Text="{Binding Metadata}" Foreground="#B6C9D4" FontSize="12" TextWrapping="Wrap"
+                               AutomationProperties.AutomationId="MediaMetadata"/>
+                    <TextBlock Text="{Binding ImageInfo}" Foreground="#9EB2BE" FontSize="11" Margin="0,4,0,0"/>
+                    <WrapPanel Margin="0,10,0,0" IsEnabled="{Binding CanReview}">
+                        <Button Content="Delete (Del)" Click="Delete_Click" Margin="0,0,8,0" Padding="12,6"
+                                ToolTip="Move the original to the Recycle Bin and review the next item"
+                                AutomationProperties.AutomationId="DeleteMedia"/>
+                        <Button Content="Keep as-is (Space)" Click="KeepAsIs_Click" Margin="0,0,8,0" Padding="12,6"
+                                ToolTip="Keep the original unchanged and review the next item"
+                                AutomationProperties.AutomationId="KeepAsIs"/>
+                        <Button Content="Keep corrected (Enter)" Click="KeepCorrected_Click" Padding="12,6"
+                                Background="#4DDCC3" Foreground="#10252B"
+                                ToolTip="Save current corrections in color_corrected, then recycle the original and review the next item"
+                                AutomationProperties.AutomationId="KeepCorrected"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Grid>
+            <Border Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="#293C48" BorderThickness="1,0,0,0">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="22,22,22,6">
+                        <TextBlock Text="Adjustments" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Button Content="Reset" HorizontalAlignment="Right" Padding="12,6" FontSize="12"
+                                Click="Reset_Click" IsEnabled="{Binding CanEdit}" ToolTip="Restore the starting correction"/>
+                    </Grid>
+                    <StackPanel DockPanel.Dock="Top" Margin="22,14,22,8">
+                        <DockPanel Margin="0,0,0,9">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding PreviewLabel}" FontSize="9"
+                                       Foreground="#9EB2BE" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="ScopeSelector" SelectedIndex="0" Width="140" HorizontalAlignment="Left"
+                                      AutomationProperties.Name="RGB scope view" AutomationProperties.AutomationId="ScopeSelector">
+                                <ComboBoxItem Content="RGB parade"/>
+                                <ComboBoxItem Content="Histogram"/>
+                            </ComboBox>
+                        </DockPanel>
+                        <StackPanel>
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=ScopeSelector}" Value="1">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <local:RgbParadeControl x:Name="ParadeChart" Source="{Binding Preview}" RotationDegrees="{Binding RotationDegrees}"
+                                Height="180" AutomationProperties.Name="RGB parade" AutomationProperties.AutomationId="RgbParade"
+                                ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. Brighter traces mean more pixels. Fully transparent pixels are excluded."/>
+                            <TextBlock Text="LEVEL 0-100%  |  IMAGE LEFT TO RIGHT PER CHANNEL"
+                                       Foreground="#9EB2BE" FontSize="9" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=ScopeSelector}" Value="1">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <DockPanel Margin="0,0,0,6">
+                                <CheckBox DockPanel.Dock="Right" Content="Log scale" FontSize="10"
+                                    IsChecked="{Binding UseLogarithmicScale, ElementName=HistogramChart, Mode=TwoWay}"
+                                    AutomationProperties.AutomationId="HistogramLogScale"
+                                    ToolTip="Logarithmic pixel counts reveal the distribution when clipping spikes dominate. Uncheck for linear counts. This changes only the graph, not the photo."/>
+                                <TextBlock Text="PIXEL COUNT" Foreground="#9EB2BE" FontSize="9" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <local:RgbHistogramControl x:Name="HistogramChart" Histogram="{Binding Histogram}" Height="100"
+                                AutomationProperties.Name="RGB histogram" AutomationProperties.AutomationId="RgbHistogram"
+                                ToolTip="Horizontal: sRGB channel intensity. Vertical: pixel frequency, not image brightness. Spikes at 0/255 indicate channel clipping, not necessarily a dark/bright photo. All channels share a scale; fully transparent pixels are excluded."/>
+                            <DockPanel Margin="0,5,0,0">
+                                <TextBlock DockPanel.Dock="Left" Text="0 - shadows" Foreground="#9EB2BE" FontSize="10"/>
+                                <TextBlock DockPanel.Dock="Right" Text="255 - highlights" Foreground="#9EB2BE" FontSize="10"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <TextBlock Text="R" Foreground="#FF6A75" FontSize="10" Margin="0,0,12,0"/>
+                                    <TextBlock Text="G" Foreground="#55DD98" FontSize="10" Margin="0,0,12,0"/>
+                                    <TextBlock Text="B" Foreground="#61A8FF" FontSize="10"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </StackPanel>
+                    </StackPanel>
+                    <Border DockPanel.Dock="Bottom" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="22,14">
+                        <TextBlock Text="Depth is a starting point, not an exact recovery. Tune by eye; completely lost color cannot be recreated accurately."
+                                   Foreground="#9EB2BE" FontSize="11" TextWrapping="Wrap" LineHeight="17"/>
+                    </Border>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="22,0,22,16">
+                        <StackPanel IsEnabled="{Binding CanEdit}">
+                            <StackPanel>
+                                <TextBlock Text="DIVE CONDITIONS" Style="{StaticResource SectionTitle}"/>
+                                <DockPanel Margin="0,0,0,8">
+                                    <ComboBox DockPanel.Dock="Right" Width="78" SelectedIndex="{Binding UnitIndex}"
+                                              AutomationProperties.Name="Depth unit">
+                                        <ComboBoxItem Content="ft"/>
+                                        <ComboBoxItem Content="m"/>
+                                    </ComboBox>
+                                    <StackPanel>
+                                        <TextBlock Text="Depth" FontSize="13"/>
+                                        <TextBlock Text="{Binding DepthLabel}" FontSize="12" Foreground="#4DDCC3" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Slider Minimum="0" Maximum="60" Value="{Binding DepthMeters, Mode=TwoWay}"
+                                        SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True" Margin="0,0,0,14"
+                                        AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
+                                        ToolTip="Estimated shooting depth. Switching units preserves the same physical depth."/>
+                                <TextBlock Text="Water type" FontSize="13" Margin="0,0,0,7"/>
+                                <ComboBox SelectedIndex="{Binding WaterIndex}" Margin="0,0,0,18" AutomationProperties.Name="Water type">
+                                    <ComboBoxItem Content="Blue / open ocean"/>
+                                    <ComboBoxItem Content="Green / coastal water"/>
+                                </ComboBox>
+                                <local:AdjustmentControl Label="Color recovery (%)" Value="{Binding Strength}"
+                                    ToolTip="How strongly to compensate for the underwater color cast."/>
+                                <local:AdjustmentControl Label="Subject distance (m)" Value="{Binding Distance}" Maximum="15" Step="0.1"
+                                    ToolTip="Water between the camera and subject also affects color."/>
+                                <local:AdjustmentControl Label="Dive light / strobe (%)" Value="{Binding ArtificialLight}"
+                                    ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation."/>
+                            </StackPanel>
+                            <TextBlock Text="COLOR BALANCE" Style="{StaticResource SectionTitle}"/>
+                            <local:AdjustmentControl Label="Warmth" Value="{Binding Warmth}" Minimum="-100"
+                                ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
+                            <local:AdjustmentControl Label="Tint" Value="{Binding Tint}" Minimum="-100"
+                                ToolTip="Left: green. Right: magenta."/>
+                            <local:AdjustmentControl Label="Saturation" Value="{Binding Saturation}" Minimum="-100"
+                                ToolTip="Overall color intensity. -100 creates a grayscale image."/>
+                            <TextBlock Text="RGB CHANNEL GAIN" Style="{StaticResource SectionTitle}"/>
+                            <local:AdjustmentControl Label="Red (%)" Value="{Binding RedGain}" Maximum="200"
+                                ToolTip="Red-only linear-light gain after grading. 100% is unchanged; 0% removes red."/>
+                            <local:AdjustmentControl Label="Green (%)" Value="{Binding GreenGain}" Maximum="200"
+                                ToolTip="Green-only linear-light gain after grading. 100% is unchanged; 0% removes green."/>
+                            <local:AdjustmentControl Label="Blue (%)" Value="{Binding BlueGain}" Maximum="200"
+                                ToolTip="Blue-only linear-light gain after grading. 100% is unchanged; 0% removes blue."/>
+                            <TextBlock Text="LIGHT &amp; DETAIL" Style="{StaticResource SectionTitle}"/>
+                            <local:AdjustmentControl Label="Exposure (EV)" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
+                                ToolTip="Brighten or darken in exposure stops."/>
+                            <local:AdjustmentControl Label="Contrast" Value="{Binding Contrast}" Minimum="-100"
+                                ToolTip="Adjust tonal separation around the midtones."/>
+                            <local:AdjustmentControl Label="Haze reduction (%)" Value="{Binding Dehaze}" Maximum="50"
+                                ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+        <Border Grid.Row="2" Background="#101E27" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="24,8"
+                Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="&lt;" Click="Previous_Click" IsEnabled="{Binding CanPrevious}" Padding="12,4"
+                                AutomationProperties.Name="Previous media" AutomationProperties.AutomationId="PreviousMedia"/>
+                        <TextBlock Text="{Binding MediaPositionLabel}" VerticalAlignment="Center" Margin="12,0"/>
+                        <Button Content="&gt;" Click="Next_Click" IsEnabled="{Binding CanNext}" Padding="12,4"
+                                AutomationProperties.Name="Next media" AutomationProperties.AutomationId="NextMedia"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding FolderLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                               Foreground="#9EB2BE" FontSize="12" ToolTip="{Binding FolderLabel}" Margin="0,0,12,0"/>
+                </DockPanel>
+                <ListBox x:Name="MediaRibbon" ItemsSource="{Binding MediaItems}" IsEnabled="{Binding CanOpen}"
+                         SelectedIndex="{Binding SelectedMediaIndex, Mode=OneWay}" SelectionChanged="MediaRibbon_SelectionChanged"
+                         Height="122" Background="#101E27" BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.AutomationId="MediaRibbon"
+                         ToolTip="Left/Right or Ctrl+drag left/right on the ribbon or preview selects the previous/next item.">
+                    <ListBox.Template>
+                        <ControlTemplate TargetType="ListBox">
+                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                                <ScrollViewer x:Name="PART_ScrollViewer" Focusable="False"
+                                              Background="{TemplateBinding Background}"
+                                              CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                                              HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                              VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                                    <ItemsPresenter/>
+                                </ScrollViewer>
+                            </Border>
+                        </ControlTemplate>
+                    </ListBox.Template>
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Padding" Value="4"/>
+                            <Setter Property="Margin" Value="0,0,6,0"/>
+                            <Setter Property="Foreground" Value="#E8F0F4"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Tile" BorderBrush="#293C48" BorderThickness="2" CornerRadius="5"
+                                                Background="#14212A" Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Tile" Property="BorderBrush" Value="#4DDCC3"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Tile" Property="Background" Value="#25404C"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Width="128" ToolTip="{Binding Path}">
+                                <Grid Height="70">
+                                    <TextBlock Text="{Binding Kind}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="#9EB2BE" FontSize="11"/>
+                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
+                                    <Border Background="#DD14212A" HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="4,2">
+                                        <TextBlock Text="{Binding Kind}" FontSize="9" Foreground="#4DDCC3"/>
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+        <Border Grid.Row="3" Background="#14212A" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="26,0">
+            <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="#9EB2BE" FontSize="12"
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" AutomationProperties.AutomationId="Status"/>
+        </Border>
+    </Grid>
+</Window>

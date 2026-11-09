@@ -1,0 +1,186 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using DiveClear.Core;
+
+namespace DiveClear.App;
+
+public sealed record PhotoFrame(byte[] Pixels, int Width, int Height, double DpiX, double DpiY)
+{
+    public BitmapSource ToBitmap(int rotationDegrees = 0)
+    {
+        if (rotationDegrees is not (0 or 90 or 180 or 270))
+            throw new ArgumentOutOfRangeException(nameof(rotationDegrees));
+        BitmapSource bitmap = BitmapSource.Create(Width, Height, DpiX, DpiY, PixelFormats.Bgra32, null, Pixels, Width * 4);
+        if (rotationDegrees != 0)
+            bitmap = new TransformedBitmap(bitmap, new RotateTransform(rotationDegrees));
+        bitmap.Freeze();
+        return bitmap;
+    }
+}
+
+public static class PhotoService
+{
+    public const int PreviewSize = 1600;
+    private const long MaximumPixels = 100_000_000;
+
+    public static PhotoFrame Load(string path, bool preview, int maximumEdge = PreviewSize)
+    {
+        using var stream = File.OpenRead(path);
+        var decoder = BitmapDecoder.Create(stream,
+            BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+        var frame = decoder.Frames[0];
+        if ((long)frame.PixelWidth * frame.PixelHeight > MaximumPixels)
+            throw new InvalidDataException("This image exceeds the 100-megapixel limit.");
+        int orientation = ReadOrientation(frame.Metadata as BitmapMetadata);
+        BitmapSource bitmap;
+        if (preview && Math.Max(frame.PixelWidth, frame.PixelHeight) > maximumEdge)
+        {
+            stream.Position = 0;
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            image.StreamSource = stream;
+            if (frame.PixelWidth >= frame.PixelHeight)
+                image.DecodePixelWidth = maximumEdge;
+            else
+                image.DecodePixelHeight = maximumEdge;
+            image.EndInit();
+            bitmap = image;
+        }
+        else
+        {
+            bitmap = frame;
+        }
+        if (frame.ColorContexts is { Count: > 0 } contexts)
+            bitmap = new ColorConvertedBitmap(bitmap, contexts[0], new ColorContext(PixelFormats.Bgra32), PixelFormats.Bgra32);
+        bitmap = Orient(bitmap, orientation);
+        var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+        byte[] pixels = new byte[checked(converted.PixelWidth * converted.PixelHeight * 4)];
+        converted.CopyPixels(pixels, converted.PixelWidth * 4, 0);
+        return new(pixels, converted.PixelWidth, converted.PixelHeight,
+            converted.DpiX > 0 ? converted.DpiX : 96, converted.DpiY > 0 ? converted.DpiY : 96);
+    }
+
+    public static PhotoFrame Correct(PhotoFrame frame, CorrectionSettings settings, CancellationToken token = default)
+        => frame with { Pixels = ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings, token) };
+
+    public static string ReadMetadata(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+        var frame = decoder.Frames[0];
+        var metadata = frame.Metadata as BitmapMetadata;
+        int orientation = ReadOrientation(metadata);
+        var (width, height) = orientation >= 5
+            ? (frame.PixelHeight, frame.PixelWidth) : (frame.PixelWidth, frame.PixelHeight);
+        var parts = new List<string> { $"{width:N0} x {height:N0}", $"{frame.Format.BitsPerPixel}-bit" };
+        if (metadata is not null)
+        {
+            try
+            {
+                string camera = $"{metadata.CameraManufacturer} {metadata.CameraModel}".Trim();
+                if (camera.Length > 0)
+                    parts.Add(camera);
+                if (!string.IsNullOrWhiteSpace(metadata.DateTaken))
+                    parts.Add($"Taken {metadata.DateTaken}");
+                foreach (var (tag, label, rational) in new[]
+                {
+                    (33434, "Exposure", true), (33437, "Aperture", true),
+                    (34855, "ISO", false), (37386, "Focal length", true)
+                })
+                {
+                    object? value = null;
+                    foreach (string prefix in new[] { "/app1/ifd/exif", "/ifd/exif" })
+                    {
+                        string query = $"{prefix}/{{ushort={tag}}}";
+                        if (metadata.ContainsQuery(query))
+                            value = metadata.GetQuery(query);
+                        if (value is not null)
+                            break;
+                    }
+                    if (rational && value is ulong packed && (packed >> 32) != 0)
+                    {
+                        double number = (uint)packed / (double)(packed >> 32);
+                        parts.Add(tag switch
+                        {
+                            33434 => number is > 0 and < 1 ? $"1/{1 / number:0.#} s" : $"{number:0.###} s",
+                            33437 => $"f/{number:0.#}",
+                            _ => $"{number:0.#} mm"
+                        });
+                    }
+                    else if (!rational && value is ushort iso)
+                        parts.Add($"{label} {iso}");
+                }
+            }
+            catch (Exception ex) when (ex is NotSupportedException or ArgumentException or FormatException or InvalidOperationException
+                or System.Runtime.InteropServices.COMException)
+            {
+                // Optional EXIF fields must not prevent opening an otherwise decodable photo.
+            }
+        }
+        return string.Join(" | ", parts);
+    }
+
+    public static void Export(string sourcePath, string destinationPath, CorrectionSettings settings,
+        CancellationToken token = default, int rotationDegrees = 0)
+    {
+        if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destinationPath), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Choose a different file name to keep your original photo unchanged.");
+        token.ThrowIfCancellationRequested();
+        var frame = Load(sourcePath, preview: false);
+        frame = Correct(frame, settings, token);
+        BitmapEncoder encoder = Path.GetExtension(destinationPath).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => new JpegBitmapEncoder { QualityLevel = 95 },
+            ".png" => new PngBitmapEncoder(),
+            _ => throw new NotSupportedException("Export supports JPEG (.jpg) and PNG (.png).")
+        };
+        encoder.Frames.Add(BitmapFrame.Create(frame.ToBitmap(rotationDegrees), null, null,
+            new ReadOnlyCollection<ColorContext>([new ColorContext(PixelFormats.Bgra32)])));
+        // Encode next to the destination and replace only after a successful write.
+        string temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                encoder.Save(stream);
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, destinationPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+                File.Delete(temporary);
+        }
+    }
+
+    private static int ReadOrientation(BitmapMetadata? metadata)
+    {
+        if (metadata is null)
+            return 1;
+        foreach (string query in new[] { "/app1/ifd/{ushort=274}", "/ifd/{ushort=274}" })
+        {
+            if (metadata.ContainsQuery(query) && metadata.GetQuery(query) is ushort value && value is >= 1 and <= 8)
+                return value;
+        }
+        return 1;
+    }
+
+    private static BitmapSource Orient(BitmapSource bitmap, int orientation)
+    {
+        var matrix = orientation switch
+        {
+            2 => new Matrix(-1, 0, 0, 1, 0, 0),
+            3 => new Matrix(-1, 0, 0, -1, 0, 0),
+            4 => new Matrix(1, 0, 0, -1, 0, 0),
+            5 => new Matrix(0, 1, 1, 0, 0, 0),
+            6 => new Matrix(0, 1, -1, 0, 0, 0),
+            7 => new Matrix(0, -1, -1, 0, 0, 0),
+            8 => new Matrix(0, -1, 1, 0, 0, 0),
+            _ => Matrix.Identity
+        };
+        return matrix.IsIdentity ? bitmap : new TransformedBitmap(bitmap, new MatrixTransform(matrix));
+    }
+}

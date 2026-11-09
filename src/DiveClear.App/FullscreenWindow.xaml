@@ -1,0 +1,26 @@
+<Window x:Class="DiveClear.App.FullscreenWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SeaClear fullscreen" Icon="Assets/SeaClear.ico"
+        WindowStyle="None" ResizeMode="NoResize" WindowState="Maximized"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="Black"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid>
+        <Image x:Name="FullscreenImage" Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+               AutomationProperties.Name="Fullscreen media" AutomationProperties.AutomationId="FullscreenPreview">
+            <Image.LayoutTransform>
+                <RotateTransform Angle="{Binding RotationDegrees}"/>
+            </Image.LayoutTransform>
+        </Image>
+        <Border Background="#B314212A" CornerRadius="6" Padding="12,8" Margin="20"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom">
+            <StackPanel Orientation="Horizontal">
+                <Button Content="{Binding PlaybackLabel}" Click="Playback_Click" IsEnabled="{Binding CanPlay}"
+                        Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                        Padding="12,5" Margin="0,0,12,0" ToolTip="Play / pause (P or Space)"
+                        AutomationProperties.AutomationId="FullscreenPlayback"/>
+                <TextBlock Text="F12 / Esc to return" Foreground="#E8F0F4" VerticalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>
