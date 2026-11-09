@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
@@ -14,16 +13,25 @@ public sealed class RgbParadeControl : FrameworkElement
     public static readonly DependencyProperty RotationDegreesProperty = DependencyProperty.Register(
         nameof(RotationDegrees), typeof(int), typeof(RgbParadeControl), new PropertyMetadata(0, RequestChanged),
         value => value is 0 or 90 or 180 or 270);
+    public static readonly DependencyProperty FrameVersionProperty = DependencyProperty.Register(
+        nameof(FrameVersion), typeof(long), typeof(RgbParadeControl), new PropertyMetadata(0L, RequestChanged));
 
     private static readonly Brush LabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(158, 178, 190)));
     private static readonly Pen GridPen = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(65, 158, 178, 190)), 0.5));
     private static readonly Typeface LabelFont = new("Segoe UI");
-    private BitmapSource? trace;
+    private WriteableBitmap? trace;
+    private byte[] pixels = [];
+    private byte[] raster = [];
+    private int[]? calculationBins;
+    private int[]? displayedBins;
+    private readonly Dictionary<string, FormattedText> labels = new();
+    private double labelDpi;
     private bool pending;
     private bool updating;
     private int generation;
     internal RgbParade? Parade { get; private set; }
     internal BitmapSource? RenderedSource { get; private set; }
+    internal long RenderedVersion { get; private set; }
     internal string? LastError { get; private set; }
     internal bool IsUpdating => updating;
 
@@ -37,6 +45,12 @@ public sealed class RgbParadeControl : FrameworkElement
     {
         get => (int)GetValue(RotationDegreesProperty);
         set => SetValue(RotationDegreesProperty, value);
+    }
+
+    public long FrameVersion
+    {
+        get => (long)GetValue(FrameVersionProperty);
+        set => SetValue(FrameVersionProperty, value);
     }
 
     public RgbParadeControl()
@@ -67,6 +81,7 @@ public sealed class RgbParadeControl : FrameworkElement
         trace = null;
         Parade = null;
         RenderedSource = null;
+        RenderedVersion = -1;
         InvalidateVisual();
     }
 
@@ -90,14 +105,29 @@ public sealed class RgbParadeControl : FrameworkElement
                     break;
                 pending = false;
                 int version = generation;
+                long frameVersion = FrameVersion;
                 int rotation = RotationDegrees;
-                var input = source.IsFrozen ? source : (BitmapSource)source.GetCurrentValueAsFrozen();
-                var result = await Task.Run(() => Calculate(input, rotation));
+                BitmapSource input = source.Format == PixelFormats.Bgra32
+                    ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+                int width = input.PixelWidth, height = input.PixelHeight;
+                int length = checked(width * height * 4);
+                if (pixels.Length != length)
+                    pixels = GC.AllocateUninitializedArray<byte>(length);
+                if (raster.Length == 0)
+                    raster = new byte[RgbParade.Columns * 3 * 256 * 4];
+                calculationBins ??= new int[3 * RgbParade.Columns * 256];
+                // Snapshot on the UI thread; the worker never touches a live WriteableBitmap.
+                input.CopyPixels(pixels, width * 4, 0);
+                var result = await Task.Run(() => Calculate(pixels, width, height, calculationBins, raster, rotation));
                 if (version != generation || !IsVisible)
                     continue;
-                Parade = result.Parade;
-                trace = result.Trace;
+                Parade = result;
+                (displayedBins, calculationBins) = (calculationBins, displayedBins);
+                const int rasterWidth = RgbParade.Columns * 3;
+                trace ??= new WriteableBitmap(rasterWidth, 256, 96, 96, PixelFormats.Bgra32, null);
+                trace.WritePixels(new Int32Rect(0, 0, rasterWidth, 256), raster, rasterWidth * 4, 0);
                 RenderedSource = source;
+                RenderedVersion = frameVersion;
                 LastError = null;
                 InvalidateVisual();
             }
@@ -116,43 +146,27 @@ public sealed class RgbParadeControl : FrameworkElement
         }
     }
 
-    private static (RgbParade Parade, BitmapSource Trace) Calculate(BitmapSource source, int rotation)
+    private static RgbParade Calculate(byte[] pixels, int width, int height, int[] bins, byte[] raster, int rotation)
     {
-        BitmapSource input = source.Format == PixelFormats.Bgra32
-            ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
-        int length = checked(input.PixelWidth * input.PixelHeight * 4);
-        byte[] pixels = ArrayPool<byte>.Shared.Rent(length);
         const int rasterWidth = RgbParade.Columns * 3;
-        byte[] raster = ArrayPool<byte>.Shared.Rent(rasterWidth * 256 * 4);
-        try
-        {
-            input.CopyPixels(pixels, input.PixelWidth * 4, 0);
-            var parade = RgbParade.Calculate(pixels.AsSpan(0, length), input.PixelWidth, input.PixelHeight, rotation);
-            raster.AsSpan(0, rasterWidth * 256 * 4).Clear();
-            double scale = Math.Log(1.0 + parade.PeakCount);
-            for (int channel = 0; channel < 3; channel++)
-                for (int column = 0; column < RgbParade.Columns; column++)
-                    for (int level = 0; level < 256; level++)
-                    {
-                        int count = parade[channel, column, level];
-                        if (count == 0)
-                            continue;
-                        double intensity = 0.2 + 0.8 * Math.Log(1.0 + count) / scale;
-                        int offset = ((255 - level) * rasterWidth + channel * RgbParade.Columns + column) * 4;
-                        raster[offset] = (byte)((channel == 2 ? 255 : 65) * intensity);
-                        raster[offset + 1] = (byte)((channel == 1 ? 255 : 65) * intensity);
-                        raster[offset + 2] = (byte)((channel == 0 ? 255 : 65) * intensity);
-                        raster[offset + 3] = 255;
-                    }
-            var bitmap = BitmapSource.Create(rasterWidth, 256, 96, 96, PixelFormats.Bgra32, null, raster, rasterWidth * 4);
-            bitmap.Freeze();
-            return (parade, bitmap);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(pixels);
-            ArrayPool<byte>.Shared.Return(raster);
-        }
+        var parade = RgbParade.CalculateInto(pixels, width, height, bins, rotation);
+        Array.Clear(raster);
+        double scale = Math.Log(1.0 + parade.PeakCount);
+        for (int channel = 0; channel < 3; channel++)
+            for (int column = 0; column < RgbParade.Columns; column++)
+                for (int level = 0; level < 256; level++)
+                {
+                    int count = parade[channel, column, level];
+                    if (count == 0)
+                        continue;
+                    double intensity = 0.2 + 0.8 * Math.Log(1.0 + count) / scale;
+                    int offset = ((255 - level) * rasterWidth + channel * RgbParade.Columns + column) * 4;
+                    raster[offset] = (byte)((channel == 2 ? 255 : 65) * intensity);
+                    raster[offset + 1] = (byte)((channel == 1 ? 255 : 65) * intensity);
+                    raster[offset + 2] = (byte)((channel == 0 ? 255 : 65) * intensity);
+                    raster[offset + 3] = 255;
+                }
+        return parade;
     }
 
     protected override void OnRender(DrawingContext context)
@@ -182,8 +196,21 @@ public sealed class RgbParadeControl : FrameworkElement
     }
 
     private void Text(DrawingContext context, string value, double x, double y)
-        => context.DrawText(new FormattedText(value, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            LabelFont, 10, LabelBrush, VisualTreeHelper.GetDpi(this).PixelsPerDip), new Point(x, y));
+    {
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (labelDpi != dpi)
+        {
+            labels.Clear();
+            labelDpi = dpi;
+        }
+        if (!labels.TryGetValue(value, out var text))
+        {
+            text = new FormattedText(value, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                LabelFont, 10, LabelBrush, dpi);
+            labels.Add(value, text);
+        }
+        context.DrawText(text, new Point(x, y));
+    }
 
     private static T Freeze<T>(T value) where T : Freezable
     {

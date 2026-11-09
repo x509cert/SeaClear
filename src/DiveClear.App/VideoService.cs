@@ -105,14 +105,25 @@ public static class VideoService
         finally { Stop(process); }
     }
 
-    public static async Task<PhotoFrame> ReadFrameAsync(VideoInfo video, double seconds, bool preview,
+    public static Task<PhotoFrame> ReadFrameAsync(VideoInfo video, double seconds, bool preview,
         CancellationToken token = default)
+        => ReadFrameCoreAsync(video, seconds, preview, null, token);
+
+    internal static Task<PhotoFrame> ReadFrameIntoAsync(VideoInfo video, double seconds, byte[] pixels,
+        CancellationToken token = default)
+        => ReadFrameCoreAsync(video, seconds, true, pixels, token);
+
+    private static async Task<PhotoFrame> ReadFrameCoreAsync(VideoInfo video, double seconds, bool preview,
+        byte[]? pixels, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!double.IsFinite(seconds))
             throw new ArgumentOutOfRangeException(nameof(seconds));
         seconds = Math.Clamp(seconds, 0, video.LastFrameSeconds);
         var (width, height) = preview ? video.PreviewSize : (video.Width, video.Height);
+        int length = checked(width * height * 4);
+        if (pixels is not null && pixels.Length != length)
+            throw new ArgumentException("The pixel buffer must match the decoded frame size.", nameof(pixels));
         using var process = Start("ffmpeg",
         [
             "-v", "error", "-nostdin", "-ss", Seconds(seconds), "-i", video.Path,
@@ -123,7 +134,7 @@ public static class VideoService
         var errors = process.StandardError.ReadToEndAsync();
         try
         {
-            var pixels = new byte[checked(width * height * 4)];
+            pixels ??= GC.AllocateUninitializedArray<byte>(length);
             bool received = await ReadPixelsAsync(process.StandardOutput.BaseStream, pixels, token);
             await process.WaitForExitAsync(token);
             CheckExit(process, await errors);
@@ -134,8 +145,17 @@ public static class VideoService
         finally { Stop(process); }
     }
 
-    public static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackAsync(
-        VideoInfo video, double seconds, [EnumeratorCancellation] CancellationToken token = default)
+    public static IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackAsync(
+        VideoInfo video, double seconds, CancellationToken token = default)
+        => ReadPlaybackCoreAsync(video, seconds, null, false, token);
+
+    // The caller must not supply a buffer that is still retained by a displayed frame or worker.
+    internal static IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackBufferedAsync(
+        VideoInfo video, double seconds, Func<byte[]> acquirePixels, CancellationToken token = default, bool loop = false)
+        => ReadPlaybackCoreAsync(video, seconds, acquirePixels, loop, token);
+
+    private static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackCoreAsync(
+        VideoInfo video, double seconds, Func<byte[]>? acquirePixels, bool loop, [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!double.IsFinite(seconds))
@@ -143,13 +163,17 @@ public static class VideoService
         seconds = Math.Clamp(seconds, 0, video.LastFrameSeconds);
         var (width, height) = video.PlaybackSize;
         string rate = video.PlaybackRate.ToString("0.########", CultureInfo.InvariantCulture);
-        using var process = Start("ffmpeg",
+        List<string> arguments = ["-v", "error", "-nostdin"];
+        if (loop)
+            arguments.AddRange(["-stream_loop", "-1"]);
+        arguments.AddRange(
         [
-            "-v", "error", "-nostdin", "-ss", Seconds(seconds), "-i", video.Path,
+            "-ss", Seconds(seconds), "-i", video.Path,
             "-map", "0:v:0", "-an", "-sn", "-dn",
             "-vf", $"setpts=PTS-STARTPTS,fps={rate},scale={width}:{height},setsar=1",
             "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"
         ]);
+        using var process = Start("ffmpeg", arguments);
         using var cancellation = token.Register(() => Stop(process));
         var errors = process.StandardError.ReadToEndAsync();
         try
@@ -157,11 +181,21 @@ public static class VideoService
             long index = 0;
             while (true)
             {
-                var pixels = new byte[checked(width * height * 4)];
+                token.ThrowIfCancellationRequested();
+                int length = checked(width * height * 4);
+                var pixels = acquirePixels?.Invoke() ?? GC.AllocateUninitializedArray<byte>(length);
+                if (pixels.Length != length)
+                    throw new ArgumentException("The pixel buffer must match the playback frame size.", nameof(acquirePixels));
                 if (!await ReadPixelsAsync(process.StandardOutput.BaseStream, pixels, token).ConfigureAwait(false))
                     break;
-                yield return (new(pixels, width, height, 96, 96),
-                    Math.Min(video.LastFrameSeconds, seconds + index++ / video.PlaybackRate));
+                double position = seconds + index++ / video.PlaybackRate;
+                if (loop)
+                {
+                    position %= video.DurationSeconds;
+                    if (video.DurationSeconds - position < 0.000001)
+                        position = 0;
+                }
+                yield return (new(pixels, width, height, 96, 96), Math.Min(video.LastFrameSeconds, position));
             }
             await process.WaitForExitAsync(token).ConfigureAwait(false);
             CheckExit(process, await errors.ConfigureAwait(false));

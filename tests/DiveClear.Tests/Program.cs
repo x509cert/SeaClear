@@ -38,6 +38,7 @@ internal static class Program
             {
                 if (Environment.GetCommandLineArgs().Contains("--playback-benchmark"))
                 {
+                    RunBufferReuseTests();
                     await RunPlaybackBenchmark();
                     return;
                 }
@@ -46,15 +47,22 @@ internal static class Program
                     await RunDiagnosticsTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--allocation-only"))
+                {
+                    RunBufferReuseTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--core-only"))
                     Console.WriteLine($"CPU: {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}; SIMD128: {System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated}; AVX2: {System.Runtime.Intrinsics.X86.Avx2.IsSupported}");
                 RunCoreTests();
                 if (Environment.GetCommandLineArgs().Contains("--core-only"))
                     return;
+                RunBufferReuseTests();
                 await RunDiagnosticsTests();
                 RunPhotoTests();
                 await RunVideoTests();
                 await RunPresentationTests();
+                await RunPanelTests();
                 await RunEditorTests();
                 await RunFolderTests();
                 await RunReviewTests();
@@ -569,14 +577,19 @@ internal static class Program
         await WaitForPreview(editor);
         var fullFrame = PhotoService.Load(CreateFixture("processing-benchmark.png", 1600, 900), true);
         Console.WriteLine($"PIPELINE 1600x900: original {await MeasureFramePipeline(fullFrame, scalar: true):F2}"
-            + $" -> optimized {await MeasureFramePipeline(fullFrame):F2} ms/frame");
+            + $" -> optimized {await MeasureFramePipeline(fullFrame):F2}"
+            + $" -> reused {await MeasureFramePipeline(fullFrame, reuse: true):F2} ms/frame");
         var smallFrame = PhotoService.Load(Path.Combine(TemporaryDirectory, "processing-benchmark.png"), true, 640);
         Console.WriteLine($"PIPELINE 640x360: original {await MeasureFramePipeline(smallFrame, scalar: true):F2}"
-            + $" -> optimized {await MeasureFramePipeline(smallFrame):F2} ms/frame");
+            + $" -> optimized {await MeasureFramePipeline(smallFrame):F2}"
+            + $" -> reused {await MeasureFramePipeline(smallFrame, reuse: true):F2} ms/frame");
         int frames = 0;
         double firstPosition = -1;
         int playbackWidth = 0, playbackHeight = 0;
         var clock = new Stopwatch();
+        long allocatedAtFirst = 0;
+        int initialGen2 = 0;
+        TimeSpan initialPause = default;
         editor.PropertyChanged += (_, e) =>
         {
             if (editor.IsPlaying && e.PropertyName == nameof(EditorViewModel.FramePosition))
@@ -585,6 +598,9 @@ internal static class Program
                 {
                     clock.Start();
                     firstPosition = editor.FramePosition;
+                    allocatedAtFirst = GC.GetTotalAllocatedBytes(true);
+                    initialGen2 = GC.CollectionCount(2);
+                    initialPause = GC.GetTotalPauseDuration();
                 }
                 playbackWidth = editor.OriginalPreview!.PixelWidth;
                 playbackHeight = editor.OriginalPreview.PixelHeight;
@@ -596,6 +612,9 @@ internal static class Program
         while (editor.IsPlaying && timeout.Elapsed < TimeSpan.FromSeconds(20))
             await Task.Delay(20);
         clock.Stop();
+        long allocated = GC.GetTotalAllocatedBytes(true) - allocatedAtFirst;
+        int gen2 = GC.CollectionCount(2) - initialGen2;
+        TimeSpan pauses = GC.GetTotalPauseDuration() - initialPause;
         double last = editor.FramePosition;
         editor.PausePlayback();
         await WaitForPreview(editor);
@@ -603,15 +622,20 @@ internal static class Program
             + $" = {frames / clock.Elapsed.TotalSeconds:F2} fps; media advanced {last - firstPosition:F2}s;"
             + $" playback size {playbackWidth}x{playbackHeight}; paused size"
             + $" {editor.OriginalPreview!.PixelWidth}x{editor.OriginalPreview.PixelHeight}");
+        Console.WriteLine($"PLAYBACK GC: {allocated / 1048576.0 / clock.Elapsed.TotalSeconds:F2} MiB/s allocated;"
+            + $" {gen2} Gen 2 collections; {pauses.TotalMilliseconds:F1} ms GC pause");
     }
 
-    private static Task<double> MeasureFramePipeline(PhotoFrame frame, bool scalar = false) => Task.Run(() =>
+    private static Task<double> MeasureFramePipeline(PhotoFrame frame, bool scalar = false, bool reuse = false) => Task.Run(() =>
     {
+        var settings = new CorrectionSettings();
+        byte[] destination = new byte[frame.Pixels.Length];
+        WriteableBitmap? originalBitmap = null, correctedBitmap = null;
         void ProcessFrame()
         {
             var corrected = scalar
-                ? frame with { Pixels = ScalarColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, new()) }
-                : PhotoService.Correct(frame, new());
+                ? frame with { Pixels = ScalarColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings) }
+                : reuse ? PhotoService.CorrectInto(frame, destination, settings) : PhotoService.Correct(frame, settings);
             if (scalar)
             {
                 ScalarRgbHistogram.Calculate(frame.Pixels);
@@ -622,8 +646,16 @@ internal static class Program
                 RgbHistogram.Calculate(frame.Pixels);
                 RgbHistogram.Calculate(corrected.Pixels);
             }
-            frame.ToBitmap();
-            corrected.ToBitmap();
+            if (reuse)
+            {
+                originalBitmap = frame.UpdateBitmap(originalBitmap);
+                correctedBitmap = corrected.UpdateBitmap(correctedBitmap);
+            }
+            else
+            {
+                frame.ToBitmap();
+                corrected.ToBitmap();
+            }
         }
         for (int i = 0; i < 20; i++)
             ProcessFrame();
@@ -632,6 +664,84 @@ internal static class Program
             ProcessFrame();
         return timer.Elapsed.TotalMilliseconds / 100;
     });
+
+    private static void RunBufferReuseTests()
+    {
+        Test("Reusable preview processing preserves pixels and removes large per-frame allocations", () =>
+        {
+            const int width = 640, height = 360, iterations = 40;
+            var source = new byte[width * height * 4];
+            new Random(578).NextBytes(source);
+            byte[] unchanged = (byte[])source.Clone();
+            var frame = new PhotoFrame(source, width, height, 96, 96);
+            var settings = new CorrectionSettings { Warmth = -0.3, RedGain = 1.2, BlueLuminosity = 0.02 };
+            byte[] destination = new byte[source.Length];
+            WriteableBitmap? bitmap = null;
+            void Allocating()
+            {
+                var corrected = PhotoService.Correct(frame, settings);
+                GC.KeepAlive(corrected.ToBitmap());
+            }
+            void Reusing()
+            {
+                var corrected = PhotoService.CorrectInto(frame, destination, settings);
+                bitmap = corrected.UpdateBitmap(bitmap);
+            }
+            for (int i = 0; i < 10; i++)
+            {
+                Allocating();
+                Reusing();
+            }
+            var surface = bitmap;
+            long allocated = GC.GetTotalAllocatedBytes(true);
+            for (int i = 0; i < iterations; i++)
+                Allocating();
+            long baseline = GC.GetTotalAllocatedBytes(true) - allocated;
+            allocated = GC.GetTotalAllocatedBytes(true);
+            for (int i = 0; i < iterations; i++)
+                Reusing();
+            long reused = GC.GetTotalAllocatedBytes(true) - allocated;
+            Check(reused < baseline / 5, "Reusable processing did not eliminate large per-frame allocations.");
+            Check(ReferenceEquals(bitmap, surface)
+                && ReadPixels(bitmap!).SequenceEqual(PhotoService.Correct(frame, settings).Pixels)
+                && source.SequenceEqual(unchanged), "Reusing the display surface changed pixels or the source.");
+            var resized = new PhotoFrame([1, 2, 3, 127], 1, 1, 120, 120).UpdateBitmap(bitmap);
+            Check(!ReferenceEquals(resized, bitmap) && resized.DpiX == 120
+                && ReadPixels(resized).SequenceEqual(new byte[] { 1, 2, 3, 127 }),
+                "A resolution/DPI change reused an incompatible display surface.");
+            Console.WriteLine($"PREVIEW ALLOCATIONS 640x360: {baseline / iterations:N0} -> {reused / iterations:N0} bytes/frame"
+                + $" ({(1 - reused / (double)baseline):P1} reduction)");
+        });
+        Test("Reusable parade bins match snapshots, clear old data, and avoid large allocations", () =>
+        {
+            byte[] pixels = new byte[640 * 360 * 4];
+            new Random(579).NextBytes(pixels);
+            int[] bins = new int[3 * RgbParade.Columns * 256];
+            foreach (int rotation in new[] { 0, 90, 180, 270 })
+            {
+                var expected = RgbParade.Calculate(pixels, 640, 360, rotation);
+                var actual = RgbParade.CalculateInto(pixels, 640, 360, bins, rotation);
+                Check(actual.SampleCount == expected.SampleCount && actual.PeakCount == expected.PeakCount,
+                    "Reusable parade counts changed.");
+                for (int channel = 0; channel < 3; channel++)
+                    for (int column = 0; column < RgbParade.Columns; column++)
+                        for (int level = 0; level < 256; level++)
+                            Check(actual[channel, column, level] == expected[channel, column, level],
+                                "Reusable parade bins differ from the snapshot API.");
+            }
+            long allocated = GC.GetTotalAllocatedBytes(true);
+            for (int i = 0; i < 20; i++)
+                RgbParade.CalculateInto(pixels, 640, 360, bins);
+            long reused = GC.GetTotalAllocatedBytes(true) - allocated;
+            Check(reused < bins.Length * sizeof(int), "The reusable parade still allocated a bin array per sample.");
+            var empty = RgbParade.CalculateInto([255, 255, 255, 0], 1, 1, bins);
+            Check(empty.SampleCount == 0 && empty.PeakCount == 0, "Reusable parade bins retained the previous image.");
+            Throws<ArgumentException>(() => RgbParade.CalculateInto(pixels, 640, 360, new int[10]));
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            Throws<OperationCanceledException>(() => RgbParade.CalculateInto(pixels, 640, 360, bins, token: cancellation.Token));
+        });
+    }
 
     private static void RunPhotoTests()
     {
@@ -1012,6 +1122,112 @@ internal static class Program
         });
     }
 
+    private static async Task RunPanelTests()
+    {
+        using var errors = new StringWriter();
+        var listener = new TextWriterTraceListener(errors);
+        PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
+        PresentationTraceSources.DataBindingSource.Listeners.Add(listener);
+        var window = new MainWindow();
+        window.Show();
+        var editor = window.Editor;
+        Button Control(DependencyObject root, string id) => FindVisuals<Button>(root).Single(button =>
+            System.Windows.Automation.AutomationProperties.GetAutomationId(button) == id);
+        try
+        {
+            await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
+            editor.Warmth = 23;
+            editor.ScopeIndex = 1;
+            await WaitForPreview(editor);
+            await TestAsync("Adjustments collapse and restore without losing edits or running hidden scopes", async () =>
+            {
+                window.UpdateLayout();
+                var surface = (Border)window.FindName("PreviewSurface");
+                double width = surface.ActualWidth;
+                Control(window, "HideAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Check(!((Border)window.FindName("AdjustmentsHost")).IsVisible && surface.ActualWidth >= width + 340,
+                    "Hiding adjustments did not release its preview space.");
+                int calculations = editor.HistogramCalculations;
+                editor.Tint = 17;
+                await WaitForPreview(editor);
+                Check(!editor.ScopesVisible && editor.HistogramCalculations == calculations,
+                    "Collapsed adjustments continued calculating scopes.");
+                Control(window, "ToggleAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                await Task.Delay(30);
+                Check(editor.ScopesVisible && editor.Warmth == 23 && editor.Tint == 17
+                    && Math.Abs(surface.ActualWidth - width) < 1
+                    && ReferenceEquals(((RgbHistogramControl)window.FindName("HistogramChart")).Histogram, editor.Histogram),
+                    "Restoring adjustments lost its edits, dimensions, or histogram.");
+            });
+            await TestAsync("Floating adjustments retain live bindings and can hide, restore, dock, and close", async () =>
+            {
+                editor.ScopeIndex = 0;
+                var panel = (DockPanel)window.FindName("AdjustmentsPanel");
+                var host = (Border)window.FindName("AdjustmentsHost");
+                var warmth = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Warmth");
+                Control(window, "FloatAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var floating = window.FloatingAdjustmentsWindow!;
+                Check(floating.IsVisible && floating.Owner == window && ReferenceEquals(floating.Content, panel)
+                    && ReferenceEquals(floating.DataContext, editor) && host.Child is null && !host.IsVisible,
+                    "Floating adjustments duplicated the editor or failed to release the dock.");
+                floating.Left = window.Left - 100;
+                Check(floating.Left < window.Left, "The floating window could not move outside the main window.");
+                FindVisuals<Slider>(warmth).Single().SetCurrentValue(Slider.ValueProperty, -30.0);
+                await WaitForPreview(editor);
+                Check(editor.Warmth == -30 && FindVisuals<AdjustmentControl>(floating).Contains(warmth),
+                    "The floating slider lost its shared correction binding.");
+                await CheckParadeMatchesPreview((RgbParadeControl)window.FindName("ParadeChart"), editor);
+                ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 1;
+                await Task.Delay(30);
+                var histogram = (RgbHistogramControl)window.FindName("HistogramChart");
+                var log = FindVisuals<CheckBox>(floating).Single(control => Equals(control.Content, "Log scale"));
+                log.IsChecked = false;
+                Check(histogram.IsVisible && !histogram.UseLogarithmicScale
+                    && ReferenceEquals(histogram.Histogram, editor.Histogram),
+                    "Floating broke element-name bindings or the scope selector.");
+                log.IsChecked = true;
+                Control(floating, "HideAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!floating.IsVisible && !editor.ScopesVisible, "Minimizing floating adjustments did not stop scopes.");
+                Control(window, "ToggleAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(floating.IsVisible && ReferenceEquals(window.FloatingAdjustmentsWindow, floating),
+                    "The toolbar did not restore the same floating pane.");
+                Control(floating, "FloatAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Check(window.FloatingAdjustmentsWindow is null && !floating.IsVisible
+                    && ReferenceEquals(host.Child, panel) && host.IsVisible && editor.Warmth == -30,
+                    "Docking lost the shared controls or left a floating window open.");
+                Control(window, "FloatAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                floating = window.FloatingAdjustmentsWindow!;
+                floating.Close();
+                window.UpdateLayout();
+                Check(window.FloatingAdjustmentsWindow is null && ReferenceEquals(host.Child, panel) && host.IsVisible,
+                    "Closing the floating window did not restore the dock.");
+            });
+            await TestAsync("Closing the owner closes floating adjustments and stops playback", async () =>
+            {
+                await editor.LoadAsync(Path.Combine(TemporaryDirectory, "underwater clip.mp4"));
+                await WaitForPlaybackFrame(editor, 0.2);
+                Control(window, "FloatAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var floating = window.FloatingAdjustmentsWindow!;
+                window.Close();
+                double position = editor.FramePosition;
+                await Task.Delay(250);
+                Check(!floating.IsVisible && !editor.IsPlaying && editor.FramePosition == position,
+                    "Closing the owner retained the floating pane or its playback.");
+                listener.Flush();
+                Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
+            });
+        }
+        finally
+        {
+            if (window.IsVisible)
+                window.Close();
+            PresentationTraceSources.DataBindingSource.Listeners.Remove(listener);
+        }
+    }
+
     private static async Task RunEditorTests()
     {
         using var errors = new StringWriter();
@@ -1062,6 +1278,7 @@ internal static class Program
             });
             await TestAsync("Loading and rapid edits render the latest settings", async () =>
             {
+                int histogramCalculations = editor.HistogramCalculations;
                 await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
                 Check(editor.HasImage && editor.CanExport && !editor.IsBusy, "Loading did not enable editing.");
                 Check(editor.IsVerticalSplit && !editor.ShowOriginal, "Photo did not open in vertical split.");
@@ -1088,9 +1305,11 @@ internal static class Program
                 await WaitForPreview(editor);
                 var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new() { DepthMeters = 45 });
                 Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels), "A stale preview replaced the latest result.");
+                Check(editor.HistogramCalculations == histogramCalculations,
+                    "Hidden histograms were calculated while displaying the parade.");
                 CheckHistogramMatchesPreview(editor);
                 var chart = FindVisuals<RgbHistogramControl>(window).Single();
-                Check(ReferenceEquals(chart.Histogram, editor.Histogram), "Chart did not receive the corrected histogram.");
+                Check(chart.Histogram is null, "The hidden histogram retained a live binding.");
             });
             await TestAsync("RGB controls update previews and parade; rotation and original comparison stay synchronized", async () =>
             {
@@ -1189,6 +1408,20 @@ internal static class Program
                         await Task.Delay(20);
                     Check(ReferenceEquals(chart.RenderedSource, chart.Source) && chart.Parade![0, 0, 59] == 1,
                         "Coalescing did not settle on the newest frame.");
+                    WriteableBitmap? live = null;
+                    for (int i = 0; i < 30; i++)
+                    {
+                        live = new PhotoFrame([0, (byte)i, 0, 255], 1, 1, 96, 96).UpdateBitmap(live);
+                        chart.Source = live;
+                        chart.FrameVersion = i + 1;
+                        await Task.Delay(8);
+                    }
+                    timer.Restart();
+                    while (chart.RenderedVersion != chart.FrameVersion && timer.Elapsed < TimeSpan.FromSeconds(10))
+                        await Task.Delay(20);
+                    Check(chart.LastError is null && chart.RenderedVersion == chart.FrameVersion
+                        && chart.Parade![1, 0, 29] == 1 && chart.Parade[0, 0, 59] == 0,
+                        "A reused mutable display surface produced a stale or unsafe scope snapshot.");
                     chart.Source = new PhotoFrame(Enumerable.Range(0, 96)
                         .SelectMany(_ => new byte[] { 23, 87, 173, 255 }).ToArray(), 96, 1, 96, 96).ToBitmap();
                     timer.Restart();
@@ -1240,8 +1473,17 @@ internal static class Program
                 await Task.Delay(150);
                 Check(histogram.IsVisible && !parade.IsVisible && parade.Parade is null && !parade.IsUpdating,
                     "Selecting histogram did not release and stop the hidden parade.");
+                Check(ReferenceEquals(histogram.Histogram, editor.Histogram),
+                    "The visible histogram did not receive current bins.");
                 selector.SelectedIndex = 0;
                 await CheckParadeMatchesPreview(parade, editor);
+                int calculations = editor.HistogramCalculations;
+                editor.RedGain = 110;
+                await WaitForPreview(editor);
+                Check(editor.HistogramCalculations == calculations && histogram.Histogram is null,
+                    $"Hiding the histogram did not stop its calculation and release its binding: "
+                    + $"scope {editor.ScopeIndex}, calculations {calculations} -> {editor.HistogramCalculations}, "
+                    + $"histogram {(histogram.Histogram is null ? "null" : "retained")}.");
                 editor.Reset();
                 await WaitForPreview(editor);
                 selector.SelectedIndex = 1;
@@ -1329,6 +1571,44 @@ internal static class Program
                 editor.Warmth = 25;
                 await Task.Delay(20);
                 Check(Math.Abs(slider.Value - 25) < 1e-10, "Settings did not update the slider.");
+                editor.Reset();
+                await WaitForPreview(editor);
+            });
+            await TestAsync("Double-clicking slider handles zeros only their setting and preserves bindings", async () =>
+            {
+                var adjustments = FindVisuals<AdjustmentControl>(window).ToArray();
+                var depth = FindVisuals<Slider>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "DepthSlider");
+                var sliders = adjustments.Select(control => FindVisuals<Slider>(control).Single()).Append(depth).ToArray();
+                foreach (var slider in sliders)
+                    slider.SetCurrentValue(Slider.ValueProperty, 1.0);
+
+                foreach (var slider in sliders)
+                {
+                    var thumb = FindVisuals<System.Windows.Controls.Primitives.Thumb>(slider).Single();
+                    var rightClick = new System.Windows.Input.MouseButtonEventArgs(
+                        System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Right)
+                    { RoutedEvent = Control.PreviewMouseDoubleClickEvent };
+                    thumb.RaiseEvent(rightClick);
+                    Check(slider.Value == 1 && !rightClick.Handled, "A right double-click reset a slider.");
+                    var doubleClick = new System.Windows.Input.MouseButtonEventArgs(
+                        System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                    { RoutedEvent = Control.PreviewMouseDoubleClickEvent };
+                    thumb.RaiseEvent(doubleClick);
+                    Check(doubleClick.Handled && slider.Value == 0, "A handle double-click did not set its slider to zero.");
+                    Check(sliders.Where(other => other != slider).All(other => other.Value == 1),
+                        "A handle double-click changed another setting.");
+                    var adjustment = adjustments.SingleOrDefault(control => FindVisuals<Slider>(control).Single() == slider);
+                    Check(adjustment != null ? adjustment.Value == 0 : editor.DepthMeters == 0,
+                        "A handle double-click did not update the bound setting.");
+                    Check(BindingOperations.IsDataBound(slider, Slider.ValueProperty),
+                        "A handle double-click replaced the slider binding.");
+                    if (adjustment != null)
+                        adjustment.SetCurrentValue(AdjustmentControl.ValueProperty, 1.0);
+                    else
+                        editor.DepthMeters = 1;
+                    Check(slider.Value == 1, "The slider stopped following its setting after a double-click.");
+                }
                 editor.Reset();
                 await WaitForPreview(editor);
             });
@@ -1514,8 +1794,37 @@ internal static class Program
                     Check(FindVisuals<TextBlock>(control).Any(label => label.Text == control.CompactLabel),
                         "A compact RGB slider lost its visible channel label.");
                 }
-                Check(!recovery.IsCompact && recovery.ActualHeight > rgb[0].ActualHeight,
-                    "Compacting RGB changed the regular adjustment layout.");
+                var adjustments = FindVisuals<AdjustmentControl>(window).ToArray();
+                foreach (var control in adjustments)
+                {
+                    var slider = FindVisuals<Slider>(control).Single();
+                    var label = FindVisuals<TextBlock>(control).Single(block => block.Text == control.CompactLabel);
+                    Check(control.IsCompact && control.ActualHeight <= 22 && slider.ActualWidth >= 80,
+                        $"The {control.Label} slider is not compact or is too narrow.");
+                    var text = new FormattedText(label.Text, System.Globalization.CultureInfo.CurrentCulture,
+                        label.FlowDirection, new Typeface(label.FontFamily, label.FontStyle, label.FontWeight, label.FontStretch),
+                        label.FontSize, label.Foreground, VisualTreeHelper.GetDpi(label).PixelsPerDip);
+                    Check(label.ActualWidth >= text.Width
+                        && Math.Abs(label.TranslatePoint(new Point(0, label.ActualHeight / 2), control).Y
+                            - slider.TranslatePoint(new Point(0, slider.ActualHeight / 2), control).Y) < 1,
+                        $"The {control.Label} label is clipped or not beside its slider.");
+                    Check(System.Windows.Automation.AutomationProperties.GetName(slider) == control.Label,
+                        $"The {control.Label} slider lost its accessible name.");
+                }
+                var luminosities = new[] { "Red luminosity (%)", "Green luminosity (%)", "Blue luminosity (%)" }
+                    .Select(label => adjustments.Single(control => control.Label == label)).ToArray();
+                previousBottom = gains[^1].TranslatePoint(new Point(0, gains[^1].ActualHeight), window).Y;
+                foreach (var luminosity in luminosities)
+                {
+                    double top = luminosity.TranslatePoint(new Point(), window).Y;
+                    Check(top >= previousBottom && top < recovery.TranslatePoint(new Point(), window).Y,
+                        "RGB luminosity is not directly below RGB gain and before recovery.");
+                    previousBottom = top + luminosity.ActualHeight;
+                }
+                var depth = FindVisuals<Slider>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "DepthSlider");
+                Check(depth.ActualHeight <= 22 && depth.ActualWidth >= 80,
+                    "Depth did not use a usable compact slider.");
                 foreach (var combo in FindVisuals<ComboBox>(window))
                 {
                     var label = FindVisuals<TextBlock>(combo).First(block => !string.IsNullOrEmpty(block.Text));
@@ -1632,6 +1941,35 @@ internal static class Program
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "MediaMetadata");
                 Check(details.Text == editor.Metadata, "Metadata was not displayed beneath the preview.");
             });
+            await TestAsync("The thumbnail strip collapses while preserving navigation, selection, and restoration", async () =>
+            {
+                var ribbon = (ListBox)window.FindName("MediaRibbon");
+                var panel = (Border)window.FindName("MediaRibbonPanel");
+                var surface = (Border)window.FindName("PreviewSurface");
+                var toggle = (Button)window.FindName("ToggleMediaRibbonButton");
+                window.UpdateLayout();
+                double height = panel.ActualHeight, previewHeight = surface.ActualHeight;
+                var first = ribbon.Items[0];
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Check(!ribbon.IsVisible && panel.ActualHeight < height - 100
+                    && surface.ActualHeight >= previewHeight + 100,
+                    "Minimizing thumbnails did not release vertical preview space.");
+                Check(FindVisuals<Button>(panel).Any(button =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "NextMedia" && button.IsVisible),
+                    "Minimizing thumbnails hid media navigation.");
+                await editor.MoveMediaAsync(1);
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                await editor.MoveMediaAsync(-1);
+                await WaitForPreview(editor);
+                Check(editor.SelectedMediaIndex == 0 && !ribbon.IsVisible && ReferenceEquals(ribbon.Items[0], first),
+                    "Navigation expanded the strip or discarded its media.");
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Check(ribbon.IsVisible && ribbon.SelectedIndex == 0 && Math.Abs(panel.ActualHeight - height) < 1,
+                    "Restoring thumbnails lost selection or changed the strip height.");
+            });
             await TestAsync("Ribbon background stays dark while disabled for media loading", async () =>
             {
                 var ribbon = (ListBox)window.FindName("MediaRibbon");
@@ -1688,6 +2026,26 @@ internal static class Program
                 var expected = PhotoService.Correct(await VideoService.ReadFrameAsync(info, 0, true), carried);
                 Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels) && editor.Metadata.Contains("fps"),
                     "Video correction or metadata is missing.");
+                window.Activate();
+                var surface = (Border)window.FindName("PreviewSurface");
+                var panel = (Border)window.FindName("MediaRibbonPanel");
+                surface.Focus();
+                window.UpdateLayout();
+                var bounds = surface.TransformToAncestor(window).TransformBounds(new Rect(surface.RenderSize));
+                double stripHeight = panel.ActualHeight;
+                foreach (string id in new[] { "PreviousMedia", "NextMedia" })
+                {
+                    var button = FindVisuals<Button>(window).Single(control =>
+                        System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
+                    Size size = button.RenderSize;
+                    Check(button.Focus(), "A navigation button could not receive keyboard focus.");
+                    window.UpdateLayout();
+                    var focusedBounds = surface.TransformToAncestor(window).TransformBounds(new Rect(surface.RenderSize));
+                    var ring = (Border)button.Template.FindName("FocusRing", button);
+                    Check(button.RenderSize == size && panel.ActualHeight == stripHeight && bounds == focusedBounds
+                        && ring.BorderBrush is SolidColorBrush { Color.A: > 0 },
+                        "A navigation focus highlight resized the button or moved the preview.");
+                }
                 editor.TogglePlayback();
                 await WaitForPlaybackFrame(editor, 0.2);
                 await editor.SelectMediaAsync(3);
@@ -1995,9 +2353,11 @@ internal static class Program
         var source = editor.Preview!;
         var timer = Stopwatch.StartNew();
         while ((chart.Parade is null || !ReferenceEquals(chart.RenderedSource, source)
+            || chart.RenderedVersion != editor.PreviewVersion
             || chart.RotationDegrees != editor.RotationDegrees) && timer.Elapsed < TimeSpan.FromSeconds(10))
             await Task.Delay(20);
         Check(chart.Parade is not null && ReferenceEquals(chart.RenderedSource, source)
+            && chart.RenderedVersion == editor.PreviewVersion
             && chart.RotationDegrees == editor.RotationDegrees && chart.LastError is null,
             $"The parade did not update to the displayed frame: {chart.LastError}");
         var expected = RgbParade.Calculate(ReadPixels(source), source.PixelWidth, source.PixelHeight, editor.RotationDegrees);
@@ -2165,6 +2525,17 @@ internal static class Program
             var parade = (RgbParadeControl)window.FindName("ParadeChart");
             await WaitForPlaybackFrame(editor, 0.1);
             Check(editor.OriginalPreview!.PixelWidth == 640, "Live playback did not use bounded frames.");
+            ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 1;
+            int samples = editor.HistogramCalculations;
+            long firstVersion = editor.PreviewVersion;
+            var sampling = Stopwatch.StartNew();
+            await WaitForPlaybackFrame(editor, 1.2);
+            int sampled = editor.HistogramCalculations - samples;
+            long displayed = editor.PreviewVersion - firstVersion;
+            Check(sampled > 0 && sampled <= Math.Ceiling(sampling.Elapsed.TotalSeconds * 10) + 2
+                && (displayed < 15 || sampled < displayed),
+                "Visible playback histograms were not throttled independently of display frames.");
+            ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 0;
             editor.PausePlayback();
             double paused = editor.FramePosition;
             await WaitForPreview(editor);
@@ -2176,11 +2547,32 @@ internal static class Program
             ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 1;
             editor.VideoPosition = info.LastFrameSeconds - 0.2;
             await WaitForPreview(editor);
+            long previousStamp = 0;
+            double previousPosition = -1;
+            double loopGap = double.NaN;
+            void ObserveLoop(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+            {
+                if (!editor.IsPlaying || args.PropertyName != nameof(EditorViewModel.FramePosition))
+                    return;
+                long now = Stopwatch.GetTimestamp();
+                if (previousStamp != 0 && editor.FramePosition < previousPosition)
+                    loopGap = Stopwatch.GetElapsedTime(previousStamp, now).TotalMilliseconds;
+                previousStamp = now;
+                previousPosition = editor.FramePosition;
+            }
+            editor.PropertyChanged += ObserveLoop;
             editor.TogglePlayback();
             var timer = Stopwatch.StartNew();
-            while (editor.FramePosition > 0.5 && timer.Elapsed < TimeSpan.FromSeconds(10))
-                await Task.Delay(20);
-            Check(editor.IsPlaying && editor.FramePosition <= 0.5, "Rate-capped playback did not loop.");
+            try
+            {
+                while (editor.FramePosition > 0.5 && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(editor.IsPlaying && editor.FramePosition <= 0.5, "Rate-capped playback did not loop.");
+                Check(double.IsFinite(loopGap) && loopGap < 500,
+                    $"A continuous playback loop stalled for {loopGap:F1} ms.");
+                Console.WriteLine($"PLAYBACK LOOP GAP 30 fps: {loopGap:F1} ms");
+            }
+            finally { editor.PropertyChanged -= ObserveLoop; }
             editor.PausePlayback();
             paused = editor.FramePosition;
             await WaitForPreview(editor);
@@ -2209,6 +2601,62 @@ internal static class Program
                     cancellation.Cancel();
             });
         });
+        await TestAsync("Buffered decoding protects retained frames even when intermediate frames are dropped", async () =>
+        {
+            var info = await VideoService.ProbeAsync(source);
+            var expected = new List<byte[]>();
+            await foreach (var (frame, _) in VideoService.ReadPlaybackAsync(info, 0))
+                expected.Add(frame.Pixels);
+            var (width, height) = info.PlaybackSize;
+            byte[] first = new byte[width * height * 4], second = new byte[first.Length];
+            byte[]? retained = null, snapshot = null;
+            int index = 0;
+            await foreach (var (frame, _) in VideoService.ReadPlaybackBufferedAsync(info, 0,
+                () => ReferenceEquals(retained, first) ? second : first))
+            {
+                Check(retained is null || retained.SequenceEqual(snapshot!),
+                    "Decoding or dropping a frame overwrote the displayed source.");
+                Check(frame.Pixels.SequenceEqual(expected[index]),
+                    "Buffered playback differs from immutable frame decoding.");
+                if (index++ % 3 == 0)
+                {
+                    retained = frame.Pixels;
+                    snapshot = (byte[])retained.Clone();
+                }
+            }
+            Check(index == expected.Count && retained!.SequenceEqual(snapshot!),
+                "Buffered decoding lost frames or changed a retained frame on completion.");
+            var read = await VideoService.ReadFrameIntoAsync(info, 0, first);
+            Check(ReferenceEquals(read.Pixels, first) && first.SequenceEqual(expected[0]),
+                "Seeking did not fill the supplied source buffer.");
+            await ThrowsAsync<ArgumentException>(() => VideoService.ReadFrameIntoAsync(info, 0, new byte[4]));
+        });
+        await TestAsync("Continuous looping preserves frame order after a seek and cancels across loop boundaries", async () =>
+        {
+            var info = await VideoService.ProbeAsync(source);
+            var expected = new List<byte[]>();
+            await foreach (var (frame, _) in VideoService.ReadPlaybackAsync(info, 0))
+                expected.Add(frame.Pixels);
+            var (width, height) = info.PlaybackSize;
+            byte[] pixels = new byte[width * height * 4];
+            using var cancellation = new CancellationTokenSource();
+            int count = 0;
+            await ThrowsAsync<OperationCanceledException>(async () =>
+            {
+                await foreach (var (frame, position) in VideoService.ReadPlaybackBufferedAsync(
+                    info, 0.8, () => pixels, cancellation.Token, loop: true))
+                {
+                    int index = (count + 4) % expected.Count;
+                    Check(frame.Pixels.SequenceEqual(expected[index]),
+                        $"Continuous looping changed frame order at frame {count}.");
+                    Check(Math.Abs(position - index / info.PlaybackRate) < 0.000001,
+                        "The looped timeline did not wrap to match the decoded frame.");
+                    if (++count == 26)
+                        cancellation.Cancel();
+                }
+            });
+            Check(count == 26, "Looping ended prematurely or ignored cancellation.");
+        });
         editor.Comparison = ComparisonMode.Horizontal;
         await editor.LoadAsync(source);
         Check(editor.IsVerticalSplit && !editor.ShowOriginal, "Video did not open in vertical split.");
@@ -2220,11 +2668,16 @@ internal static class Program
             var play = FindVisuals<Button>(window).Single(control =>
                 System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoPlayback");
             editor.Comparison = ComparisonMode.Horizontal;
+            var originalSurface = editor.OriginalPreview;
+            var correctedSurface = editor.EditedPreview;
             play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(editor.IsPlaying && !editor.CanExport, "Play did not start or allowed conflicting export.");
             await WaitForPlaybackFrame(editor, 0.4);
             editor.Warmth = 35;
             await WaitForPlaybackFrame(editor, 0.8);
+            Check(ReferenceEquals(originalSurface, editor.OriginalPreview)
+                && ReferenceEquals(correctedSurface, editor.EditedPreview),
+                "Same-size playback frames recreated display surfaces.");
             editor.PausePlayback();
             double paused = editor.FramePosition;
             await WaitForPreview(editor);

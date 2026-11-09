@@ -11,12 +11,14 @@ public partial class MainWindow : Window
     public static RoutedUICommand DiagnosticsCommand { get; } = new("Diagnostics", nameof(DiagnosticsCommand), typeof(MainWindow));
     private DiagnosticsWindow? diagnosticsWindow;
     private FullscreenWindow? fullscreenWindow;
+    private Window? adjustmentsWindow;
     private bool scrubbing;
     private double scrubStartX;
     private double scrubStartSeconds;
     private bool navigatingMedia;
     private double navigationStartX;
     public EditorViewModel Editor { get; }
+    internal Window? FloatingAdjustmentsWindow => adjustmentsWindow;
 
     public MainWindow() : this(new EditorViewModel()) { }
 
@@ -24,10 +26,94 @@ public partial class MainWindow : Window
     {
         Editor = editor;
         InitializeComponent();
+        NameScope.SetNameScope(AdjustmentsPanel, NameScope.GetNameScope(this));
         DataContext = Editor;
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         Closed += (_, _) => Editor.Dispose();
     }
+
+    private void ToggleMediaRibbon_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = MediaRibbon.Visibility != Visibility.Visible;
+        MediaRibbon.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ToggleMediaRibbonButton.Content = show ? "-" : "+";
+        ToggleMediaRibbonButton.ToolTip = show ? "Minimize the thumbnail strip" : "Restore the thumbnail strip";
+        System.Windows.Automation.AutomationProperties.SetName(ToggleMediaRibbonButton,
+            show ? "Minimize thumbnail strip" : "Restore thumbnail strip");
+    }
+
+    private void SetAdjustmentsDockVisible(bool visible)
+    {
+        AdjustmentsHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        AdjustmentsColumn.Width = new GridLength(visible ? 350 : 0);
+    }
+
+    private void ToggleAdjustments_Click(object sender, RoutedEventArgs e)
+    {
+        if (adjustmentsWindow is not null)
+        {
+            adjustmentsWindow.Show();
+            if (adjustmentsWindow.WindowState == WindowState.Minimized)
+                adjustmentsWindow.WindowState = WindowState.Normal;
+            adjustmentsWindow.Activate();
+        }
+        else
+            SetAdjustmentsDockVisible(AdjustmentsHost.Visibility != Visibility.Visible);
+    }
+
+    private void HideAdjustments_Click(object sender, RoutedEventArgs e)
+    {
+        if (adjustmentsWindow is not null)
+            adjustmentsWindow.Hide();
+        else
+            SetAdjustmentsDockVisible(false);
+    }
+
+    private void FloatAdjustments_Click(object sender, RoutedEventArgs e)
+    {
+        if (adjustmentsWindow is not null)
+        {
+            adjustmentsWindow.Close();
+            return;
+        }
+        AdjustmentsHost.Child = null;
+        SetAdjustmentsDockVisible(false);
+        FloatAdjustmentsButton.Content = "Dock";
+        FloatAdjustmentsButton.ToolTip = "Return adjustments to the main window";
+        adjustmentsWindow = new Window
+        {
+            Title = "SeaClear | Adjustments",
+            Icon = Icon,
+            Owner = this,
+            Width = 370,
+            Height = Math.Min(ActualHeight, SystemParameters.WorkArea.Height),
+            MinWidth = 350,
+            MinHeight = 520,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+            Background = (System.Windows.Media.Brush)FindResource("PanelBrush"),
+            Foreground = Foreground,
+            FontFamily = FontFamily,
+            FontSize = FontSize,
+            DataContext = Editor,
+            Content = AdjustmentsPanel
+        };
+        adjustmentsWindow.CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
+        adjustmentsWindow.InputBindings.Add(new KeyBinding(DiagnosticsCommand, Key.D, ModifierKeys.Alt));
+        adjustmentsWindow.Closed += (_, _) =>
+        {
+            adjustmentsWindow.Content = null;
+            adjustmentsWindow = null;
+            AdjustmentsHost.Child = AdjustmentsPanel;
+            FloatAdjustmentsButton.Content = "Float";
+            FloatAdjustmentsButton.ToolTip = "Move adjustments into a separate window";
+            SetAdjustmentsDockVisible(true);
+        };
+        adjustmentsWindow.Show();
+    }
+
+    private void AdjustmentsPanel_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        => Editor.ScopesVisible = AdjustmentsPanel.IsVisible;
 
     private void ToggleDiagnostics()
     {

@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace DiveClear.Core;
 
 public sealed class RgbHistogram
@@ -49,7 +51,12 @@ public sealed class RgbHistogram
         int count = 0;
         var gate = new object();
         Parallel.For(0, blocks, new ParallelOptions { CancellationToken = token },
-            static () => new int[769], (block, _, local) =>
+            static () =>
+            {
+                var local = ArrayPool<int>.Shared.Rent(769);
+                local.AsSpan(0, 769).Clear();
+                return local;
+            }, (block, _, local) =>
             {
                 int start = block * blockSize;
                 int end = (int)Math.Min((long)start + blockSize, pixels.Length);
@@ -68,16 +75,20 @@ public sealed class RgbHistogram
             }, local =>
             {
                 // Merge once per worker; pixel counting never contends on shared bins.
-                lock (gate)
+                try
                 {
-                    for (int i = 0; i < 256; i++)
+                    lock (gate)
                     {
-                        blue[i] += local[i];
-                        green[i] += local[256 + i];
-                        red[i] += local[512 + i];
+                        for (int i = 0; i < 256; i++)
+                        {
+                            blue[i] += local[i];
+                            green[i] += local[256 + i];
+                            red[i] += local[512 + i];
+                        }
+                        count += local[768];
                     }
-                    count += local[768];
                 }
+                finally { ArrayPool<int>.Shared.Return(local); }
             });
         return new(red, green, blue, count);
     }

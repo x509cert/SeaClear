@@ -31,6 +31,9 @@
                     </StackPanel>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Content="Adjustments" Click="ToggleAdjustments_Click" Padding="12,10" Margin="0,0,10,0"
+                            ToolTip="Show or hide adjustments, or bring the floating adjustments window forward"
+                            AutomationProperties.AutomationId="ToggleAdjustments"/>
                     <Button Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}"
                             ToolTip="Browse photos and videos in a folder (Ctrl+Shift+O)" Margin="0,0,10,0"
                             AutomationProperties.AutomationId="OpenFolder"/>
@@ -47,7 +50,7 @@
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="350"/>
+                <ColumnDefinition x:Name="AdjustmentsColumn" Width="350"/>
             </Grid.ColumnDefinitions>
             <Grid Margin="24,20,24,18">
                 <Grid.RowDefinitions>
@@ -317,18 +320,26 @@
                     </WrapPanel>
                 </StackPanel>
             </Grid>
-            <Border Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="#293C48" BorderThickness="1,0,0,0">
-                <DockPanel>
-                    <Grid DockPanel.Dock="Top" Margin="22,22,22,6">
-                        <TextBlock Text="Adjustments" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <Button Content="Reset" HorizontalAlignment="Right" Padding="12,6" FontSize="12"
-                                Click="Reset_Click" IsEnabled="{Binding CanEdit}" ToolTip="Restore the starting correction"/>
-                    </Grid>
+            <Border x:Name="AdjustmentsHost" Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="#293C48" BorderThickness="1,0,0,0">
+                <DockPanel x:Name="AdjustmentsPanel" IsVisibleChanged="AdjustmentsPanel_IsVisibleChanged">
+                    <DockPanel DockPanel.Dock="Top" Margin="22,22,22,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Content="Reset" Padding="8,5" FontSize="11" Margin="0,0,4,0"
+                                    Click="Reset_Click" IsEnabled="{Binding CanEdit}" ToolTip="Restore the starting correction"/>
+                            <Button x:Name="FloatAdjustmentsButton" Content="Float" Padding="8,5" FontSize="11" Margin="0,0,4,0"
+                                    Click="FloatAdjustments_Click" ToolTip="Move adjustments into a separate window"
+                                    AutomationProperties.AutomationId="FloatAdjustments"/>
+                            <Button Content="-" Padding="8,5" FontSize="11" Click="HideAdjustments_Click"
+                                    ToolTip="Hide adjustments; use the Adjustments toolbar button to restore"
+                                    AutomationProperties.Name="Minimize adjustments" AutomationProperties.AutomationId="HideAdjustments"/>
+                        </StackPanel>
+                        <TextBlock Text="Adjustments" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </DockPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="22,14,22,8">
                         <DockPanel Margin="0,0,0,9">
                             <TextBlock DockPanel.Dock="Right" Text="{Binding PreviewLabel}" FontSize="9"
                                        Foreground="#9EB2BE" VerticalAlignment="Center"/>
-                            <ComboBox x:Name="ScopeSelector" SelectedIndex="0" Width="140" HorizontalAlignment="Left"
+                            <ComboBox x:Name="ScopeSelector" SelectedIndex="{Binding ScopeIndex}" Width="140" HorizontalAlignment="Left"
                                       AutomationProperties.Name="RGB scope view" AutomationProperties.AutomationId="ScopeSelector">
                                 <ComboBoxItem Content="RGB parade"/>
                                 <ComboBoxItem Content="Histogram"/>
@@ -344,7 +355,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </StackPanel.Style>
-                            <local:RgbParadeControl x:Name="ParadeChart" Source="{Binding Preview}" RotationDegrees="{Binding RotationDegrees}"
+                            <local:RgbParadeControl x:Name="ParadeChart" Source="{Binding Preview}" FrameVersion="{Binding PreviewVersion}" RotationDegrees="{Binding RotationDegrees}"
                                 Height="180" AutomationProperties.Name="RGB parade" AutomationProperties.AutomationId="RgbParade"
                                 ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. Brighter traces mean more pixels. Fully transparent pixels are excluded."/>
                             <TextBlock Text="LEVEL 0-100%  |  IMAGE LEFT TO RIGHT PER CHANNEL"
@@ -368,7 +379,7 @@
                                     ToolTip="Logarithmic pixel counts reveal the distribution when clipping spikes dominate. Uncheck for linear counts. This changes only the graph, not the photo."/>
                                 <TextBlock Text="PIXEL COUNT" Foreground="#9EB2BE" FontSize="9" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <local:RgbHistogramControl x:Name="HistogramChart" Histogram="{Binding Histogram}" Height="100"
+                            <local:RgbHistogramControl x:Name="HistogramChart" Histogram="{Binding VisibleHistogram}" Height="100"
                                 AutomationProperties.Name="RGB histogram" AutomationProperties.AutomationId="RgbHistogram"
                                 ToolTip="Horizontal: sRGB channel intensity. Vertical: pixel frequency, not image brightness. Spikes at 0/255 indicate channel clipping, not necessarily a dark/bright photo. All channels share a scale; fully transparent pixels are excluded."/>
                             <DockPanel Margin="0,5,0,0">
@@ -390,73 +401,80 @@
                         <StackPanel IsEnabled="{Binding CanEdit}">
                             <StackPanel>
                                 <TextBlock Text="DIVE CONDITIONS" Style="{StaticResource SectionTitle}"/>
-                                <DockPanel Margin="0,0,0,8">
-                                    <ComboBox DockPanel.Dock="Right" Width="78" SelectedIndex="{Binding UnitIndex}"
+                                <Grid Margin="0,0,0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Depth" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <Slider Grid.Column="1" Minimum="0" Maximum="60" Value="{Binding DepthMeters, Mode=TwoWay}"
+                                            SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True"
+                                            Height="20" Margin="0,0,8,0"
+                                            AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
+                                            ToolTip="Estimated shooting depth. Switching units preserves the same physical depth."/>
+                                    <TextBlock Grid.Column="2" Text="{Binding DepthLabel}" FontSize="11" Foreground="#4DDCC3"
+                                               VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <ComboBox Grid.Column="3" Width="50" MinHeight="20" Height="20" Padding="2,0"
+                                              FontSize="11" SelectedIndex="{Binding UnitIndex}"
                                               AutomationProperties.Name="Depth unit">
                                         <ComboBoxItem Content="ft"/>
                                         <ComboBoxItem Content="m"/>
                                     </ComboBox>
-                                    <StackPanel>
-                                        <TextBlock Text="Depth" FontSize="13"/>
-                                        <TextBlock Text="{Binding DepthLabel}" FontSize="12" Foreground="#4DDCC3" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                </DockPanel>
-                                <Slider Minimum="0" Maximum="60" Value="{Binding DepthMeters, Mode=TwoWay}"
-                                        SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True" Margin="0,0,0,14"
-                                        AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
-                                        ToolTip="Estimated shooting depth. Switching units preserves the same physical depth."/>
+                                </Grid>
                                 <TextBlock Text="Water type" FontSize="13" Margin="0,0,0,7"/>
                                 <ComboBox SelectedIndex="{Binding WaterIndex}" Margin="0,0,0,6" AutomationProperties.Name="Water type">
                                     <ComboBoxItem Content="Blue / open ocean"/>
                                     <ComboBoxItem Content="Green / coastal water"/>
                                 </ComboBox>
                                 <TextBlock Text="RGB CHANNEL GAIN (%)" Style="{StaticResource SectionTitle}" Margin="0,2,0,4"/>
-                                <local:AdjustmentControl Label="Red (%)" CompactLabel="R" IsCompact="True" Foreground="#FF6A75"
+                                <local:AdjustmentControl Label="Red (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
                                     Value="{Binding RedGain}" Maximum="200"
                                     ToolTip="Red-only linear-light gain after grading. 100% is unchanged; 0% removes red."/>
-                                <local:AdjustmentControl Label="Green (%)" CompactLabel="G" IsCompact="True" Foreground="#55DD98"
+                                <local:AdjustmentControl Label="Green (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
                                     Value="{Binding GreenGain}" Maximum="200"
                                     ToolTip="Green-only linear-light gain after grading. 100% is unchanged; 0% removes green."/>
-                                <local:AdjustmentControl Label="Blue (%)" CompactLabel="B" IsCompact="True" Foreground="#61A8FF"
+                                <local:AdjustmentControl Label="Blue (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
                                     Value="{Binding BlueGain}" Maximum="200"
                                     ToolTip="Blue-only linear-light gain after grading. 100% is unchanged; 0% removes blue."/>
-                                <local:AdjustmentControl Label="Color recovery (%)" Value="{Binding Strength}"
+                                <TextBlock Text="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionTitle}" Margin="0,8,0,4"/>
+                                <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
+                                    Value="{Binding RedLuminosity}" Minimum="-100"
+                                    ToolTip="Lift or lower only red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
+                                <local:AdjustmentControl Label="Green luminosity (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
+                                    Value="{Binding GreenLuminosity}" Minimum="-100"
+                                    ToolTip="Lift or lower only green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
+                                <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
+                                    Value="{Binding BlueLuminosity}" Minimum="-100"
+                                    ToolTip="Lift or lower only blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
+                                <local:AdjustmentControl Label="Color recovery (%)" CompactLabel="Color recovery (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Strength}"
                                     ToolTip="How strongly to compensate for the underwater color cast."/>
-                                <local:AdjustmentControl Label="Subject distance (m)" Value="{Binding Distance}" Maximum="15" Step="0.1"
+                                <local:AdjustmentControl Label="Subject distance (m)" CompactLabel="Subject distance (m)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Distance}" Maximum="15" Step="0.1"
                                     ToolTip="Water between the camera and subject also affects color."/>
-                                <local:AdjustmentControl Label="Dive light / strobe (%)" Value="{Binding ArtificialLight}"
+                                <local:AdjustmentControl Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
                                     ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation."/>
                             </StackPanel>
                             <TextBlock Text="COLOR BALANCE" Style="{StaticResource SectionTitle}"/>
-                            <local:AdjustmentControl Label="Warmth" Value="{Binding Warmth}" Minimum="-100"
+                            <local:AdjustmentControl Label="Warmth" CompactLabel="Warmth" IsCompact="True" CompactLabelWidth="124" Value="{Binding Warmth}" Minimum="-100"
                                 ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
-                            <local:AdjustmentControl Label="Tint" Value="{Binding Tint}" Minimum="-100"
+                            <local:AdjustmentControl Label="Tint" CompactLabel="Tint" IsCompact="True" CompactLabelWidth="124" Value="{Binding Tint}" Minimum="-100"
                                 ToolTip="Left: green. Right: magenta."/>
-                            <local:AdjustmentControl Label="Saturation" Value="{Binding Saturation}" Minimum="-100"
+                            <local:AdjustmentControl Label="Saturation" CompactLabel="Saturation" IsCompact="True" CompactLabelWidth="124" Value="{Binding Saturation}" Minimum="-100"
                                 ToolTip="Overall color intensity. -100 creates a grayscale image."/>
-                            <TextBlock Text="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionTitle}" Margin="0,8,0,4"/>
-                            <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" Foreground="#FF6A75"
-                                Value="{Binding RedLuminosity}" Minimum="-100"
-                                ToolTip="Lift or lower only red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
-                            <local:AdjustmentControl Label="Green luminosity (%)" CompactLabel="G" IsCompact="True" Foreground="#55DD98"
-                                Value="{Binding GreenLuminosity}" Minimum="-100"
-                                ToolTip="Lift or lower only green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
-                            <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" Foreground="#61A8FF"
-                                Value="{Binding BlueLuminosity}" Minimum="-100"
-                                ToolTip="Lift or lower only blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
                             <TextBlock Text="LIGHT &amp; DETAIL" Style="{StaticResource SectionTitle}"/>
-                            <local:AdjustmentControl Label="Exposure (EV)" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
+                            <local:AdjustmentControl Label="Exposure (EV)" CompactLabel="Exposure (EV)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
                                 ToolTip="Brighten or darken in exposure stops."/>
-                            <local:AdjustmentControl Label="Contrast" Value="{Binding Contrast}" Minimum="-100"
+                            <local:AdjustmentControl Label="Contrast" CompactLabel="Contrast" IsCompact="True" CompactLabelWidth="124" Value="{Binding Contrast}" Minimum="-100"
                                 ToolTip="Adjust tonal separation around the midtones."/>
-                            <local:AdjustmentControl Label="Haze reduction (%)" Value="{Binding Dehaze}" Maximum="50"
+                            <local:AdjustmentControl Label="Haze reduction (%)" CompactLabel="Haze reduction (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Dehaze}" Maximum="50"
                                 ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
             </Border>
         </Grid>
-        <Border Grid.Row="2" Background="#101E27" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="24,8"
+        <Border x:Name="MediaRibbonPanel" Grid.Row="2" Background="#101E27" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="24,8"
                 Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}">
             <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
@@ -466,6 +484,9 @@
                         <TextBlock Text="{Binding MediaPositionLabel}" VerticalAlignment="Center" Margin="12,0"/>
                         <Button Content="&gt;" Click="Next_Click" IsEnabled="{Binding CanNext}" Padding="12,4"
                                 AutomationProperties.Name="Next media" AutomationProperties.AutomationId="NextMedia"/>
+                        <Button x:Name="ToggleMediaRibbonButton" Content="-" Click="ToggleMediaRibbon_Click" Padding="10,4" Margin="12,0,0,0"
+                                ToolTip="Minimize the thumbnail strip"
+                                AutomationProperties.Name="Minimize thumbnail strip" AutomationProperties.AutomationId="ToggleMediaRibbon"/>
                     </StackPanel>
                     <TextBlock Text="{Binding FolderLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                Foreground="#9EB2BE" FontSize="12" ToolTip="{Binding FolderLabel}" Margin="0,0,12,0"/>

@@ -16,10 +16,16 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 {
     private CorrectionSettings settings = new();
     private PhotoFrame? original;
-    private BitmapSource? originalBitmap;
-    private BitmapSource? correctedBitmap;
+    private WriteableBitmap? originalBitmap;
+    private WriteableBitmap? correctedBitmap;
     private RgbHistogram? originalHistogram;
     private RgbHistogram? correctedHistogram;
+    private byte[]? correctionBuffer;
+    private byte[]? histogramPixels;
+    private long previewVersion;
+    private int scopeIndex;
+    private bool scopesVisible = true;
+    private int histogramCalculations;
     private CancellationTokenSource? previewCancellation;
     private bool previewPending;
     private VideoInfo? video;
@@ -66,6 +72,33 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public BitmapSource? Preview => ShowOriginal ? originalBitmap : correctedBitmap ?? originalBitmap;
     public BitmapSource? OriginalPreview => originalBitmap;
     public BitmapSource? EditedPreview => correctedBitmap ?? originalBitmap;
+    public long PreviewVersion => previewVersion;
+    public int ScopeIndex
+    {
+        get => scopeIndex;
+        set
+        {
+            if (value is not (0 or 1))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            if (scopeIndex == value)
+                return;
+            scopeIndex = value;
+            Notify(); Notify(nameof(VisibleHistogram));
+        }
+    }
+    internal int HistogramCalculations => histogramCalculations;
+    internal bool ScopesVisible
+    {
+        get => scopesVisible;
+        set
+        {
+            if (scopesVisible == value)
+                return;
+            scopesVisible = value;
+            Notify(nameof(VisibleHistogram));
+        }
+    }
+    private bool IsHistogramActive => scopesVisible && scopeIndex == 1;
     public ComparisonMode Comparison
     {
         get => comparison;
@@ -82,7 +115,26 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool IsSplit => Comparison != ComparisonMode.Single;
     public bool IsHorizontalSplit => Comparison == ComparisonMode.Horizontal;
     public bool IsVerticalSplit => Comparison == ComparisonMode.Vertical;
-    public RgbHistogram? Histogram => ShowOriginal ? originalHistogram : correctedHistogram ?? originalHistogram;
+    public RgbHistogram? Histogram
+    {
+        get
+        {
+            if (original is null)
+                return null;
+            if (ShowOriginal || correctedBitmap is null)
+                return originalHistogram ??= CalculateHistogram(original.Pixels);
+            if (correctedHistogram is null)
+            {
+                int length = checked(correctedBitmap.PixelWidth * correctedBitmap.PixelHeight * 4);
+                if (histogramPixels?.Length != length)
+                    histogramPixels = GC.AllocateUninitializedArray<byte>(length);
+                correctedBitmap.CopyPixels(histogramPixels, correctedBitmap.PixelWidth * 4, 0);
+                correctedHistogram = CalculateHistogram(histogramPixels);
+            }
+            return correctedHistogram;
+        }
+    }
+    public RgbHistogram? VisibleHistogram => IsHistogramActive ? Histogram : null;
     public bool HasImage => original is not null;
     public bool IsEmpty => !HasImage;
     public bool CanEdit => HasImage && !IsBusy;
@@ -142,7 +194,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public string Status { get => status; private set { status = value; Notify(); } }
     public bool IsBusy { get => busy; private set { busy = value; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
-    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(PreviewLabel)); } }
+    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
     public int UnitIndex
     {
@@ -308,6 +360,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         bool loadedSuccessfully = false;
         Status = loadingVideo ? "Loading first video frame..." : "Loading photo...";
         var snapshot = settings;
+        byte[]? correctedPixels = null;
+        bool needOriginalHistogram = IsHistogramActive && ShowOriginal;
+        bool needCorrectedHistogram = IsHistogramActive && !ShowOriginal;
         try
         {
             var loaded = await Task.Run(async () =>
@@ -315,19 +370,20 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 VideoInfo? info = loadingVideo ? await VideoService.ProbeAsync(path, cancellation.Token) : null;
                 var frame = info is null ? PhotoService.Load(path, preview: true)
                     : await VideoService.ReadFrameAsync(info, 0, preview: true, cancellation.Token);
-                var corrected = PhotoService.Correct(frame, snapshot, cancellation.Token);
+                correctedPixels = RentCorrectionBuffer(frame.Pixels.Length);
+                var corrected = PhotoService.CorrectInto(frame, correctedPixels, snapshot, cancellation.Token);
                 string details = info is null ? PhotoService.ReadMetadata(path)
                     : $"{info.Width:N0} x {info.Height:N0} | {info.FrameRate:0.##} fps | {TimeLabel(info.DurationSeconds)}";
                 details += $" | {Path.GetExtension(path).TrimStart('.').ToUpperInvariant()} | {new FileInfo(path).Length / 1048576.0:0.##} MB";
-                return (Frame: frame, Histogram: RgbHistogram.Calculate(frame.Pixels, cancellation.Token), Video: info,
-                    Corrected: corrected, CorrectedHistogram: RgbHistogram.Calculate(corrected.Pixels, cancellation.Token), Metadata: details);
+                return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, Video: info,
+                    Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null, Metadata: details);
             }, cancellation.Token);
             if (disposed)
                 return false;
             original = loaded.Frame;
-            originalBitmap = loaded.Frame.ToBitmap();
+            originalBitmap = loaded.Frame.UpdateBitmap(originalBitmap);
             originalHistogram = loaded.Histogram;
-            correctedBitmap = loaded.Corrected.ToBitmap();
+            correctedBitmap = loaded.Corrected.UpdateBitmap(correctedBitmap);
             correctedHistogram = loaded.CorrectedHistogram;
             metadata = loaded.Metadata;
             Notify(nameof(Metadata));
@@ -355,6 +411,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         finally
         {
+            ReturnCorrectionBuffer(correctedPixels);
             loadCancellation = null;
             cancellation.Dispose();
             IsBusy = false;
@@ -601,44 +658,49 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         playbackCancellation = cancellation;
         IsPlaying = true;
         var clock = new Stopwatch();
+        var (width, height) = sourceVideo.PlaybackSize;
+        byte[] first = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
+        byte[] second = GC.AllocateUninitializedArray<byte>(first.Length);
+        byte[]? retainedPixels = null;
+        byte[] correctedPixels = RentCorrectionBuffer(first.Length);
+        long lastHistogram = 0;
+        long playbackIndex = 0;
         try
         {
-            while (true)
+            await foreach (var (frame, position) in VideoService.ReadPlaybackBufferedAsync(sourceVideo, start,
+                () => ReferenceEquals(retainedPixels, first) ? second : first, cancellation.Token, loop: true))
             {
-                clock.Reset();
-                await foreach (var (frame, position) in VideoService.ReadPlaybackAsync(sourceVideo, start, cancellation.Token))
+                if (!clock.IsRunning)
+                    clock.Start();
+                double delay = playbackIndex++ / sourceVideo.PlaybackRate - clock.Elapsed.TotalSeconds;
+                if (delay < -1 / sourceVideo.PlaybackRate)
+                    continue;
+                if (delay > 0)
+                    await Task.Delay(TimeSpan.FromSeconds(delay), cancellation.Token);
+                var snapshot = settings;
+                bool sampleHistogram = IsHistogramActive
+                    && (lastHistogram == 0 || Stopwatch.GetElapsedTime(lastHistogram).TotalMilliseconds >= 100);
+                bool sampleOriginal = sampleHistogram && ShowOriginal;
+                var result = await Task.Run(() =>
                 {
-                    if (!clock.IsRunning)
-                        clock.Start();
-                    double delay = position - start - clock.Elapsed.TotalSeconds;
-                    if (delay < -1 / sourceVideo.PlaybackRate && position < sourceVideo.LastFrameSeconds)
-                        continue;
-                    if (delay > 0)
-                        await Task.Delay(TimeSpan.FromSeconds(delay), cancellation.Token);
-                    var snapshot = settings;
-                    var result = await Task.Run(() =>
-                    {
-                        var corrected = PhotoService.Correct(frame, snapshot, cancellation.Token);
-                        return (Original: frame.ToBitmap(), Corrected: corrected.ToBitmap(),
-                            OriginalHistogram: RgbHistogram.Calculate(frame.Pixels, cancellation.Token),
-                            CorrectedHistogram: RgbHistogram.Calculate(corrected.Pixels, cancellation.Token));
-                    }, cancellation.Token);
-                    if (cancellation.IsCancellationRequested || disposed)
-                        return;
-                    original = frame;
-                    originalBitmap = result.Original;
-                    correctedBitmap = result.Corrected;
-                    originalHistogram = result.OriginalHistogram;
-                    correctedHistogram = result.CorrectedHistogram;
-                    videoPosition = framePosition = position;
-                    Notify(nameof(VideoPosition)); Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
-                    NotifyFrames();
-                }
-                double remaining = sourceVideo.DurationSeconds - start - clock.Elapsed.TotalSeconds;
-                if (remaining > 0)
-                    await Task.Delay(TimeSpan.FromSeconds(remaining), cancellation.Token);
-                cancellation.Token.ThrowIfCancellationRequested();
-                start = 0;
+                    var corrected = PhotoService.CorrectInto(frame, correctedPixels, snapshot, cancellation.Token);
+                    return (Corrected: corrected,
+                        OriginalHistogram: sampleOriginal ? CalculateHistogram(frame.Pixels, cancellation.Token) : null,
+                        CorrectedHistogram: sampleHistogram && !sampleOriginal ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null);
+                }, cancellation.Token);
+                if (cancellation.IsCancellationRequested || disposed)
+                    return;
+                original = frame;
+                retainedPixels = frame.Pixels;
+                originalBitmap = frame.UpdateBitmap(originalBitmap);
+                correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
+                originalHistogram = result.OriginalHistogram;
+                correctedHistogram = result.CorrectedHistogram;
+                if (sampleHistogram)
+                    lastHistogram = Stopwatch.GetTimestamp();
+                videoPosition = framePosition = position;
+                Notify(nameof(VideoPosition)); Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
+                NotifyFrames(sampleHistogram);
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -650,6 +712,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         finally
         {
+            ReturnCorrectionBuffer(correctedPixels);
             if (ReferenceEquals(playbackCancellation, cancellation))
             {
                 playbackCancellation = null;
@@ -715,6 +778,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var cancellation = new CancellationTokenSource();
         previewCancellation = cancellation;
         IsRendering = true;
+        byte[]? correctedPixels = null;
         try
         {
             while (previewPending)
@@ -725,14 +789,17 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 previewPending = false;
                 var frame = original;
                 var snapshot = settings;
+                correctedPixels = ResizeCorrectionBuffer(correctedPixels, frame.Pixels.Length);
+                byte[] destination = correctedPixels;
+                bool needHistogram = IsHistogramActive && !ShowOriginal;
                 var corrected = await Task.Run(() =>
                 {
-                    var result = PhotoService.Correct(frame, snapshot, cancellation.Token);
-                    return (Frame: result, Histogram: RgbHistogram.Calculate(result.Pixels, cancellation.Token));
+                    var result = PhotoService.CorrectInto(frame, destination, snapshot, cancellation.Token);
+                    return (Frame: result, Histogram: needHistogram ? CalculateHistogram(result.Pixels, cancellation.Token) : null);
                 }, cancellation.Token);
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
-                correctedBitmap = corrected.Frame.ToBitmap();
+                correctedBitmap = corrected.Frame.UpdateBitmap(correctedBitmap);
                 correctedHistogram = corrected.Histogram;
                 NotifyFrames();
             }
@@ -745,6 +812,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         finally
         {
+            ReturnCorrectionBuffer(correctedPixels);
             if (ReferenceEquals(previewCancellation, cancellation))
             {
                 previewCancellation = null;
@@ -766,6 +834,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var sourceVideo = video;
         IsSeeking = true;
         bool succeeded = false;
+        var (width, height) = sourceVideo.PreviewSize;
+        byte[] first = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
+        byte[] second = GC.AllocateUninitializedArray<byte>(first.Length);
+        byte[] correctedPixels = RentCorrectionBuffer(first.Length);
         try
         {
             while (seekPending)
@@ -775,13 +847,16 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 seekPending = false;
                 double position = videoPosition;
                 var snapshot = settings;
+                byte[] pixels = ReferenceEquals(original?.Pixels, first) ? second : first;
+                bool needOriginalHistogram = IsHistogramActive && ShowOriginal;
+                bool needCorrectedHistogram = IsHistogramActive && !ShowOriginal;
                 var result = await Task.Run(async () =>
                 {
-                    var source = await VideoService.ReadFrameAsync(sourceVideo, position, true, cancellation.Token);
-                    var corrected = PhotoService.Correct(source, snapshot, cancellation.Token);
+                    var source = await VideoService.ReadFrameIntoAsync(sourceVideo, position, pixels, cancellation.Token);
+                    var corrected = PhotoService.CorrectInto(source, correctedPixels, snapshot, cancellation.Token);
                     return (Source: source, Corrected: corrected,
-                        OriginalHistogram: RgbHistogram.Calculate(source.Pixels, cancellation.Token),
-                        CorrectedHistogram: RgbHistogram.Calculate(corrected.Pixels, cancellation.Token));
+                        OriginalHistogram: needOriginalHistogram ? CalculateHistogram(source.Pixels, cancellation.Token) : null,
+                        CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null);
                 }, cancellation.Token);
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
@@ -792,8 +867,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 }
                 CancelPreview();
                 original = result.Source;
-                originalBitmap = result.Source.ToBitmap();
-                correctedBitmap = result.Corrected.ToBitmap();
+                originalBitmap = result.Source.UpdateBitmap(originalBitmap);
+                correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
                 framePosition = position;
@@ -812,6 +887,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         finally
         {
+            ReturnCorrectionBuffer(correctedPixels);
             if (ReferenceEquals(seekCancellation, cancellation))
             {
                 seekCancellation = null;
@@ -853,9 +929,42 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 
     private static string TimeLabel(double seconds) => TimeSpan.FromSeconds(seconds).ToString(@"hh\:mm\:ss\.fff");
 
-    private void NotifyFrames()
+    private byte[] RentCorrectionBuffer(int length)
     {
-        Notify(nameof(Preview)); Notify(nameof(OriginalPreview)); Notify(nameof(EditedPreview)); Notify(nameof(Histogram));
+        var buffer = Interlocked.Exchange(ref correctionBuffer, null);
+        return buffer?.Length == length ? buffer : GC.AllocateUninitializedArray<byte>(length);
+    }
+
+    private byte[] ResizeCorrectionBuffer(byte[]? buffer, int length)
+    {
+        if (buffer?.Length == length)
+            return buffer;
+        ReturnCorrectionBuffer(buffer);
+        return RentCorrectionBuffer(length);
+    }
+
+    private void ReturnCorrectionBuffer(byte[]? buffer)
+    {
+        if (buffer is not null && !disposed)
+            Interlocked.CompareExchange(ref correctionBuffer, buffer, null);
+    }
+
+    private RgbHistogram CalculateHistogram(byte[] pixels, CancellationToken token = default)
+    {
+        Interlocked.Increment(ref histogramCalculations);
+        return RgbHistogram.Calculate(pixels, token);
+    }
+
+    private void NotifyFrames(bool updateHistogram = true)
+    {
+        previewVersion++;
+        Notify(nameof(Preview)); Notify(nameof(OriginalPreview)); Notify(nameof(EditedPreview)); Notify(nameof(PreviewVersion));
+        if (updateHistogram)
+        {
+            Notify(nameof(Histogram));
+            if (IsHistogramActive)
+                Notify(nameof(VisibleHistogram));
+        }
     }
 
     private void Notify([CallerMemberName] string name = "") => PropertyChanged?.Invoke(this, new(name));
@@ -863,6 +972,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         disposed = true;
+        correctionBuffer = null;
+        histogramPixels = null;
         PausePlayback();
         CancelPreview();
         CancelSeek();

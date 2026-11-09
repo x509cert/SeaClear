@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DiveClear.Core;
@@ -8,6 +9,15 @@ namespace DiveClear.App;
 
 public sealed record PhotoFrame(byte[] Pixels, int Width, int Height, double DpiX, double DpiY)
 {
+    internal WriteableBitmap UpdateBitmap(WriteableBitmap? bitmap)
+    {
+        if (bitmap is null || bitmap.PixelWidth != Width || bitmap.PixelHeight != Height
+            || bitmap.DpiX != DpiX || bitmap.DpiY != DpiY)
+            bitmap = new WriteableBitmap(Width, Height, DpiX, DpiY, PixelFormats.Bgra32, null);
+        bitmap.WritePixels(new Int32Rect(0, 0, Width, Height), Pixels, Width * 4, 0);
+        return bitmap;
+    }
+
     public BitmapSource ToBitmap(int rotationDegrees = 0)
     {
         if (rotationDegrees is not (0 or 90 or 180 or 270))
@@ -66,6 +76,13 @@ public static class PhotoService
 
     public static PhotoFrame Correct(PhotoFrame frame, CorrectionSettings settings, CancellationToken token = default)
         => frame with { Pixels = ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings, token) };
+
+    internal static PhotoFrame CorrectInto(PhotoFrame frame, byte[] destination, CorrectionSettings settings,
+        CancellationToken token = default)
+    {
+        ColorProcessor.ProcessInto(frame.Pixels, destination, frame.Width, frame.Height, settings, token);
+        return frame with { Pixels = destination };
+    }
 
     public static string ReadMetadata(string path)
     {
