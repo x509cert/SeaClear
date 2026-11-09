@@ -53,6 +53,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private CancellationTokenSource? thumbnailCancellation;
     private string metadata = "";
     private string? folderPath;
+    private readonly List<MediaItem> folderItems = [];
+    private bool showPhotos = true;
+    private bool showVideos = true;
     private int selectedMediaIndex = -1;
     private string status = "Open a photo or video to begin. Your original stays untouched.";
 
@@ -60,13 +63,18 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public ObservableCollection<MediaItem> MediaItems { get; } = [];
+    public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos); }
+    public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
+    internal bool IsRefreshingMediaItems { get; private set; }
     public Task ThumbnailsLoaded { get; private set; } = Task.CompletedTask;
     public int SelectedMediaIndex => selectedMediaIndex;
     public bool HasFolder => folderPath is not null;
-    public string FolderLabel => HasFolder ? $"{folderPath} | {MediaItems.Count} items" : "";
-    public string MediaPositionLabel => selectedMediaIndex >= 0 ? $"{selectedMediaIndex + 1} / {MediaItems.Count}" : "";
+    public string FolderLabel => !HasFolder ? "" : showPhotos && showVideos
+        ? $"{folderPath} | {MediaItems.Count} items"
+        : $"{folderPath} | {MediaItems.Count} of {folderItems.Count} items";
+    public string MediaPositionLabel => HasFolder ? $"{selectedMediaIndex + 1} / {MediaItems.Count}" : "";
     public bool CanPrevious => CanOpen && selectedMediaIndex > 0;
-    public bool CanNext => CanOpen && selectedMediaIndex >= 0 && selectedMediaIndex < MediaItems.Count - 1;
+    public bool CanNext => CanOpen && selectedMediaIndex < MediaItems.Count - 1;
     public string Metadata => metadata;
     public int RotationDegrees => rotationDegrees;
     public BitmapSource? Preview => ShowOriginal ? originalBitmap : correctedBitmap ?? originalBitmap;
@@ -239,6 +247,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             thumbnailCancellation?.Cancel();
             selectedMediaIndex = -1;
             MediaItems.Clear();
+            folderItems.Clear();
             folderPath = null;
             NotifyFolder();
         }
@@ -264,19 +273,65 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             return;
         thumbnailCancellation?.Cancel();
         folderPath = Path.GetFullPath(path);
-        selectedMediaIndex = -1;
-        MediaItems.Clear();
-        foreach (var item in items)
-            MediaItems.Add(item);
-        NotifyFolder();
+        folderItems.Clear();
+        folderItems.AddRange(items);
+        RefreshMediaItems(preserveSelection: false);
         if (items.Length == 0)
         {
             Status = "This folder contains no supported photos or videos.";
             return;
         }
+        if (MediaItems.Count == 0)
+        {
+            Status = "No media match the Photos / Videos filters. The current preview is unchanged.";
+            return;
+        }
         await SelectMediaAsync(0);
         if (!disposed)
-            ThumbnailsLoaded = LoadThumbnailsAsync(items);
+            ThumbnailsLoaded = LoadThumbnailsAsync(MediaItems.Where(item => item.Thumbnail is null).ToArray());
+    }
+
+    private void UpdateMediaFilters(bool photos, bool videos)
+    {
+        if (showPhotos == photos && showVideos == videos)
+            return;
+        if (!CanOpen || disposed)
+        {
+            Notify(nameof(ShowPhotos)); Notify(nameof(ShowVideos));
+            return;
+        }
+        showPhotos = photos;
+        showVideos = videos;
+        thumbnailCancellation?.Cancel();
+        RefreshMediaItems();
+        Notify(nameof(ShowPhotos)); Notify(nameof(ShowVideos));
+        if (HasFolder)
+        {
+            ThumbnailsLoaded = LoadThumbnailsAsync(MediaItems.Where(item => item.Thumbnail is null).ToArray());
+            Status = MediaItems.Count == 0
+                ? "No media match the Photos / Videos filters. The current preview is unchanged."
+                : $"{MediaItems.Count} matching media items. The current preview is unchanged.";
+        }
+    }
+
+    private void RefreshMediaItems(bool preserveSelection = true)
+    {
+        IsRefreshingMediaItems = true;
+        try
+        {
+            selectedMediaIndex = -1;
+            MediaItems.Clear();
+            foreach (var item in folderItems)
+            {
+                if (item.IsVideo ? !showVideos : !showPhotos)
+                    continue;
+                MediaItems.Add(item);
+                if (preserveSelection && string.Equals(item.Path, sourcePath, StringComparison.OrdinalIgnoreCase))
+                    selectedMediaIndex = MediaItems.Count - 1;
+            }
+        }
+        finally { IsRefreshingMediaItems = false; }
+        NotifyFolder();
     }
 
     public async Task SelectMediaAsync(int index)
@@ -550,6 +605,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 await recycleFile(source);
             completed = true;
             selectedMediaIndex = -1;
+            folderItems.RemoveAll(item => string.Equals(item.Path, source, StringComparison.OrdinalIgnoreCase));
             if (index >= 0 && index < MediaItems.Count)
                 MediaItems.RemoveAt(index);
             ClearMedia();

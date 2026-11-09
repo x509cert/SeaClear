@@ -31,9 +31,6 @@
                     </StackPanel>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button Content="Adjustments" Click="ToggleAdjustments_Click" Padding="12,10" Margin="0,0,10,0"
-                            ToolTip="Show or hide adjustments, or bring the floating adjustments window forward"
-                            AutomationProperties.AutomationId="ToggleAdjustments"/>
                     <Button Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}"
                             ToolTip="Browse photos and videos in a folder (Ctrl+Shift+O)" Margin="0,0,10,0"
                             AutomationProperties.AutomationId="OpenFolder"/>
@@ -60,7 +57,7 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" IsEnabled="{Binding HasImage}">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                         <Button Click="RotateLeft_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding CanEdit}"
                                 ToolTip="Rotate 90 degrees left" AutomationProperties.Name="Rotate left"
                                 AutomationProperties.AutomationId="RotateLeft">
@@ -79,7 +76,7 @@
                             <Path Width="20" Height="20" Stroke="#E8F0F4" StrokeThickness="2"
                                   Data="M 1,7 L 1,1 7,1 M 13,1 L 19,1 19,7 M 19,13 L 19,19 13,19 M 7,19 L 1,19 1,13"/>
                         </Button>
-                        <Button Click="HorizontalSplit_Click" Padding="10,7" Margin="0,0,6,6"
+                        <Button Click="HorizontalSplit_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding HasImage}"
                                 ToolTip="Split horizontally: original above, edited below"
                                 AutomationProperties.Name="Horizontal split" AutomationProperties.AutomationId="HorizontalSplit">
                             <Button.Style>
@@ -94,7 +91,7 @@
                             <Path Width="20" Height="20" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                   StrokeThickness="2" Data="M 1,10 L 19,10"/>
                         </Button>
-                        <Button Click="VerticalSplit_Click" Padding="10,7" Margin="0,0,6,6"
+                        <Button Click="VerticalSplit_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding HasImage}"
                                 ToolTip="Split vertically: original left, edited right"
                                 AutomationProperties.Name="Vertical split" AutomationProperties.AutomationId="VerticalSplit">
                             <Button.Style>
@@ -109,7 +106,7 @@
                             <Path Width="20" Height="20" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                   StrokeThickness="2" Data="M 10,1 L 10,19"/>
                         </Button>
-                        <Button Click="ToggleOriginal_Click" Padding="10,7" Margin="0,0,0,6"
+                        <Button Click="ToggleOriginal_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding HasImage}"
                                 ToolTip="Toggle full-frame original / edited"
                                 AutomationProperties.Name="Toggle original and edited" AutomationProperties.AutomationId="ShowOriginal">
                             <Button.Style>
@@ -126,6 +123,10 @@
                                 <Path Stroke="#E8F0F4" StrokeThickness="2" Data="M 2,18 L 18,2"/>
                             </Grid>
                         </Button>
+                        <Button x:Name="ToggleAdjustmentsButton" Content="-" Click="ToggleAdjustments_Click"
+                                Width="40" Height="34" Padding="0" Margin="0,0,0,6" FontSize="18"
+                                ToolTip="Minimize adjustments" AutomationProperties.Name="Minimize adjustments"
+                                AutomationProperties.AutomationId="ToggleAdjustments"/>
                     </StackPanel>
                     <DockPanel HorizontalAlignment="Left" Margin="0,0,14,0" VerticalAlignment="Center">
                         <Grid DockPanel.Dock="Right" Width="20" Height="20" Margin="8,0,0,0"
@@ -330,7 +331,7 @@
                                     Click="FloatAdjustments_Click" ToolTip="Move adjustments into a separate window"
                                     AutomationProperties.AutomationId="FloatAdjustments"/>
                             <Button Content="-" Padding="8,5" FontSize="11" Click="HideAdjustments_Click"
-                                    ToolTip="Hide adjustments; use the Adjustments toolbar button to restore"
+                                    ToolTip="Hide adjustments; use + next to the original / edited toggle to restore"
                                     AutomationProperties.Name="Minimize adjustments" AutomationProperties.AutomationId="HideAdjustments"/>
                         </StackPanel>
                         <TextBlock Text="Adjustments" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -479,6 +480,12 @@
             <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <CheckBox Content="Photos" IsChecked="{Binding ShowPhotos}" IsEnabled="{Binding CanOpen}"
+                                  FontSize="12" Margin="0,0,12,0" ToolTip="Show photos in the file list and media navigation"
+                                  AutomationProperties.AutomationId="FilterPhotos"/>
+                        <CheckBox Content="Videos" IsChecked="{Binding ShowVideos}" IsEnabled="{Binding CanOpen}"
+                                  FontSize="12" Margin="0,0,16,0" ToolTip="Show videos in the file list and media navigation"
+                                  AutomationProperties.AutomationId="FilterVideos"/>
                         <Button Content="&lt;" Click="Previous_Click" IsEnabled="{Binding CanPrevious}" Padding="12,4"
                                 AutomationProperties.Name="Previous media" AutomationProperties.AutomationId="PreviousMedia"/>
                         <TextBlock Text="{Binding MediaPositionLabel}" VerticalAlignment="Center" Margin="12,0"/>

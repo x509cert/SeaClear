@@ -1148,6 +1148,15 @@ internal static class Program
                 window.UpdateLayout();
                 Check(!((Border)window.FindName("AdjustmentsHost")).IsVisible && surface.ActualWidth >= width + 340,
                     "Hiding adjustments did not release its preview space.");
+                var toggle = (Button)window.FindName("ToggleAdjustmentsButton");
+                Check(Equals(toggle.Content, "+"), "Collapsed adjustments did not show a plus restore button.");
+                var originalToggle = Control(window, "ShowOriginal");
+                var controls = (Panel)originalToggle.Parent;
+                Check(toggle.IsVisible && ReferenceEquals(toggle.Parent, controls)
+                    && controls.Children.IndexOf(toggle) == controls.Children.IndexOf(originalToggle) + 1
+                    && toggle.TranslatePoint(new Point(), window).X
+                        > originalToggle.TranslatePoint(new Point(), window).X,
+                    "The adjustments restore button must sit immediately right of the original / edited toggle.");
                 int calculations = editor.HistogramCalculations;
                 editor.Tint = 17;
                 await WaitForPreview(editor);
@@ -1157,6 +1166,7 @@ internal static class Program
                 window.UpdateLayout();
                 await Task.Delay(30);
                 Check(editor.ScopesVisible && editor.Warmth == 23 && editor.Tint == 17
+                    && Equals(toggle.Content, "-")
                     && Math.Abs(surface.ActualWidth - width) < 1
                     && ReferenceEquals(((RgbHistogramControl)window.FindName("HistogramChart")).Histogram, editor.Histogram),
                     "Restoring adjustments lost its edits, dimensions, or histogram.");
@@ -1190,9 +1200,15 @@ internal static class Program
                 log.IsChecked = true;
                 Control(floating, "HideAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(!floating.IsVisible && !editor.ScopesVisible, "Minimizing floating adjustments did not stop scopes.");
+                var toggle = (Button)window.FindName("ToggleAdjustmentsButton");
+                Check(Equals(toggle.Content, "+"), "Hiding floating adjustments did not update the restore button.");
                 Control(window, "ToggleAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(floating.IsVisible && ReferenceEquals(window.FloatingAdjustmentsWindow, floating),
-                    "The toolbar did not restore the same floating pane.");
+                Check(floating.IsVisible && ReferenceEquals(window.FloatingAdjustmentsWindow, floating) && Equals(toggle.Content, "-"),
+                    "The preview toolbar did not restore the same floating pane.");
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!floating.IsVisible && Equals(toggle.Content, "+"), "The minus button did not hide floating adjustments.");
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(floating.IsVisible && Equals(toggle.Content, "-"), "The plus button did not restore floating adjustments.");
                 Control(floating, "FloatAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.UpdateLayout();
                 Check(window.FloatingAdjustmentsWindow is null && !floating.IsVisible
@@ -1941,6 +1957,82 @@ internal static class Program
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "MediaMetadata");
                 Check(details.Text == editor.Metadata, "Metadata was not displayed beneath the preview.");
             });
+            await TestAsync("Photo and video filters preserve previews, cached thumbnails, and filtered navigation", async () =>
+            {
+                var photos = FindVisuals<CheckBox>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "FilterPhotos");
+                var videos = FindVisuals<CheckBox>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "FilterVideos");
+                var ribbon = (ListBox)window.FindName("MediaRibbon");
+                var all = editor.MediaItems.ToArray();
+                var thumbnails = all.Select(item => item.Thumbnail).ToArray();
+                Check(photos.IsChecked == true && videos.IsChecked == true, "Media filters do not default to both types.");
+                try
+                {
+                    var preview = editor.Preview;
+                    string filename = editor.FileName;
+                    photos.IsChecked = false;
+                    await Task.Delay(30);
+                    Check(editor.MediaItems.Count == 1 && editor.MediaItems.All(item => item.IsVideo)
+                        && editor.SelectedMediaIndex == -1 && ribbon.SelectedIndex == -1 && editor.MediaPositionLabel == "0 / 1"
+                        && editor.CanNext && !editor.CanPrevious && editor.FileName == filename
+                        && ReferenceEquals(preview, editor.Preview),
+                        "Filtering to videos lost the open preview or selected a wrong filtered index.");
+                    await editor.MoveMediaAsync(1);
+                    editor.PausePlayback();
+                    await WaitForPreview(editor);
+                    Check(editor.IsVideo && editor.SelectedMediaIndex == 0 && !editor.CanNext && !editor.CanPrevious,
+                        "Filtered navigation did not open only the matching video.");
+                    preview = editor.Preview;
+                    videos.IsChecked = false;
+                    await Task.Delay(30);
+                    Check(editor.MediaItems.Count == 0 && editor.SelectedMediaIndex == -1 && ribbon.Items.Count == 0
+                        && !editor.CanNext && !editor.CanPrevious && editor.MediaPositionLabel == "0 / 0"
+                        && ReferenceEquals(preview, editor.Preview) && editor.Status.Contains("No media match"),
+                        "Disabling both filters did not produce a safe empty list.");
+                    photos.IsChecked = true;
+                    await Task.Delay(30);
+                    Check(editor.MediaItems.Count == 3 && editor.MediaItems.All(item => !item.IsVideo)
+                        && editor.SelectedMediaIndex == -1 && ReferenceEquals(preview, editor.Preview),
+                        "The Photos filter included videos or replaced the open preview.");
+                    await editor.SelectMediaAsync(2);
+                    Check(editor.FileName == "04-photo.png" && editor.SelectedMediaIndex == 2 && !editor.CanNext,
+                        "Photo-only navigation used unfiltered indices.");
+                    videos.IsChecked = true;
+                    await Task.Delay(30);
+                    Check(editor.MediaItems.SequenceEqual(all) && editor.SelectedMediaIndex == 3 && ribbon.SelectedIndex == 3
+                        && all.Select((item, index) => ReferenceEquals(item.Thumbnail, thumbnails[index])).All(same => same),
+                        "Restoring both filters lost selection or discarded cached media/thumbnails.");
+                }
+                finally
+                {
+                    photos.IsChecked = true;
+                    videos.IsChecked = true;
+                    await editor.SelectMediaAsync(0);
+                    await editor.ThumbnailsLoaded;
+                }
+            });
+            await TestAsync("Opening folders honors active media filters and safely restores an empty result", async () =>
+            {
+                using var filtered = new EditorViewModel();
+                filtered.ShowPhotos = false;
+                await filtered.OpenFolderAsync(folder);
+                filtered.PausePlayback();
+                await WaitForPreview(filtered);
+                Check(filtered.MediaItems.Count == 1 && filtered.IsVideo && filtered.SelectedMediaIndex == 0,
+                    "Opening a folder ignored the active Videos-only filter.");
+                filtered.ShowVideos = false;
+                await filtered.OpenFolderAsync(folder);
+                Check(filtered.HasFolder && filtered.MediaItems.Count == 0 && filtered.SelectedMediaIndex == -1
+                    && filtered.Status.Contains("No media match") && !filtered.CanNext,
+                    "Opening a folder with both types disabled loaded excluded media.");
+                filtered.ShowPhotos = true;
+                await filtered.MoveMediaAsync(1);
+                Check(!filtered.IsVideo && filtered.FileName == "01-photo.PNG" && filtered.SelectedMediaIndex == 0,
+                    "Restoring a filter could not navigate an initially empty result.");
+                filtered.Dispose();
+                await filtered.ThumbnailsLoaded;
+            });
             await TestAsync("The thumbnail strip collapses while preserving navigation, selection, and restoration", async () =>
             {
                 var ribbon = (ListBox)window.FindName("MediaRibbon");
@@ -2227,6 +2319,19 @@ internal static class Program
                 Check(deleteKey.Handled && editor.FileName == "03-correct.png" && editor.MediaItems.Count == 2
                     && recycledPaths.Count == 1 && !File.Exists(Path.Combine(folder, "02-delete.png")) && editor.Warmth == -20,
                     $"Delete did not recycle only the selected item or advance: handled {deleteKey.Handled}, file {editor.FileName}, items {editor.MediaItems.Count}, recycled {recycledPaths.Count}, warmth {editor.Warmth}, status {editor.Status}.");
+            });
+            await TestAsync("Changing filters does not resurrect reviewed files or lose the current selection", async () =>
+            {
+                var preview = editor.Preview;
+                editor.ShowPhotos = false;
+                Check(editor.MediaItems.Count == 1 && editor.MediaItems[0].IsVideo && editor.SelectedMediaIndex == -1,
+                    "Review workflow did not filter the remaining queue.");
+                editor.ShowPhotos = true;
+                Check(editor.MediaItems.Count == 2 && editor.SelectedMediaIndex == 0
+                    && editor.MediaItems.All(item => item.FileName is not ("01-keep.png" or "02-delete.png"))
+                    && ReferenceEquals(preview, editor.Preview) && File.Exists(Path.Combine(folder, "01-keep.png")),
+                    "Changing filters resurrected reviewed originals or discarded the displayed item.");
+                await editor.ThumbnailsLoaded;
             });
             await TestAsync("Enter saves current full-resolution correction without overwrite before recycling", async () =>
             {

@@ -46,16 +46,34 @@ public partial class MainWindow : Window
     {
         AdjustmentsHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         AdjustmentsColumn.Width = new GridLength(visible ? 350 : 0);
+        UpdateAdjustmentsToggle();
+    }
+
+    private void UpdateAdjustmentsToggle()
+    {
+        bool visible = adjustmentsWindow is not null
+            ? adjustmentsWindow.IsVisible && adjustmentsWindow.WindowState != WindowState.Minimized
+            : AdjustmentsHost.Visibility == Visibility.Visible;
+        ToggleAdjustmentsButton.Content = visible ? "-" : "+";
+        ToggleAdjustmentsButton.ToolTip = visible ? "Minimize adjustments" : "Restore adjustments";
+        System.Windows.Automation.AutomationProperties.SetName(ToggleAdjustmentsButton,
+            visible ? "Minimize adjustments" : "Restore adjustments");
     }
 
     private void ToggleAdjustments_Click(object sender, RoutedEventArgs e)
     {
         if (adjustmentsWindow is not null)
         {
-            adjustmentsWindow.Show();
-            if (adjustmentsWindow.WindowState == WindowState.Minimized)
-                adjustmentsWindow.WindowState = WindowState.Normal;
-            adjustmentsWindow.Activate();
+            if (adjustmentsWindow.IsVisible && adjustmentsWindow.WindowState != WindowState.Minimized)
+                adjustmentsWindow.Hide();
+            else
+            {
+                adjustmentsWindow.Show();
+                if (adjustmentsWindow.WindowState == WindowState.Minimized)
+                    adjustmentsWindow.WindowState = WindowState.Normal;
+                adjustmentsWindow.Activate();
+            }
+            UpdateAdjustmentsToggle();
         }
         else
             SetAdjustmentsDockVisible(AdjustmentsHost.Visibility != Visibility.Visible);
@@ -64,7 +82,10 @@ public partial class MainWindow : Window
     private void HideAdjustments_Click(object sender, RoutedEventArgs e)
     {
         if (adjustmentsWindow is not null)
+        {
             adjustmentsWindow.Hide();
+            UpdateAdjustmentsToggle();
+        }
         else
             SetAdjustmentsDockVisible(false);
     }
@@ -100,6 +121,8 @@ public partial class MainWindow : Window
         };
         adjustmentsWindow.CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         adjustmentsWindow.InputBindings.Add(new KeyBinding(DiagnosticsCommand, Key.D, ModifierKeys.Alt));
+        adjustmentsWindow.IsVisibleChanged += (_, _) => UpdateAdjustmentsToggle();
+        adjustmentsWindow.StateChanged += (_, _) => UpdateAdjustmentsToggle();
         adjustmentsWindow.Closed += (_, _) =>
         {
             adjustmentsWindow.Content = null;
@@ -177,6 +200,8 @@ public partial class MainWindow : Window
 
     private async void MediaRibbon_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (Editor.IsRefreshingMediaItems)
+            return;
         if (MediaRibbon.SelectedIndex >= 0 && MediaRibbon.SelectedIndex != Editor.SelectedMediaIndex)
             await Editor.SelectMediaAsync(MediaRibbon.SelectedIndex);
         if (Editor.SelectedMediaIndex >= 0 && Editor.SelectedMediaIndex < Editor.MediaItems.Count)
