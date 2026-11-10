@@ -9,10 +9,12 @@ public partial class DiagnosticsWindow : Window
     private readonly RuntimeDiagnostics diagnostics = new();
     private readonly DispatcherTimer timer;
     internal bool IsSampling => timer.IsEnabled;
+    internal DiagnosticsHistory History { get; } = new();
 
     public DiagnosticsWindow()
     {
         InitializeComponent();
+        MemoryGraph.History = AllocationGraph.History = CollectionGraph.History = History;
         CommandBindings.Add(new CommandBinding(MainWindow.DiagnosticsCommand, (_, _) => Close()));
         timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += Refresh;
@@ -22,7 +24,7 @@ public partial class DiagnosticsWindow : Window
             timer.Tick -= Refresh;
             diagnostics.Dispose();
         };
-        DiagnosticsText.Text = diagnostics.Sample();
+        Sample();
         timer.Start();
     }
 
@@ -32,11 +34,23 @@ public partial class DiagnosticsWindow : Window
         int selectionLength = DiagnosticsText.SelectionLength;
         double verticalOffset = DiagnosticsText.VerticalOffset;
         double horizontalOffset = DiagnosticsText.HorizontalOffset;
-        DiagnosticsText.Text = diagnostics.Sample();
+        Sample();
         selectionStart = Math.Min(selectionStart, DiagnosticsText.Text.Length);
         DiagnosticsText.Select(selectionStart, Math.Min(selectionLength, DiagnosticsText.Text.Length - selectionStart));
         DiagnosticsText.ScrollToVerticalOffset(verticalOffset);
         DiagnosticsText.ScrollToHorizontalOffset(horizontalOffset);
+    }
+
+    private void Sample()
+    {
+        DiagnosticsText.Text = diagnostics.Sample();
+        var sample = diagnostics.Latest;
+        History.Add(sample);
+        CollectionSummary.Text = $"GC collections since last sample: Gen 0 +{sample.Gen0Collections} / Gen 1 +{sample.Gen1Collections} / Gen 2 +{sample.Gen2Collections}"
+            + (sample.PauseMilliseconds is double pause ? $" | pause {pause:F1} ms" : " | collecting baseline");
+        MemoryGraph.InvalidateVisual();
+        AllocationGraph.InvalidateVisual();
+        CollectionGraph.InvalidateVisual();
     }
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 

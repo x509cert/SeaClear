@@ -21,6 +21,7 @@ public sealed record CorrectionSettings
     public double RedLuminosity { get; init; }
     public double GreenLuminosity { get; init; }
     public double BlueLuminosity { get; init; }
+    public bool ProtectHighlights { get; init; }
 
     public static CorrectionSettings Neutral { get; } = new()
     {

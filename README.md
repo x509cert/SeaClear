@@ -2,6 +2,8 @@
 
 A C# / WPF underwater photo and video editor for Windows, built on .NET 10. Media stays on your machine, and the original file is never overwritten.
 
+The C++ implementation is archived in `archive\cpp` for historical reference only. Active development, builds, and tests target the C# / WPF application; do not update the archived C++ code alongside it.
+
 ## Run
 
 Install the .NET 10 SDK with Windows desktop support, then run from this directory:
@@ -34,6 +36,8 @@ You can also pass a photo, video, or folder path as the application's first argu
 ## Diagnostics
 
 Press **Alt+D** to toggle a modeless diagnostics window while continuing to edit or play video. **Alt+D**, **Escape**, or **Close** closes it. It refreshes once per second and shows working set, private committed memory, managed heap estimate, allocation rate, memory pressure, heap fragmentation, large/pinned object heaps, generation collection counts, GC pause time, and thread-pool activity. The text can be selected and copied; closing the window stops sampling.
+
+Live graphs retain a bounded five-minute history of working set, private committed memory, managed memory, GC committed memory, LOH/POH sizes, allocation rate, and per-generation GC collection events. Generation counters are inclusive: a Gen 2 collection also increments the Gen 0/1 counters. Markers count collections observed between samples, including automatic collections; they do not distinguish individual `GC.Collect` calls or show exact event timestamps. The current interval's collection counts and GC pause milliseconds appear above the GC graph. History uses actual elapsed time, resets when diagnostics is reopened, and does not grow beyond its fixed buffer. Sampling and rendering introduce a small amount of their own allocation, but never force a collection.
 
 Process memory excludes FFmpeg subprocesses. Memory pressure and GC heap snapshots describe the **last completed collection**, not current system memory; before the first collection, they are unavailable. Sampling does not force garbage collection. Sampling delay indicates late UI-dispatcher updates, which can include delays unrelated to GC.
 

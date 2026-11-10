@@ -10,6 +10,8 @@ public partial class AdjustmentControl : UserControl
     public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
         nameof(Value), typeof(double), typeof(AdjustmentControl),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault));
+    public static readonly DependencyProperty ValueTextProperty = DependencyProperty.Register(
+        nameof(ValueText), typeof(string), typeof(AdjustmentControl), new PropertyMetadata(null));
     public static readonly DependencyProperty MinimumProperty = DependencyProperty.Register(
         nameof(Minimum), typeof(double), typeof(AdjustmentControl), new PropertyMetadata(0.0));
     public static readonly DependencyProperty MaximumProperty = DependencyProperty.Register(
@@ -24,6 +26,7 @@ public partial class AdjustmentControl : UserControl
         nameof(CompactLabelWidth), typeof(double), typeof(AdjustmentControl), new PropertyMetadata(16.0));
     public string Label { get => (string)GetValue(LabelProperty); set => SetValue(LabelProperty, value); }
     public double Value { get => (double)GetValue(ValueProperty); set => SetValue(ValueProperty, value); }
+    public string? ValueText { get => (string?)GetValue(ValueTextProperty); set => SetValue(ValueTextProperty, value); }
     public double Minimum { get => (double)GetValue(MinimumProperty); set => SetValue(MinimumProperty, value); }
     public double Maximum { get => (double)GetValue(MaximumProperty); set => SetValue(MaximumProperty, value); }
     public double Step { get => (double)GetValue(StepProperty); set => SetValue(StepProperty, value); }

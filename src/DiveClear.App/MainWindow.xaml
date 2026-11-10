@@ -429,7 +429,13 @@
                                     <ComboBoxItem Content="Blue / open ocean"/>
                                     <ComboBoxItem Content="Green / coastal water"/>
                                 </ComboBox>
-                                <TextBlock Text="RGB CHANNEL GAIN (%)" Style="{StaticResource SectionTitle}" Margin="0,2,0,4"/>
+                                <DockPanel Margin="0,2,0,4">
+                                    <Button DockPanel.Dock="Right" Content="Auto RGB" Click="AutoRgb_Click" IsEnabled="{Binding CanAutoFitRgb}"
+                                            FontSize="10" Padding="6,2" AutomationProperties.Name="Auto fit RGB highlights"
+                                            AutomationProperties.AutomationId="AutoRgb"
+                                            ToolTip="Align populated R/G/B highlights while keeping every visible channel peak at or below 95%, within shared gain/luminosity limits. Enables soft highlight protection. Works during video playback using the current frame; settings then stay fixed for playback/export. Reapply after other edits or scene changes. Cannot recover clipping already in the source."/>
+                                    <TextBlock Text="RGB CHANNEL GAIN (%)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                                </DockPanel>
                                 <local:AdjustmentControl Label="Red (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
                                     Value="{Binding RedGain}" Maximum="200"
                                     ToolTip="Red-only linear-light gain after grading. 100% is unchanged; 0% removes red."/>
@@ -439,6 +445,9 @@
                                 <local:AdjustmentControl Label="Blue (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
                                     Value="{Binding BlueGain}" Maximum="200"
                                     ToolTip="Blue-only linear-light gain after grading. 100% is unchanged; 0% removes blue."/>
+                                <CheckBox Content="Protect highlights" IsChecked="{Binding ProtectHighlights}" FontSize="11" Margin="0,2,0,2"
+                                          AutomationProperties.AutomationId="ProtectHighlights"
+                                          ToolTip="Gently compress bright highlights instead of clipping them flat. Auto RGB enables this; it also protects later video frames. Disable to return to the original hard-clipping behavior."/>
                                 <TextBlock Text="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionTitle}" Margin="0,8,0,4"/>
                                 <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
                                     Value="{Binding RedLuminosity}" Minimum="-100"
@@ -451,8 +460,9 @@
                                     ToolTip="Lift or lower only blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
                                 <local:AdjustmentControl Label="Color recovery (%)" CompactLabel="Color recovery (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Strength}"
                                     ToolTip="How strongly to compensate for the underwater color cast."/>
-                                <local:AdjustmentControl Label="Subject distance (m)" CompactLabel="Subject distance (m)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Distance}" Maximum="15" Step="0.1"
-                                    ToolTip="Water between the camera and subject also affects color."/>
+                                <local:AdjustmentControl Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
+                                    Value="{Binding Distance}" ValueText="{Binding DistanceValueText}" Maximum="15" Step="{Binding DistanceStep}"
+                                    ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance."/>
                                 <local:AdjustmentControl Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
                                     ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation."/>
                             </StackPanel>

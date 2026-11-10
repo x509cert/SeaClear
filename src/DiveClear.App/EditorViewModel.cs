@@ -32,6 +32,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private CancellationTokenSource? seekCancellation;
     private CancellationTokenSource? loadCancellation;
     private CancellationTokenSource? exportCancellation;
+    private CancellationTokenSource? autoRgbCancellation;
     private CancellationTokenSource? playbackCancellation;
     private Task playbackTask = Task.CompletedTask;
     private readonly Func<string, Task> recycleFile;
@@ -149,12 +150,13 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool CanReview => CanEdit && sourcePath is not null;
     public bool CanOpen => !IsBusy;
     public bool CanExport => CanEdit && !IsSeeking && !IsPlaying;
+    public bool CanAutoFitRgb => CanEdit && !IsSeeking;
     public bool IsVideo => video is not null;
     public bool CanScrub => IsVideo && !IsBusy;
     public bool CanPlay => CanScrub;
     public bool IsPlaying { get => playing; private set { playing = value; Notify(); Notify(nameof(PlaybackLabel)); Notify(nameof(CanExport)); } }
     public string PlaybackLabel => IsPlaying ? "Pause" : "Play";
-    public bool IsSeeking { get => seeking; private set { seeking = value; Notify(); Notify(nameof(IsUpdating)); Notify(nameof(CanExport)); } }
+    public bool IsSeeking { get => seeking; private set { seeking = value; Notify(); Notify(nameof(IsUpdating)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); } }
     public bool IsExporting { get => exporting; private set { exporting = value; Notify(); } }
     public bool IsUpdating => IsRendering || IsSeeking;
     public double VideoDuration => video?.DurationSeconds ?? 0;
@@ -200,7 +202,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
     }
     public string Status { get => status; private set { status = value; Notify(); } }
-    public bool IsBusy { get => busy; private set { busy = value; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); } }
+    public bool IsBusy { get => busy; private set { busy = value; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
     public bool ShowOriginal { get => showOriginal; set { showOriginal = value; Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
@@ -211,6 +213,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         {
             feet = value == 0;
             Notify(); Notify(nameof(Depth)); Notify(nameof(DepthLabel));
+            Notify(nameof(DistanceLabel)); Notify(nameof(DistanceValueText)); Notify(nameof(DistanceStep));
         }
     }
     public double Depth { get => feet ? DepthUnits.ToFeet(settings.DepthMeters) : settings.DepthMeters; set => Update(settings with { DepthMeters = Math.Clamp(feet ? DepthUnits.ToMeters(value) : value, 0, 60) }, nameof(Depth)); }
@@ -219,6 +222,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public int WaterIndex { get => (int)settings.Water; set => Update(settings with { Water = (WaterType)value }); }
     public double Strength { get => settings.Strength * 100; set => Update(settings with { Strength = value / 100 }); }
     public double Distance { get => settings.DistanceMeters; set => Update(settings with { DistanceMeters = value }); }
+    public string DistanceLabel => $"Subject distance ({(feet ? "ft" : "m")})";
+    public string DistanceValueText => $"{(feet ? DepthUnits.ToFeet(settings.DistanceMeters) : settings.DistanceMeters):0.#}";
+    public double DistanceStep => feet ? DepthUnits.ToMeters(0.1) : 0.1;
     public double ArtificialLight { get => settings.ArtificialLight * 100; set => Update(settings with { ArtificialLight = value / 100 }); }
     public double Warmth { get => settings.Warmth * 100; set => Update(settings with { Warmth = value / 100 }); }
     public double Tint { get => settings.Tint * 100; set => Update(settings with { Tint = value / 100 }); }
@@ -232,6 +238,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public double RedLuminosity { get => settings.RedLuminosity * 100; set => Update(settings with { RedLuminosity = value / 100 }); }
     public double GreenLuminosity { get => settings.GreenLuminosity * 100; set => Update(settings with { GreenLuminosity = value / 100 }); }
     public double BlueLuminosity { get => settings.BlueLuminosity * 100; set => Update(settings with { BlueLuminosity = value / 100 }); }
+    public bool ProtectHighlights { get => settings.ProtectHighlights; set => Update(settings with { ProtectHighlights = value }); }
 
     public async Task LoadAsync(string path)
     {
@@ -789,6 +796,43 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public async Task AutoFitRgbAsync()
+    {
+        if (!CanAutoFitRgb || original is null || disposed)
+            return;
+        // Playback recycles its source arrays; only a per-click snapshot may outlive the displayed frame.
+        var frame = IsPlaying ? original with { Pixels = (byte[])original.Pixels.Clone() } : original;
+        var snapshot = settings;
+        using var cancellation = new CancellationTokenSource();
+        autoRgbCancellation = cancellation;
+        IsBusy = true;
+        Status = "Fitting RGB highlights...";
+        try
+        {
+            var fitted = await Task.Run(() => ColorProcessor.AutoFitRgb(
+                frame.Pixels, frame.Width, frame.Height, snapshot, cancellation.Token), cancellation.Token);
+            if (disposed)
+                return;
+            Update(fitted, nameof(RedGain));
+            Notify(nameof(GreenGain)); Notify(nameof(BlueGain));
+            Notify(nameof(RedLuminosity)); Notify(nameof(GreenLuminosity)); Notify(nameof(BlueLuminosity));
+            Notify(nameof(ProtectHighlights));
+            if (ShowOriginal)
+                ShowOriginal = false;
+            Status = "Auto RGB aligned the main highlights with every channel peak at or below 95%. Bright outliers and gain limits may lower the target.";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex) when (IsPhotoError(ex))
+        {
+            Status = $"Could not fit RGB highlights: {ex.Message}";
+        }
+        finally
+        {
+            autoRgbCancellation = null;
+            IsBusy = false;
+        }
+    }
+
     public void Reset()
     {
         settings = new();
@@ -821,6 +865,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             Notify(nameof(DepthLabel));
             Notify(name == nameof(Depth) ? nameof(DepthMeters) : nameof(Depth));
         }
+        if (name == nameof(Distance))
+            Notify(nameof(DistanceValueText));
         QueuePreview();
     }
 
@@ -1035,6 +1081,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         CancelSeek();
         loadCancellation?.Cancel();
         exportCancellation?.Cancel();
+        autoRgbCancellation?.Cancel();
         thumbnailCancellation?.Cancel();
     }
 }

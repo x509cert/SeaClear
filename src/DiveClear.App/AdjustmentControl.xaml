@@ -40,12 +40,15 @@
                 </Style>
             </TextBlock.Style>
         </TextBlock>
-        <TextBlock Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#9EB2BE"
-                   Text="{Binding Value, ElementName=Root, StringFormat={}{0:0.#}}">
+        <TextBlock Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#9EB2BE">
             <TextBlock.Style>
                 <Style TargetType="TextBlock">
+                    <Setter Property="Text" Value="{Binding ValueText, ElementName=Root}"/>
                     <Setter Property="Margin" Value="12,0,0,0"/>
                     <Style.Triggers>
+                        <DataTrigger Binding="{Binding ValueText, ElementName=Root}" Value="{x:Null}">
+                            <Setter Property="Text" Value="{Binding Value, ElementName=Root, StringFormat={}{0:0.#}}"/>
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding IsCompact, ElementName=Root}" Value="True">
                             <Setter Property="FontSize" Value="11"/>
                             <Setter Property="Width" Value="36"/>

@@ -226,6 +226,7 @@ public partial class MainWindow : Window
     }
 
     private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
+    private async void AutoRgb_Click(object sender, RoutedEventArgs e) => await Editor.AutoFitRgbAsync();
     private void CancelExport_Click(object sender, RoutedEventArgs e) => Editor.CancelExport();
     private void HorizontalSplit_Click(object sender, RoutedEventArgs e)
     {

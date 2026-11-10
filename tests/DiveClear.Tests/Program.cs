@@ -130,6 +130,77 @@ internal static class Program
                 && RuntimeDiagnostics.DescribePressure(120, 100).StartsWith("HIGH", StringComparison.Ordinal),
                 "Pressure at or above the threshold was not reported as high.");
         });
+        Test("Diagnostics history stays bounded, chronological, and expires samples after delayed ticks", () =>
+        {
+            var history = new DiagnosticsHistory();
+            for (int i = 0; i <= 2 * DiagnosticsHistory.DurationSeconds; i++)
+                history.Add(new RuntimeSample { Timestamp = i * Stopwatch.Frequency, ManagedBytes = i });
+            Check(history.Count == DiagnosticsHistory.Capacity, "Diagnostics history grew without a bound or lost recent samples.");
+            for (int i = 0; i < history.Count; i++)
+                Check(history[i].ManagedBytes == DiagnosticsHistory.DurationSeconds + i, "History wrapped in the wrong order.");
+            long resumed = (3 * DiagnosticsHistory.DurationSeconds + 1) * Stopwatch.Frequency;
+            history.Add(new RuntimeSample { Timestamp = resumed });
+            Check(history.Count == 1 && history[0].Timestamp == resumed, "Delayed sampling kept values outside the five-minute window.");
+        });
+        Test("Diagnostics samples GC collection deltas without treating the first sample as an event", () =>
+        {
+            using var diagnostics = new RuntimeDiagnostics();
+            diagnostics.Sample();
+            var first = diagnostics.Latest;
+            Check(first.AllocationMiBPerSecond is null && first.PauseMilliseconds is null
+                && first.Gen0Collections == 0 && first.Gen1Collections == 0 && first.Gen2Collections == 0,
+                "The first graph sample invented rates or historical GC events.");
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
+            diagnostics.Sample();
+            var second = diagnostics.Latest;
+            Check(second.Timestamp > first.Timestamp && second.Gen2Collections >= 1
+                && second.Gen0Collections >= second.Gen2Collections
+                && second.AllocationMiBPerSecond >= 0 && second.PauseMilliseconds >= 0
+                && second.CommittedBytes > 0 && second.LargeObjectBytes is not null && second.PinnedObjectBytes is not null,
+                "The graph did not capture collection events, interval rates, or available GC heap counters.");
+        });
+        Test("Diagnostics graphs render memory series, allocations, and generation events", () =>
+        {
+            var history = new DiagnosticsHistory();
+            for (int i = 0; i < 2; i++)
+                history.Add(new RuntimeSample
+                {
+                    Timestamp = i * Stopwatch.Frequency,
+                    WorkingSetBytes = 100 * 1048576,
+                    PrivateBytes = 80 * 1048576,
+                    ManagedBytes = 60 * 1048576,
+                    CommittedBytes = 40 * 1048576,
+                    LargeObjectBytes = 20 * 1048576,
+                    PinnedObjectBytes = 10 * 1048576,
+                    AllocationMiBPerSecond = i == 0 ? null : 10,
+                    Gen0Collections = 3,
+                    Gen1Collections = 2,
+                    Gen2Collections = 1
+                });
+            foreach (var kind in Enum.GetValues<DiagnosticsGraphKind>())
+            {
+                var graph = new DiagnosticsGraph { History = history, Kind = kind };
+                graph.Measure(new Size(400, 140));
+                graph.Arrange(new Rect(0, 0, 400, 140));
+                var bitmap = new RenderTargetBitmap(400, 140, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(graph);
+                byte[] pixels = new byte[400 * 140 * 4];
+                bitmap.CopyPixels(pixels, 400 * 4, 0);
+                bool hasSeries = false;
+                for (int i = 0; i < pixels.Length; i += 4)
+                    hasSeries |= pixels[i] > pixels[i + 1] + 40 && pixels[i + 1] > pixels[i + 2] + 40;
+                Check(hasSeries, $"{kind} graph drew only its labels/background, not sample data.");
+                if (kind == DiagnosticsGraphKind.Memory)
+                    foreach (string color in new[] { "#61A8FF", "#B697FF", "#55DD98", "#F6C761", "#FF6A75", "#4DDCC3" })
+                    {
+                        var expected = (Color)ColorConverter.ConvertFromString(color);
+                        bool found = false;
+                        for (int i = 0; i < pixels.Length; i += 4)
+                            found |= pixels[i] == expected.B && pixels[i + 1] == expected.G && pixels[i + 2] == expected.R;
+                        Check(found, $"Memory graph omitted the {color} series.");
+                    }
+            }
+        });
         await TestAsync("Alt+D diagnostics routes from editing controls, refreshes, and stops when closed", async () =>
         {
             var window = new MainWindow();
@@ -150,6 +221,13 @@ internal static class Program
                 Check(diagnostics.Owner == window && window.IsEnabled && diagnostics.IsSampling,
                     "Diagnostics is not a live modeless owned window.");
                 var text = (TextBox)diagnostics.FindName("DiagnosticsText");
+                var memoryGraph = (DiagnosticsGraph)diagnostics.FindName("MemoryGraph");
+                var allocationGraph = (DiagnosticsGraph)diagnostics.FindName("AllocationGraph");
+                var collectionGraph = (DiagnosticsGraph)diagnostics.FindName("CollectionGraph");
+                Check(ReferenceEquals(memoryGraph.History, diagnostics.History)
+                    && ReferenceEquals(allocationGraph.History, diagnostics.History)
+                    && ReferenceEquals(collectionGraph.History, diagnostics.History) && diagnostics.History.Count == 1,
+                    "Diagnostics graphs are not sharing the initial sample.");
                 Check(text.IsReadOnly && !text.IsUndoEnabled && text.Text.Contains("PROCESS MEMORY")
                     && text.Text.Contains("Managed heap estimate") && text.Text.Contains("MEMORY PRESSURE")
                     && text.Text.Contains("Collections Gen 0/1/2") && text.Text.Contains("Total GC pause"),
@@ -161,16 +239,20 @@ internal static class Program
                     await Task.Delay(30);
                 Check(text.Text != first && text.Text.Contains("MiB/s") && text.SelectionStart == 0 && text.SelectionLength == 7,
                     "Diagnostics did not refresh its rates or preserve text selection.");
+                Check(diagnostics.History.Count >= 2 && ((TextBlock)diagnostics.FindName("CollectionSummary")).Text.Contains("Gen 2"),
+                    "The live graphs did not advance alongside the text counters.");
                 var closeBinding = diagnostics.InputBindings.OfType<System.Windows.Input.KeyBinding>().Single(key =>
                     key.Key == System.Windows.Input.Key.D && key.Modifiers == System.Windows.Input.ModifierKeys.Alt);
                 ((System.Windows.Input.RoutedCommand)closeBinding.Command).Execute(null, text);
                 Check(!diagnostics.IsVisible && !diagnostics.IsSampling, "Closing diagnostics left its sampling timer running.");
                 string closed = text.Text;
+                int closedSamples = diagnostics.History.Count;
                 await Task.Delay(1100);
-                Check(text.Text == closed, "A closed diagnostics panel continued sampling.");
+                Check(text.Text == closed && diagnostics.History.Count == closedSamples, "A closed diagnostics panel continued sampling.");
                 command.Execute(null, field);
                 var reopened = Application.Current.Windows.OfType<DiagnosticsWindow>().Single();
-                Check(!ReferenceEquals(reopened, diagnostics) && reopened.IsSampling, "Diagnostics could not reopen after closing.");
+                Check(!ReferenceEquals(reopened, diagnostics) && reopened.IsSampling && reopened.History.Count == 1,
+                    "Diagnostics could not reopen with a fresh bounded history.");
                 var escape = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
                     PresentationSource.FromVisual(reopened), Environment.TickCount, System.Windows.Input.Key.Escape)
                 { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
@@ -324,6 +406,164 @@ internal static class Program
             Check(Enumerable.Range(0, input.Length).All(i => i % 4 == 1 ? after[i] <= before[i] : before[i] == after[i]),
                 "Grading renormalized a channel luminosity adjustment.");
         });
+        Test("Auto RGB restores graded highlight detail and aligns unclipped channel peaks", () =>
+        {
+            byte[] input = Enumerable.Range(0, 256).SelectMany(i => new byte[]
+            {
+                (byte)(80 + i / 2), (byte)(100 + i / 3), (byte)(70 + i / 2), (byte)(i % 2 == 0 ? 37 : 255)
+            }).ToArray();
+            byte[] original = (byte[])input.Clone();
+            var settings = new CorrectionSettings
+            {
+                DepthMeters = 30,
+                DistanceMeters = 8,
+                Strength = 0.9,
+                Exposure = 3,
+                Contrast = 0.4,
+                Warmth = 0.25,
+                Tint = -0.2,
+                Saturation = 0.4,
+                Dehaze = 0.2,
+                RedGain = 1.8,
+                GreenGain = 0.7,
+                BlueGain = 2,
+                RedLuminosity = 0.25,
+                GreenLuminosity = -0.1,
+                BlueLuminosity = 1
+            };
+            byte[] clipped = ColorProcessor.Process(input, 256, 1, settings);
+            Check(Enumerable.Range(0, 256).All(i => clipped[i * 4] == 255),
+                "The highlight fixture did not exercise a completely clipped channel.");
+            var fitted = ColorProcessor.AutoFitRgb(input, 256, 1, settings);
+            fitted.Validate();
+            byte[] output = ColorProcessor.Process(input, 256, 1, fitted);
+            Check(fitted with
+            {
+                RedGain = settings.RedGain,
+                GreenGain = settings.GreenGain,
+                BlueGain = settings.BlueGain,
+                RedLuminosity = settings.RedLuminosity,
+                GreenLuminosity = settings.GreenLuminosity,
+                BlueLuminosity = settings.BlueLuminosity,
+                ProtectHighlights = settings.ProtectHighlights
+            } == settings, "Auto RGB changed adjustments outside the channel controls.");
+            for (int channel = 0; channel < 3; channel++)
+            {
+                var values = Enumerable.Range(0, 256).Select(i => output[i * 4 + channel]).ToArray();
+                byte highlight = values.Order().ElementAt((int)Math.Ceiling(values.Length * 0.995) - 1);
+                Check(highlight is >= 240 and <= 242 && values.Max() <= 242 && values.Distinct().Count() > 30,
+                    "Auto RGB did not align highlights with headroom and recover their tonal differences.");
+            }
+            Check(input.SequenceEqual(original) && Enumerable.Range(0, 256).All(i => output[i * 4 + 3] == input[i * 4 + 3]),
+                "Auto RGB modified the original or alpha.");
+            var repeated = ColorProcessor.AutoFitRgb(input, 256, 1, fitted);
+            Check(ColorProcessor.Process(input, 256, 1, repeated).SequenceEqual(output),
+                "Repeating Auto RGB changed an already-fitted image.");
+        });
+        Test("Auto RGB aligns populated highlights despite sparse bright outliers and shared gain limits", () =>
+        {
+            byte[] pixels = Enumerable.Range(0, 4096)
+                .SelectMany(i => i == 4095 ? new byte[] { 255, 255, 255, 255 } : new byte[] { 210, 180, 100, 255 }).ToArray();
+            var settings = CorrectionSettings.Neutral with { Exposure = 2 };
+            var fitted = ColorProcessor.AutoFitRgb(pixels, 64, 64, settings);
+            byte[] output = ColorProcessor.Process(pixels, 64, 64, fitted);
+            Check(fitted.ProtectHighlights && output[..3].Max() - output[..3].Min() <= 1
+                && output[..3].Min() > 0 && output[^4..^1].Max() == 242,
+                "Isolated bright pixels exceeded the peak ceiling or left populated highlights unaligned.");
+            pixels = Enumerable.Repeat(new byte[] { 210, 180, 30, 255 }, 4096).SelectMany(pixel => pixel).ToArray();
+            fitted = ColorProcessor.AutoFitRgb(pixels, 64, 64, settings);
+            output = ColorProcessor.Process(pixels, 64, 64, fitted);
+            Check(fitted.RedGain == 2 && output[..3].Max() - output[..3].Min() <= 1,
+                "A limited red gain left green and blue above the shared achievable highlight level.");
+        });
+        Test("Auto RGB keeps sparse peaks below 95% even when channel percentiles are black", () =>
+        {
+            byte[] pixels = new byte[4096 * 4];
+            for (int i = 0; i < pixels.Length; i += 4)
+                pixels[i + 3] = 255;
+            pixels[^4] = 255;
+            pixels[^3] = 220;
+            pixels[^2] = 180;
+            foreach (double offset in new[] { 0.0, -0.1 })
+            {
+                var settings = CorrectionSettings.Neutral with
+                {
+                    Exposure = 3,
+                    RedGain = 2,
+                    GreenGain = 1.5,
+                    BlueGain = 0.7,
+                    RedLuminosity = offset,
+                    GreenLuminosity = offset,
+                    BlueLuminosity = offset
+                };
+                var fitted = ColorProcessor.AutoFitRgb(pixels, 64, 64, settings);
+                byte[] output = ColorProcessor.Process(pixels, 64, 64, fitted);
+                Check(fitted.ProtectHighlights && output[^4..^1].All(value => value == 242),
+                    "A sparse channel peak was skipped because its populated highlights were black.");
+                Check(output[..^4].SequenceEqual(pixels[..^4]), "Fitting sparse highlights lifted the black background.");
+                Check(ColorProcessor.Process(pixels, 64, 64, ColorProcessor.AutoFitRgb(pixels, 64, 64, fitted)).SequenceEqual(output),
+                    "Repeating a peak-limited fit changed the image.");
+            }
+        });
+        Test("Highlight protection preserves shadows and rolls highlights off without a clipped plateau", () =>
+        {
+            byte[] pixels = Enumerable.Range(0, 256).SelectMany(i => new byte[] { (byte)i, (byte)i, (byte)i, 255 }).ToArray();
+            var settings = CorrectionSettings.Neutral with { ProtectHighlights = true };
+            byte[] protectedPixels = ColorProcessor.Process(pixels, 256, 1, settings);
+            Check(pixels[..(230 * 4)].SequenceEqual(protectedPixels[..(230 * 4)]),
+                "Highlight protection altered shadows or midtones below its knee.");
+            Check(protectedPixels[^4] < 250 && Enumerable.Range(230, 26).Select(i => protectedPixels[i * 4]).Distinct().Count() > 8,
+                "Highlight protection created a flat clipped highlight band.");
+            Check(Enumerable.Range(1, 255).All(i => protectedPixels[i * 4] >= protectedPixels[(i - 1) * 4]),
+                "The highlight shoulder reversed tonal order.");
+            Check(ColorProcessor.Process(pixels, 256, 1, CorrectionSettings.Neutral).SequenceEqual(pixels),
+                "Highlight protection changed processing when disabled.");
+        });
+        Test("Auto RGB ignores transparent peaks and leaves empty or black channels unchanged", () =>
+        {
+            byte[] input = [255, 255, 255, 0, 180, 150, 100, 255];
+            var settings = CorrectionSettings.Neutral with { Exposure = 3 };
+            var fitted = ColorProcessor.AutoFitRgb(input, 2, 1, settings);
+            byte[] output = ColorProcessor.Process(input, 2, 1, fitted);
+            Check(output[4] == 242 && output[5] == 242 && output[6] == 242 && output[3] == 0 && output[7] == 255,
+                "Invisible pixels affected the highlight fitting.");
+            Check(ColorProcessor.AutoFitRgb([255, 255, 255, 0], 1, 1, settings) == settings,
+                "An entirely transparent frame changed channel settings.");
+            Check(ColorProcessor.AutoFitRgb([0, 0, 0, 255], 1, 1, CorrectionSettings.Neutral) == CorrectionSettings.Neutral,
+                "A black frame was divided by zero or lifted artificially.");
+        });
+        Test("Auto RGB respects channel limits, rejects invalid input, and observes cancellation", () =>
+        {
+            byte[] dark = [1, 1, 1, 255];
+            var limited = ColorProcessor.AutoFitRgb(dark, 1, 1, CorrectionSettings.Neutral);
+            Check(limited.RedGain == 2 && limited.GreenGain == 2 && limited.BlueGain == 2,
+                "Auto RGB exceeded the gain limits while trying to lift a nearly empty channel.");
+            ColorProcessor.AutoFitRgb([0, 0, 0, 255], 1, 1,
+                CorrectionSettings.Neutral with { RedGain = 0, RedLuminosity = double.Epsilon }).Validate();
+            byte[] pixels = new byte[16384];
+            new Random(903).NextBytes(pixels);
+            var extremes = CorrectionSettings.Neutral with
+            {
+                Exposure = 3,
+                RedGain = 2,
+                GreenGain = 0,
+                BlueGain = 1.5,
+                RedLuminosity = 1,
+                GreenLuminosity = 1,
+                BlueLuminosity = -1
+            };
+            var fitted = ColorProcessor.AutoFitRgb(pixels, 64, 64, extremes);
+            fitted.Validate();
+            byte[] output = ColorProcessor.Process(pixels, 64, 64, fitted);
+            Check(Enumerable.Range(0, pixels.Length / 4).Where(i => pixels[i * 4 + 3] != 0)
+                .All(i => output[i * 4] <= 242 && output[i * 4 + 1] <= 242 && output[i * 4 + 2] <= 242),
+                "Extreme gains or luminosity offsets left highlights clipped.");
+            Throws<ArgumentException>(() => ColorProcessor.AutoFitRgb([], 1, 1, new()));
+            Throws<ArgumentOutOfRangeException>(() => ColorProcessor.AutoFitRgb(dark, 1, 1, new() { RedGain = double.NaN }));
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            Throws<OperationCanceledException>(() => ColorProcessor.AutoFitRgb(dark, 1, 1, new(), cancellation.Token));
+        });
         Test("All slider extremes produce valid pixels", () =>
         {
             var input = new byte[4000];
@@ -388,7 +628,9 @@ internal static class Program
                 new() { Warmth = 1, Tint = -1, Exposure = 3, Contrast = 1, Saturation = 1, Dehaze = 0.5 },
                 new() { Water = WaterType.Green, Warmth = -1, Tint = 1, Exposure = -3, Contrast = -1, Saturation = -1 },
                 CorrectionSettings.Neutral with { RedGain = 0, GreenGain = 2, BlueGain = 0.5 },
-                CorrectionSettings.Neutral with { RedLuminosity = 1, GreenLuminosity = -1, BlueLuminosity = 0.02 }
+                CorrectionSettings.Neutral with { RedLuminosity = 1, GreenLuminosity = -1, BlueLuminosity = 0.02 },
+                CorrectionSettings.Neutral with { ProtectHighlights = true },
+                new() { ProtectHighlights = true, Exposure = 3, RedGain = 2, GreenLuminosity = 0.8, BlueLuminosity = -0.5 }
             };
             for (int i = 0; i < 6; i++)
                 settings.Add(new()
@@ -1258,6 +1500,9 @@ internal static class Program
             {
                 await Task.Delay(100);
                 Check(editor.IsEmpty && !editor.CanExport && editor.Preview is null && editor.Histogram is null, "Empty state is wrong.");
+                Check(!FindVisuals<Button>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "AutoRgb").IsEnabled,
+                    "Auto RGB was enabled without a source image.");
                 var appIcon = FindVisuals<Image>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "AppIcon");
                 Check(window.Icon is BitmapSource { PixelWidth: > 0 } && appIcon.Source is BitmapSource { PixelWidth: > 0 },
@@ -1391,6 +1636,74 @@ internal static class Program
                     Check(colored > 10, "A parade channel did not render.");
                 }
             });
+            await TestAsync("Auto RGB updates bound controls, parade, and export without altering the source", async () =>
+            {
+                editor.Exposure = 3;
+                editor.RedGain = 200;
+                editor.GreenGain = 170;
+                editor.BlueGain = 200;
+                editor.RedLuminosity = 15;
+                editor.GreenLuminosity = 10;
+                editor.BlueLuminosity = 20;
+                editor.RotateRight();
+                await WaitForPreview(editor);
+                var source = ReadPixels(editor.OriginalPreview!);
+                editor.ShowOriginal = true;
+                var button = FindVisuals<Button>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "AutoRgb");
+                Check(button.IsEnabled, "Auto RGB was disabled for an editable photo.");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(editor.IsBusy && !button.IsEnabled, "Auto RGB did not disable conflicting actions during analysis.");
+                var timer = Stopwatch.StartNew();
+                while (editor.IsBusy && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(!editor.IsBusy && button.IsEnabled, "Auto RGB did not finish and restore editor controls.");
+                var protection = FindVisuals<CheckBox>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "ProtectHighlights");
+                Check(editor.ProtectHighlights && protection.IsChecked == true,
+                    "Auto RGB did not enable the visible highlight-protection option.");
+                await WaitForPreview(editor);
+                byte[] output = ReadPixels(editor.Preview!);
+                for (int channel = 0; channel < 3; channel++)
+                    Check(Enumerable.Range(0, output.Length / 4).Max(i => output[i * 4 + channel]) == 242,
+                        "The fitted preview did not align channel highlights below clipping.");
+                Check(!editor.ShowOriginal && editor.Exposure == 3 && editor.RotationDegrees == 90
+                    && source.SequenceEqual(ReadPixels(editor.OriginalPreview!)),
+                    "Auto RGB changed the source, exposure, or rotation, or left the corrected result hidden.");
+                foreach (var (label, value) in new[]
+                {
+                    ("Red (%)", editor.RedGain), ("Green (%)", editor.GreenGain), ("Blue (%)", editor.BlueGain),
+                    ("Red luminosity (%)", editor.RedLuminosity), ("Green luminosity (%)", editor.GreenLuminosity),
+                    ("Blue luminosity (%)", editor.BlueLuminosity)
+                })
+                    Check(FindVisuals<AdjustmentControl>(window).Single(control => control.Label == label).Value == value,
+                        "Auto RGB left a channel control out of sync.");
+                await CheckParadeMatchesPreview((RgbParadeControl)window.FindName("ParadeChart"), editor);
+                string destination = Path.Combine(TemporaryDirectory, "auto-rgb-export.png");
+                await editor.ExportAsync(destination);
+                var exported = PhotoService.Load(destination, preview: false);
+                Check(exported.Width == editor.Preview!.PixelHeight && exported.Height == editor.Preview.PixelWidth
+                    && exported.Pixels.SequenceEqual(output),
+                    "Export did not retain the fitted channel settings and rotation.");
+                protection.IsChecked = false;
+                await WaitForPreview(editor);
+                byte[] unprotected = ReadPixels(editor.Preview!);
+                Check(!editor.ProtectHighlights && Enumerable.Range(0, output.Length / 4).Any(i =>
+                    unprotected[i * 4] == 255),
+                    "Disabling highlight protection did not restore the original channel clipping behavior.");
+                editor.Reset();
+                await WaitForPreview(editor);
+            });
+            await TestAsync("Closing during Auto RGB cancels analysis without applying stale channel settings", async () =>
+            {
+                using var closing = new EditorViewModel();
+                await closing.LoadAsync(CreateFixture("auto-rgb-close.png", 1600, 900));
+                Task fitting = closing.AutoFitRgbAsync();
+                closing.Dispose();
+                await fitting;
+                Check(closing.RedGain == 100 && closing.GreenGain == 100 && closing.BlueGain == 100,
+                    "A closed editor received an Auto RGB result.");
+            });
             await TestAsync("Parade coalesces continuous frames and clears pending work on clear or close", async () =>
             {
                 var chart = new RgbParadeControl { Height = 180 };
@@ -1516,6 +1829,46 @@ internal static class Program
                 Check(Math.Abs(editor.Depth - DepthUnits.ToFeet(60)) < 1e-10, "Feet label is incorrect.");
                 editor.Depth = 100;
                 Check(Math.Abs(editor.DepthMeters - 30.48) < 1e-10, "Setting feet did not update meters.");
+            });
+            await TestAsync("Subject distance follows depth units without changing correction or clamping its range", async () =>
+            {
+                var distance = FindVisuals<AdjustmentControl>(window).Single(control =>
+                    control.Label.StartsWith("Subject distance (", StringComparison.Ordinal));
+                var slider = FindVisuals<Slider>(distance).Single();
+                var units = FindVisuals<ComboBox>(window).Single(control =>
+                    System.Windows.Automation.AutomationProperties.GetName(control) == "Depth unit");
+                bool Shows(string text) => FindVisuals<TextBlock>(distance).Any(block => block.Text == text);
+
+                units.SelectedIndex = 1;
+                editor.Distance = 15;
+                await WaitForPreview(editor);
+                Check(distance.CompactLabel == "Subject distance (m)" && Shows("15"),
+                    "The subject-distance label or readout did not use meters.");
+                var pixels = ReadPixels(editor.Preview!);
+                units.SelectedIndex = 0;
+                await Task.Delay(30);
+                Check(distance.Label == "Subject distance (ft)" && distance.CompactLabel == distance.Label && Shows("49.2"),
+                    "The subject-distance label or readout did not convert to feet.");
+                Check(editor.Distance == 15 && slider.Value == 15 && slider.Maximum == 15
+                    && ReadPixels(editor.Preview!).SequenceEqual(pixels),
+                    "Switching subject-distance units clamped the distance or changed the correction.");
+                Check(Math.Abs(slider.SmallChange - DepthUnits.ToMeters(0.1)) < 1e-10,
+                    "The subject-distance slider step did not convert to feet.");
+
+                slider.Value = 0;
+                slider.Value += slider.SmallChange;
+                Check(Math.Abs(editor.Distance - 0.03048) < 1e-10 && Shows("0.1"),
+                    "A tenth-foot slider adjustment did not update the physical distance and readout.");
+                slider.Value = DepthUnits.ToMeters(10);
+                Check(Shows("10"), "Editing subject distance did not update the feet readout.");
+                units.SelectedIndex = 1;
+                await Task.Delay(30);
+                Check(Math.Abs(editor.Distance - 3.048) < 1e-10 && Shows("3") && slider.SmallChange == 0.1,
+                    "Returning to meters changed the distance or retained the feet readout or step.");
+                units.SelectedIndex = 0;
+                editor.Reset();
+                await WaitForPreview(editor);
+                Check(editor.Distance == 2 && Shows("6.6"), "Reset did not refresh subject distance in the selected units.");
             });
             await TestAsync("Original comparison and reset work", async () =>
             {
@@ -2602,6 +2955,55 @@ internal static class Program
 
     private static async Task RunPlaybackTests(EditorViewModel editor, MainWindow window, string source)
     {
+        await TestAsync("Auto RGB fits live and paused video safely and keeps channel settings fixed during playback", async () =>
+        {
+            editor.Reset();
+            editor.Exposure = 3;
+            await editor.LoadAsync(source);
+            Check(editor.IsPlaying && editor.CanAutoFitRgb, "Live video did not enable Auto RGB.");
+            var button = FindVisuals<Button>(window).Single(control =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "AutoRgb");
+            Check(button.IsEnabled, "The Auto RGB button remained disabled during playback.");
+            byte[] pixels = ReadPixels(editor.OriginalPreview!);
+            var expected = ColorProcessor.AutoFitRgb(pixels, editor.OriginalPreview!.PixelWidth,
+                editor.OriginalPreview.PixelHeight, new() { Exposure = 3 });
+            await editor.AutoFitRgbAsync();
+            Check(editor.IsPlaying && editor.ProtectHighlights
+                && Math.Abs(editor.RedGain - expected.RedGain * 100) < 1e-8
+                && Math.Abs(editor.GreenGain - expected.GreenGain * 100) < 1e-8
+                && Math.Abs(editor.BlueGain - expected.BlueGain * 100) < 1e-8,
+                "Live fitting stopped playback or analyzed a recycled frame instead of its snapshot.");
+            double[] channels = [editor.RedGain, editor.GreenGain, editor.BlueGain,
+                editor.RedLuminosity, editor.GreenLuminosity, editor.BlueLuminosity];
+            long version = editor.PreviewVersion;
+            var timer = Stopwatch.StartNew();
+            while (editor.PreviewVersion < version + 3 && timer.Elapsed < TimeSpan.FromSeconds(10))
+                await Task.Delay(20);
+            Check(editor.IsPlaying && editor.PreviewVersion >= version + 3
+                && channels.SequenceEqual(new double[] { editor.RedGain, editor.GreenGain, editor.BlueGain,
+                    editor.RedLuminosity, editor.GreenLuminosity, editor.BlueLuminosity }),
+                "Playback recomputed Auto RGB and changed the channel settings.");
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            await editor.AutoFitRgbAsync();
+            await WaitForPreview(editor);
+            byte[] output = ReadPixels(editor.Preview!);
+            Check(!editor.IsPlaying && editor.CanExport && Enumerable.Range(0, output.Length / 4).All(i =>
+                output[i * 4] <= 250 && output[i * 4 + 1] <= 250 && output[i * 4 + 2] <= 250),
+                "Fitting a paused video restarted playback or left clipped highlights.");
+            string destination = Path.Combine(TemporaryDirectory, "auto-rgb-video.mp4");
+            await editor.ExportAsync(destination);
+            var exported = await VideoService.ProbeAsync(destination);
+            var original = await VideoService.ProbeAsync(source);
+            using var metadata = JsonDocument.Parse(await RunVideoToolAsync("ffprobe",
+                ["-v", "error", "-show_streams", "-of", "json", destination]));
+            Check(exported.Width == original.Width && exported.Height == original.Height
+                && Math.Abs(exported.DurationSeconds - original.DurationSeconds) < 0.2
+                && metadata.RootElement.GetProperty("streams").EnumerateArray().Any(stream =>
+                    stream.GetProperty("codec_type").GetString() == "audio"),
+                "Video export with fitted channels lost full resolution, duration, or audio.");
+            editor.Reset();
+        });
         await TestAsync("High-rate playback reduces frames before processing and pause restores preview detail", async () =>
         {
             string fast = Path.Combine(TemporaryDirectory, "high-rate-playback.mp4");

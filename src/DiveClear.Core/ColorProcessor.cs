@@ -8,6 +8,8 @@ public static class ColorProcessor
     private static readonly double[] Linear = Enumerable.Range(0, 256)
         .Select(i => i / 255.0 <= 0.04045 ? i / 255.0 / 12.92 : Math.Pow((i / 255.0 + 0.055) / 1.055, 2.4))
         .ToArray();
+    private static readonly double HighlightKnee = Linear[230];
+    private static readonly double HighlightLimit = Linear[250];
 
     public static byte[] Process(byte[] source, int width, int height, CorrectionSettings settings,
         CancellationToken cancellationToken = default)
@@ -29,13 +31,128 @@ public static class ColorProcessor
         ProcessCore(source, destination, width, height, settings, cancellationToken);
     }
 
+    /// <summary>Aligns visible 99.5th-percentile highlights within channel limits, keeping every visible peak at or below 95%.</summary>
+    public static CorrectionSettings AutoFitRgb(byte[] source, int width, int height, CorrectionSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        Validate(source, width, height, settings, cancellationToken);
+        var transform = new Transform(settings);
+        double redPeak = 0, greenPeak = 0, bluePeak = 0;
+        int visible = 0;
+        for (int i = 0; i < source.Length; i += 4)
+        {
+            if ((i & 4095) == 0)
+                cancellationToken.ThrowIfCancellationRequested();
+            if (source[i + 3] == 0)
+                continue;
+            visible++;
+            transform.GetGradedPixel(source.AsSpan(i, 4), out double r, out double g, out double b);
+            redPeak = Math.Max(redPeak, r);
+            greenPeak = Math.Max(greenPeak, g);
+            bluePeak = Math.Max(bluePeak, b);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (visible == 0)
+            return settings;
+        const int binCount = 2048;
+        Span<int> bins = stackalloc int[binCount * 3];
+        bins.Clear();
+        for (int i = 0; i < source.Length; i += 4)
+        {
+            if ((i & 4095) == 0)
+                cancellationToken.ThrowIfCancellationRequested();
+            if (source[i + 3] == 0)
+                continue;
+            transform.GetGradedPixel(source.AsSpan(i, 4), out double r, out double g, out double b);
+            bins[Bin(r, redPeak)]++;
+            bins[binCount + Bin(g, greenPeak)]++;
+            bins[binCount * 2 + Bin(b, bluePeak)]++;
+        }
+        double redHighlight = Highlight(Percentile(bins[..binCount], redPeak, visible), redPeak, settings.RedGain, settings.RedLuminosity);
+        double greenHighlight = Highlight(Percentile(bins.Slice(binCount, binCount), greenPeak, visible), greenPeak, settings.GreenGain, settings.GreenLuminosity);
+        double blueHighlight = Highlight(Percentile(bins[(binCount * 2)..], bluePeak, visible), bluePeak, settings.BlueGain, settings.BlueLuminosity);
+        // Invert the shoulder so the populated highlights land near 95% after protection.
+        double range = HighlightLimit - HighlightKnee;
+        double target = HighlightKnee + range * (Linear[242] - HighlightKnee) / (HighlightLimit - Linear[242]);
+        double peakCeiling = target;
+        target = LimitTarget(target, redHighlight, redPeak, settings.RedGain, settings.RedLuminosity, peakCeiling);
+        target = LimitTarget(target, greenHighlight, greenPeak, settings.GreenGain, settings.GreenLuminosity, peakCeiling);
+        target = LimitTarget(target, blueHighlight, bluePeak, settings.BlueGain, settings.BlueLuminosity, peakCeiling);
+        if (redHighlight <= 0 && greenHighlight <= 0 && blueHighlight <= 0)
+            return settings;
+        var red = Fit(redHighlight, settings.RedGain, settings.RedLuminosity, target);
+        var green = Fit(greenHighlight, settings.GreenGain, settings.GreenLuminosity, target);
+        var blue = Fit(blueHighlight, settings.BlueGain, settings.BlueLuminosity, target);
+        cancellationToken.ThrowIfCancellationRequested();
+        return settings with
+        {
+            RedGain = red.Gain,
+            GreenGain = green.Gain,
+            BlueGain = blue.Gain,
+            RedLuminosity = red.Luminosity,
+            GreenLuminosity = green.Luminosity,
+            BlueLuminosity = blue.Luminosity,
+            ProtectHighlights = true
+        };
+
+        static int Bin(double value, double maximum)
+            => maximum > 0 ? Math.Clamp((int)(value / maximum * (binCount - 1)), 0, binCount - 1) : 0;
+
+        static double Percentile(ReadOnlySpan<int> histogram, double maximum, int count)
+        {
+            int remaining = (int)Math.Ceiling(count * 0.995);
+            for (int i = 0; i < histogram.Length; i++)
+            {
+                remaining -= histogram[i];
+                if (remaining <= 0)
+                    return maximum * Math.Min(i + 1, binCount - 1) / (binCount - 1);
+            }
+            return maximum;
+        }
+
+        static double MaximumScale(double gain, double luminosity)
+        {
+            double scale = double.MaxValue;
+            if (gain > 0)
+                scale = Math.Min(scale, 2 / gain);
+            if (luminosity != 0)
+                scale = Math.Min(scale, 1 / Math.Abs(luminosity));
+            return scale;
+        }
+
+        static double Highlight(double percentile, double maximum, double gain, double luminosity)
+        {
+            double highlight = percentile * gain + luminosity;
+            // A mostly black channel can still contain a visible bright outlier.
+            return highlight > 0 ? highlight : Math.Max(0, maximum * gain + luminosity);
+        }
+
+        static double LimitTarget(double target, double highlight, double maximum, double gain, double luminosity, double peakCeiling)
+        {
+            if (highlight <= 0)
+                return target;
+            double peak = maximum * gain + luminosity;
+            return Math.Min(target, Math.Min(highlight * MaximumScale(gain, luminosity), peakCeiling * (highlight / peak)));
+        }
+
+        static (double Gain, double Luminosity) Fit(double highlight, double gain, double luminosity, double target)
+        {
+            if (highlight <= 0)
+                return (gain, luminosity);
+            double scale = Math.Min(target / highlight, MaximumScale(gain, luminosity));
+            // Scale the offset too, so lifted highlights are not left clipped after reducing gain.
+            return (Math.Clamp(gain * scale, 0, 2), Math.Clamp(luminosity * scale, -1, 1));
+        }
+    }
+
     private static void ProcessCore(byte[] source, byte[] destination, int width, int height, CorrectionSettings settings,
         CancellationToken cancellationToken)
     {
         if (settings.Strength == 0 && settings.Warmth == 0 && settings.Tint == 0 && settings.Exposure == 0
             && settings.Contrast == 0 && settings.Saturation == 0 && settings.Dehaze == 0
             && settings.RedGain == 1 && settings.GreenGain == 1 && settings.BlueGain == 1
-            && settings.RedLuminosity == 0 && settings.GreenLuminosity == 0 && settings.BlueLuminosity == 0)
+            && settings.RedLuminosity == 0 && settings.GreenLuminosity == 0 && settings.BlueLuminosity == 0
+            && !settings.ProtectHighlights)
         {
             source.AsSpan().CopyTo(destination);
             cancellationToken.ThrowIfCancellationRequested();
@@ -75,6 +192,7 @@ public static class ColorProcessor
         private readonly double redGain, greenGain, blueGain, exposure, contrast, saturation, haze;
         private readonly double redChannel, greenChannel, blueChannel;
         private readonly double redLuminosity, greenLuminosity, blueLuminosity;
+        private readonly bool protectHighlights;
 
         internal Transform(CorrectionSettings settings)
         {
@@ -94,6 +212,7 @@ public static class ColorProcessor
             redLuminosity = settings.RedLuminosity;
             greenLuminosity = settings.GreenLuminosity;
             blueLuminosity = settings.BlueLuminosity;
+            protectHighlights = settings.ProtectHighlights;
         }
 
         internal void ProcessRow(ReadOnlySpan<byte> source, Span<byte> result, CancellationToken token)
@@ -136,9 +255,18 @@ public static class ColorProcessor
 
         private void ProcessPixel(ReadOnlySpan<byte> source, Span<byte> result)
         {
-            double r = Linear[source[2]];
-            double g = Linear[source[1]];
-            double b = Linear[source[0]];
+            GetGradedPixel(source, out double r, out double g, out double b);
+            result[2] = SrgbEncoding.Encode(Finish(r * redChannel + redLuminosity));
+            result[1] = SrgbEncoding.Encode(Finish(g * greenChannel + greenLuminosity));
+            result[0] = SrgbEncoding.Encode(Finish(b * blueChannel + blueLuminosity));
+            result[3] = source[3];
+        }
+
+        internal void GetGradedPixel(ReadOnlySpan<byte> source, out double r, out double g, out double b)
+        {
+            r = Linear[source[2]];
+            g = Linear[source[1]];
+            b = Linear[source[0]];
             double originalLuma = Luma(r, g, b);
             r *= redGain;
             g *= greenGain;
@@ -155,10 +283,9 @@ public static class ColorProcessor
             r = luma + (r - luma) * saturation;
             g = luma + (g - luma) * saturation;
             b = luma + (b - luma) * saturation;
-            result[2] = SrgbEncoding.Encode(Grade(r, exposure, contrast) * redChannel + redLuminosity);
-            result[1] = SrgbEncoding.Encode(Grade(g, exposure, contrast) * greenChannel + greenLuminosity);
-            result[0] = SrgbEncoding.Encode(Grade(b, exposure, contrast) * blueChannel + blueLuminosity);
-            result[3] = source[3];
+            r = Grade(r, exposure, contrast);
+            g = Grade(g, exposure, contrast);
+            b = Grade(b, exposure, contrast);
         }
 
         private void ProcessPair(ReadOnlySpan<byte> source, Span<byte> result)
@@ -185,6 +312,12 @@ public static class ColorProcessor
             r = GradeVector(luma + (r - luma) * saturationVector) * Vector128.Create(redChannel) + Vector128.Create(redLuminosity);
             g = GradeVector(luma + (g - luma) * saturationVector) * Vector128.Create(greenChannel) + Vector128.Create(greenLuminosity);
             b = GradeVector(luma + (b - luma) * saturationVector) * Vector128.Create(blueChannel) + Vector128.Create(blueLuminosity);
+            if (protectHighlights)
+            {
+                r = ProtectVector(r);
+                g = ProtectVector(g);
+                b = ProtectVector(b);
+            }
             result[2] = SrgbEncoding.Encode(r.GetElement(0));
             result[1] = SrgbEncoding.Encode(g.GetElement(0));
             result[0] = SrgbEncoding.Encode(b.GetElement(0));
@@ -198,6 +331,24 @@ public static class ColorProcessor
         private Vector128<double> GradeVector(Vector128<double> value)
             => Vector128.Max(Vector128<double>.Zero,
                 (value * Vector128.Create(exposure) - Vector128.Create(0.18)) * Vector128.Create(contrast) + Vector128.Create(0.18));
+
+        private double Finish(double value)
+        {
+            if (!protectHighlights || value <= HighlightKnee)
+                return value;
+            double excess = value - HighlightKnee;
+            double range = HighlightLimit - HighlightKnee;
+            return HighlightKnee + range * (excess / (range + excess));
+        }
+
+        private static Vector128<double> ProtectVector(Vector128<double> value)
+        {
+            var knee = Vector128.Create(HighlightKnee);
+            var range = Vector128.Create(HighlightLimit - HighlightKnee);
+            var excess = Vector128.Max(Vector128<double>.Zero, value - knee);
+            return Vector128.ConditionalSelect(Vector128.GreaterThan(value, knee),
+                knee + range * (excess / (range + excess)), value);
+        }
 
         private static Vector128<double> LumaVector(Vector128<double> r, Vector128<double> g, Vector128<double> b)
             => Vector128.Create(0.2126) * r + Vector128.Create(0.7152) * g + Vector128.Create(0.0722) * b;
