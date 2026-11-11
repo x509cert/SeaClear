@@ -569,6 +569,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         int rotation = rotationDegrees;
         int index = selectedMediaIndex;
         string? savedPath = null;
+        string? movedPath = null;
         bool completed = false;
         using var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
@@ -581,7 +582,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         Status = action switch
         {
             ReviewAction.Delete => "Moving original to the Recycle Bin...",
-            ReviewAction.KeepAsIs => "Keeping original unchanged...",
+            ReviewAction.KeepAsIs => "Moving original to color_correction_not_needed...",
             _ => "Saving full-resolution correction..."
         };
         try
@@ -610,18 +611,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                         await Task.Run(() => VideoService.ExportAsync(sourceVideo, temporary, snapshot, progress, cancellation.Token, rotation));
                     }
                     cancellation.Token.ThrowIfCancellationRequested();
-                    string stem = Path.GetFileNameWithoutExtension(source);
-                    for (int suffix = 0; ; suffix++)
-                    {
-                        string destination = Path.Combine(directory, stem + (suffix == 0 ? "" : $" ({suffix})") + extension);
-                        try
-                        {
-                            File.Move(temporary, destination, overwrite: false);
-                            savedPath = destination;
-                            break;
-                        }
-                        catch (IOException) when (File.Exists(destination) || Directory.Exists(destination)) { }
-                    }
+                    savedPath = MoveToDirectory(temporary, directory, Path.GetFileNameWithoutExtension(source) + extension);
                 }
                 finally
                 {
@@ -630,8 +620,14 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 }
             }
             cancellation.Token.ThrowIfCancellationRequested();
-            if (action != ReviewAction.KeepAsIs)
+            if (action == ReviewAction.Delete)
                 await recycleFile(source);
+            else
+            {
+                string directory = Path.Combine(Path.GetDirectoryName(source)!,
+                    action == ReviewAction.KeepCorrected ? "original" : "color_correction_not_needed");
+                movedPath = MoveToDirectory(source, directory, Path.GetFileName(source));
+            }
             completed = true;
             selectedMediaIndex = -1;
             folderItems.RemoveAll(item => string.Equals(item.Path, source, StringComparison.OrdinalIgnoreCase));
@@ -648,7 +644,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         catch (Exception ex) when (IsPhotoError(ex))
         {
             Status = savedPath is null ? $"Could not complete review. Original kept: {ex.Message}"
-                : $"Correction saved to {savedPath}, but original could not be recycled: {ex.Message}";
+                : $"Correction saved to {savedPath}, but original could not be moved to the original folder: {ex.Message}";
         }
         finally
         {
@@ -661,8 +657,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         string result = action switch
         {
             ReviewAction.Delete => "Original moved to the Recycle Bin.",
-            ReviewAction.KeepAsIs => "Original kept unchanged.",
-            _ => $"Saved {savedPath}. Original moved to the Recycle Bin."
+            ReviewAction.KeepAsIs => $"Original moved unchanged to {movedPath}.",
+            _ => $"Saved {savedPath}. Original moved to {movedPath}."
         };
         if (MediaItems.Count > 0)
         {
@@ -672,6 +668,23 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             ThumbnailsLoaded = LoadThumbnailsAsync(MediaItems.Where(item => item.Thumbnail is null).ToArray());
         }
         Status = result;
+    }
+
+    private static string MoveToDirectory(string source, string directory, string fileName)
+    {
+        Directory.CreateDirectory(directory);
+        string stem = Path.GetFileNameWithoutExtension(fileName);
+        string extension = Path.GetExtension(fileName);
+        for (int suffix = 0; ; suffix++)
+        {
+            string destination = Path.Combine(directory, stem + (suffix == 0 ? "" : $" ({suffix})") + extension);
+            try
+            {
+                File.Move(source, destination, overwrite: false);
+                return destination;
+            }
+            catch (IOException) when (File.Exists(destination) || Directory.Exists(destination)) { }
+        }
     }
 
     private void ClearMedia()

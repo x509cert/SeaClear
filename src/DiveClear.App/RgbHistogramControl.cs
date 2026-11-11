@@ -12,6 +12,9 @@ public sealed class RgbHistogramControl : FrameworkElement
     public static readonly DependencyProperty UseLogarithmicScaleProperty = DependencyProperty.Register(
         nameof(UseLogarithmicScale), typeof(bool), typeof(RgbHistogramControl),
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty UseSmoothingProperty = DependencyProperty.Register(
+        nameof(UseSmoothing), typeof(bool), typeof(RgbHistogramControl),
+        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
 
     private static readonly Brush BackgroundBrush = MakeBrush(255, 12, 23, 31);
     private static readonly Pen GridPen = MakePen(45, 114, 148, 166, 0.5);
@@ -34,6 +37,12 @@ public sealed class RgbHistogramControl : FrameworkElement
         set => SetValue(UseLogarithmicScaleProperty, value);
     }
 
+    public bool UseSmoothing
+    {
+        get => (bool)GetValue(UseSmoothingProperty);
+        set => SetValue(UseSmoothingProperty, value);
+    }
+
     protected override void OnRender(DrawingContext drawingContext)
     {
         base.OnRender(drawingContext);
@@ -50,13 +59,33 @@ public sealed class RgbHistogramControl : FrameworkElement
             return;
         drawingContext.PushClip(new RectangleGeometry(new Rect(0, 0, width, height)));
         double scale = UseLogarithmicScale ? Math.Log(1.0 + histogram.PeakCount) : histogram.PeakCount;
-        DrawChannel(drawingContext, histogram.Blue, scale, UseLogarithmicScale, BlueFill, BluePen, width, height);
-        DrawChannel(drawingContext, histogram.Green, scale, UseLogarithmicScale, GreenFill, GreenPen, width, height);
-        DrawChannel(drawingContext, histogram.Red, scale, UseLogarithmicScale, RedFill, RedPen, width, height);
+        DrawChannel(drawingContext, histogram.Blue, scale, UseLogarithmicScale, UseSmoothing, BlueFill, BluePen, width, height);
+        DrawChannel(drawingContext, histogram.Green, scale, UseLogarithmicScale, UseSmoothing, GreenFill, GreenPen, width, height);
+        DrawChannel(drawingContext, histogram.Red, scale, UseLogarithmicScale, UseSmoothing, RedFill, RedPen, width, height);
         drawingContext.Pop();
     }
 
-    private static void DrawChannel(DrawingContext context, IReadOnlyList<int> bins, double scale, bool logarithmic,
+    internal static double GetDisplayCount(IReadOnlyList<int> bins, int index, bool smoothing)
+    {
+        // Keep clipping endpoints exact; smooth only the displayed interior bins.
+        if (!smoothing || index == 0 || index == bins.Count - 1)
+            return bins[index];
+        ReadOnlySpan<int> weights = [1, 4, 6, 4, 1];
+        double total = 0;
+        int weight = 0;
+        for (int offset = -2; offset <= 2; offset++)
+        {
+            int neighbor = index + offset;
+            if (neighbor < 0 || neighbor >= bins.Count)
+                continue;
+            int contribution = weights[offset + 2];
+            total += (double)bins[neighbor] * contribution;
+            weight += contribution;
+        }
+        return total / weight;
+    }
+
+    private static void DrawChannel(DrawingContext context, IReadOnlyList<int> bins, double scale, bool logarithmic, bool smoothing,
         Brush fill, Pen pen, double width, double height)
     {
         var geometry = new StreamGeometry();
@@ -65,7 +94,9 @@ public sealed class RgbHistogramControl : FrameworkElement
             path.BeginFigure(new Point(0, height), isFilled: true, isClosed: true);
             for (int i = 0; i < bins.Count; i++)
             {
-                double count = logarithmic ? Math.Log(1.0 + bins[i]) : bins[i];
+                double count = GetDisplayCount(bins, i, smoothing);
+                if (logarithmic)
+                    count = Math.Log(1.0 + count);
                 path.LineTo(new Point(i * width / 255, height - count / scale * (height - 2)),
                     isStroked: true, isSmoothJoin: false);
             }

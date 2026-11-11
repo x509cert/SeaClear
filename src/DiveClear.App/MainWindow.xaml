@@ -344,13 +344,13 @@
                         <Button Content="Delete (Del)" Click="Delete_Click" Margin="0,0,8,0" Padding="12,6"
                                 ToolTip="Move the original to the Recycle Bin and review the next item"
                                 AutomationProperties.AutomationId="DeleteMedia"/>
-                        <Button Content="Keep as-is (Space)" Click="KeepAsIs_Click" Margin="0,0,8,0" Padding="12,6"
-                                ToolTip="Keep the original unchanged and review the next item"
-                                AutomationProperties.AutomationId="KeepAsIs"/>
-                        <Button Content="Keep corrected (Enter)" Click="KeepCorrected_Click" Padding="12,6"
+                        <Button Content="Save edited (Enter)" Click="KeepCorrected_Click" Margin="0,0,8,0" Padding="12,6"
                                 Background="#4DDCC3" Foreground="#10252B"
-                                ToolTip="Save current corrections in color_corrected, then recycle the original and review the next item"
+                                ToolTip="Save current color corrections, video cuts, and rotation in color_corrected, then move the source to original and review the next item"
                                 AutomationProperties.AutomationId="KeepCorrected"/>
+                        <Button Content="Keep original (Space)" Click="KeepAsIs_Click" Padding="12,6"
+                                ToolTip="Move the unchanged original to color_correction_not_needed without creating an original-folder copy, then review the next item"
+                                AutomationProperties.AutomationId="KeepAsIs"/>
                     </WrapPanel>
                 </StackPanel>
             </Grid>
@@ -411,6 +411,10 @@
                                     IsChecked="{Binding UseLogarithmicScale, ElementName=HistogramChart, Mode=TwoWay}"
                                     AutomationProperties.AutomationId="HistogramLogScale"
                                     ToolTip="Logarithmic pixel counts reveal the distribution when clipping spikes dominate. Uncheck for linear counts. This changes only the graph, not the photo."/>
+                                <CheckBox DockPanel.Dock="Right" Content="Smooth" FontSize="10" Margin="0,0,12,0"
+                                    IsChecked="{Binding UseSmoothing, ElementName=HistogramChart, Mode=TwoWay}"
+                                    AutomationProperties.AutomationId="HistogramSmoothing"
+                                    ToolTip="Smooth neighboring histogram bins to reduce jagged curves. Uncheck to see exact counts. Clipping endpoints stay unchanged. This changes only the graph, not the image or export."/>
                                 <TextBlock Text="PIXEL COUNT" Foreground="#9EB2BE" FontSize="9" VerticalAlignment="Center"/>
                             </DockPanel>
                             <local:RgbHistogramControl x:Name="HistogramChart" Histogram="{Binding VisibleHistogram}" Height="100"
