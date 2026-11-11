@@ -145,14 +145,17 @@ public static class ColorProcessor
         }
     }
 
-    private static void ProcessCore(byte[] source, byte[] destination, int width, int height, CorrectionSettings settings,
-        CancellationToken cancellationToken)
-    {
-        if (settings.Strength == 0 && settings.Warmth == 0 && settings.Tint == 0 && settings.Exposure == 0
+    internal static bool IsNeutral(CorrectionSettings settings)
+        => settings.Strength == 0 && settings.Warmth == 0 && settings.Tint == 0 && settings.Exposure == 0
             && settings.Contrast == 0 && settings.Saturation == 0 && settings.Dehaze == 0
             && settings.RedGain == 1 && settings.GreenGain == 1 && settings.BlueGain == 1
             && settings.RedLuminosity == 0 && settings.GreenLuminosity == 0 && settings.BlueLuminosity == 0
-            && !settings.ProtectHighlights)
+            && !settings.ProtectHighlights;
+
+    private static void ProcessCore(byte[] source, byte[] destination, int width, int height, CorrectionSettings settings,
+        CancellationToken cancellationToken)
+    {
+        if (IsNeutral(settings))
         {
             source.AsSpan().CopyTo(destination);
             cancellationToken.ThrowIfCancellationRequested();
@@ -177,7 +180,13 @@ public static class ColorProcessor
         });
     }
 
-    private static void Validate(byte[] source, int width, int height, CorrectionSettings settings, CancellationToken token)
+    internal static double[] CreateExportConstants(CorrectionSettings settings)
+    {
+        settings.Validate();
+        return new Transform(settings).ExportConstants();
+    }
+
+    internal static void Validate(byte[] source, int width, int height, CorrectionSettings settings, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(settings);
@@ -214,6 +223,16 @@ public static class ColorProcessor
             blueLuminosity = settings.BlueLuminosity;
             protectHighlights = settings.ProtectHighlights;
         }
+
+        // The layout is shared with Shaders\ColorCorrection.hlsl in the app.
+        internal double[] ExportConstants() =>
+        [
+            .. Linear, .. SrgbEncoding.RoundingThresholds,
+            redGain, greenGain, blueGain, exposure, contrast, saturation, haze,
+            redChannel, greenChannel, blueChannel, redLuminosity, greenLuminosity, blueLuminosity,
+            HighlightKnee, HighlightLimit - HighlightKnee, 0.2126, 0.7152, 0.0722, 0.18,
+            0.07, 0.18, 0.22, protectHighlights ? 1 : 0
+        ];
 
         internal void ProcessRow(ReadOnlySpan<byte> source, Span<byte> result, CancellationToken token)
         {

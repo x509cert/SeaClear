@@ -12,7 +12,7 @@ using DiveClear.Core;
 
 namespace DiveClear.Tests;
 
-internal static class Program
+internal static partial class Program
 {
     private static int failures;
     private static int passed;
@@ -82,12 +82,32 @@ internal static class Program
                     RunBufferReuseTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--export-only"))
+                {
+                    RunExportFrameTests();
+                    await RunLosslessExportTests();
+                    await RunVideoTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--lossless-only"))
+                {
+                    await RunLosslessExportTests();
+                    await RunVideoTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--export-benchmark"))
+                {
+                    await RunExportBenchmark();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--core-only"))
                     Console.WriteLine($"CPU: {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}; SIMD128: {System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated}; AVX2: {System.Runtime.Intrinsics.X86.Avx2.IsSupported}");
                 RunCoreTests();
                 if (Environment.GetCommandLineArgs().Contains("--core-only"))
                     return;
                 RunBufferReuseTests();
+                RunExportFrameTests();
+                await RunLosslessExportTests();
                 await RunDiagnosticsTests();
                 RunPhotoTests();
                 await RunAttributionTests();
@@ -3839,15 +3859,13 @@ internal static class Program
             var first = await VideoService.ReadFrameAsync(info, 0, false);
             var expected = PhotoService.Correct(first, settings);
             var actual = await VideoService.ReadFrameAsync(exportedInfo, 0, false);
-            double error = Enumerable.Range(0, actual.Pixels.Length).Where(i => i % 4 != 3)
-                .Average(i => Math.Abs(actual.Pixels[i] - expected.Pixels[i]));
-            Check(error < 12, $"Export does not match the C# correction (mean channel error {error:F2}).");
+            Check(actual.Pixels.SequenceEqual(expected.Pixels), "Lossless export did not exactly match the C# correction.");
             string metadata = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", output]);
             using var json = JsonDocument.Parse(metadata);
             CheckExportComment(json.RootElement.GetProperty("format").GetProperty("tags").GetProperty("comment").GetString(), exportStarted);
             Check(json.RootElement.GetProperty("streams").EnumerateArray().Any(stream =>
-                stream.GetProperty("codec_type").GetString() == "audio" && stream.GetProperty("codec_name").GetString() == "aac"),
-                "Export lost the original audio track.");
+                stream.GetProperty("codec_type").GetString() == "audio" && stream.GetProperty("codec_name").GetString() == "pcm_f32le"),
+                "Export lost or lossily re-encoded the original audio track.");
             Check((await File.ReadAllBytesAsync(source)).SequenceEqual(originalFile), "Video export modified the original.");
             await ThrowsAsync<IOException>(() => VideoService.ExportAsync(info, source, new()));
             await ThrowsAsync<NotSupportedException>(() => VideoService.ExportAsync(info, output + ".avi", new()));

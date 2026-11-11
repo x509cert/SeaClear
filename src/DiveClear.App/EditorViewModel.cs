@@ -52,6 +52,13 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private bool busy;
     private bool rendering;
     private bool disposed;
+    private bool useDirectXExport = true;
+    private bool useHardwareEncoding = true;
+    private string exportDetails = "";
+    private string exportBackend = "";
+    private string exportElapsed = "";
+    private readonly Stopwatch exportClock = new();
+    private DispatcherTimer? exportTimer;
     private CancellationTokenSource? thumbnailCancellation;
     private string metadata = "";
     private string? folderPath;
@@ -79,6 +86,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool CanPrevious => CanOpen && selectedMediaIndex > 0;
     public bool CanNext => CanOpen && selectedMediaIndex < MediaItems.Count - 1;
     public string Metadata => metadata;
+    public bool UseDirectXExport { get => useDirectXExport; set { if (CanOpen) { useDirectXExport = value; Notify(); } } }
+    public bool UseHardwareEncoding { get => useHardwareEncoding; set { if (CanOpen) { useHardwareEncoding = value; Notify(); } } }
+    public string ExportDetails { get => exportDetails; private set { exportDetails = value; Notify(); } }
+    public string ExportBackend { get => exportBackend; private set { exportBackend = value; Notify(); } }
+    public string ExportElapsed { get => exportElapsed; private set { exportElapsed = value; Notify(); } }
     public bool PreviouslyEditedBySeaClear { get; private set; }
     public int RotationDegrees => rotationDegrees;
     public BitmapSource? Preview => ShowOriginal ? originalBitmap : correctedBitmap ?? originalBitmap;
@@ -513,23 +525,24 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
+        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding);
         var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
         IsBusy = true;
         IsExporting = sourceVideo is not null;
-        Status = sourceVideo is null ? "Exporting full-resolution photo..." : "Exporting corrected video... 0%";
+        ExportDetails = "";
+        StartExportTracking(sourceVideo is not null);
+        Status = sourceVideo is null ? "Exporting full-resolution photo..." : "Rendering corrected video... 0%";
         try
         {
             if (sourceVideo is null)
                 await Task.Run(() => PhotoService.Export(source, destination, snapshot, cancellation.Token, rotation));
             else
             {
-                var progress = new Progress<double>(value =>
-                {
-                    if (IsExporting && ReferenceEquals(exportCancellation, cancellation) && !cancellation.IsCancellationRequested)
-                        Status = $"Exporting corrected video... {value:P0}";
-                });
-                await Task.Run(() => VideoService.ExportAsync(sourceVideo, destination, snapshot, progress, cancellation.Token, rotation));
+                var progress = ExportProgress(cancellation);
+                var stage = ExportStage(cancellation);
+                await Task.Run(() => VideoService.ExportAsync(sourceVideo, destination, snapshot, token: cancellation.Token,
+                    rotationDegrees: rotation, options: exportOptions, stage: stage, statusProgress: progress));
             }
             Status = $"Saved {Path.GetFileName(destination)}. Original unchanged.";
         }
@@ -539,10 +552,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         catch (Exception ex) when (IsPhotoError(ex))
         {
-            Status = $"Could not export photo: {ex.Message}";
+            Status = $"Could not export {(sourceVideo is null ? "photo" : "video")}: {ex.Message}";
         }
         finally
         {
+            StopExportTracking();
             exportCancellation = null;
             cancellation.Dispose();
             IsExporting = false;
@@ -557,6 +571,57 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             Status = "Canceling export...";
     }
 
+    private IProgress<string> ExportStage(CancellationTokenSource cancellation) => new Progress<string>(value =>
+    {
+        if (!disposed && ReferenceEquals(exportCancellation, cancellation) && !cancellation.IsCancellationRequested)
+            ExportDetails = value;
+    });
+
+    private void StartExportTracking(bool isVideo)
+    {
+        StopExportTracking();
+        ExportBackend = "";
+        ExportElapsed = "";
+        if (!isVideo)
+            return;
+        ExportBackend = "Detecting HW / SW...";
+        exportClock.Restart();
+        UpdateExportElapsed();
+        exportTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
+            (_, _) => UpdateExportElapsed(), Dispatcher.CurrentDispatcher);
+    }
+
+    private void UpdateExportElapsed()
+    {
+        var elapsed = exportClock.Elapsed;
+        ExportElapsed = $"Elapsed {(long)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+    }
+
+    private void StopExportTracking()
+    {
+        exportTimer?.Stop();
+        exportTimer = null;
+        if (!exportClock.IsRunning)
+            return;
+        exportClock.Stop();
+        UpdateExportElapsed();
+    }
+
+    private IProgress<VideoExportProgress> ExportProgress(CancellationTokenSource cancellation) => new Progress<VideoExportProgress>(value =>
+    {
+        if (disposed || !ReferenceEquals(exportCancellation, cancellation) || cancellation.IsCancellationRequested)
+            return;
+        if (value.Backend is not null)
+            ExportBackend = value.Backend;
+        Status = value.Phase switch
+        {
+            VideoExportPhase.Rendering => $"Rendering corrected video... {value.Fraction ?? 0:P0}",
+            VideoExportPhase.Finalizing => "Finalizing video...",
+            VideoExportPhase.Verifying => "Verifying video...",
+            _ => throw new ArgumentOutOfRangeException(nameof(value))
+        };
+    });
+
     public async Task ReviewAsync(ReviewAction action)
     {
         if (!Enum.IsDefined(action))
@@ -567,6 +632,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
+        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding);
         int index = selectedMediaIndex;
         string? savedPath = null;
         string? movedPath = null;
@@ -579,11 +645,13 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         CancelSeek();
         thumbnailCancellation?.Cancel();
         IsExporting = action == ReviewAction.KeepCorrected;
+        ExportDetails = "";
+        StartExportTracking(action == ReviewAction.KeepCorrected && sourceVideo is not null);
         Status = action switch
         {
             ReviewAction.Delete => "Moving original to the Recycle Bin...",
             ReviewAction.KeepAsIs => "Moving original to color_correction_not_needed...",
-            _ => "Saving full-resolution correction..."
+            _ => sourceVideo is null ? "Saving full-resolution correction..." : "Rendering corrected video... 0%"
         };
         try
         {
@@ -603,12 +671,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                         await Task.Run(() => PhotoService.Export(source, temporary, snapshot, cancellation.Token, rotation));
                     else
                     {
-                        var progress = new Progress<double>(value =>
-                        {
-                            if (!disposed && ReferenceEquals(exportCancellation, cancellation) && !cancellation.IsCancellationRequested)
-                                Status = $"Saving corrected video... {value:P0}";
-                        });
-                        await Task.Run(() => VideoService.ExportAsync(sourceVideo, temporary, snapshot, progress, cancellation.Token, rotation));
+                        var progress = ExportProgress(cancellation);
+                        var stage = ExportStage(cancellation);
+                        await Task.Run(() => VideoService.ExportAsync(sourceVideo, temporary, snapshot, token: cancellation.Token,
+                            rotationDegrees: rotation, options: exportOptions, stage: stage, statusProgress: progress));
                     }
                     cancellation.Token.ThrowIfCancellationRequested();
                     savedPath = MoveToDirectory(temporary, directory, Path.GetFileNameWithoutExtension(source) + extension);
@@ -648,6 +714,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         finally
         {
+            StopExportTracking();
             exportCancellation = null;
             IsExporting = false;
             IsBusy = false;
@@ -1211,6 +1278,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         disposed = true;
+        StopExportTracking();
         correctionBuffer = null;
         histogramPixels = null;
         PausePlayback();

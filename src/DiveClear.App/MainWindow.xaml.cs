@@ -223,7 +223,7 @@ public partial class MainWindow : Window
         {
             Title = Editor.IsVideo ? "Export corrected video" : "Export corrected photo",
             FileName = Path.GetFileNameWithoutExtension(Editor.FileName) + (Editor.IsVideo ? "-seaclear.mp4" : "-seaclear.jpg"),
-            Filter = Editor.IsVideo ? "MP4 video (H.264 / AAC)|*.mp4" : "JPEG photo|*.jpg|PNG photo (lossless)|*.png",
+            Filter = Editor.IsVideo ? "Lossless MP4 video (RGB H.264 / PCM)|*.mp4" : "JPEG photo|*.jpg|PNG photo (lossless)|*.png",
             DefaultExt = Editor.IsVideo ? ".mp4" : ".jpg",
             AddExtension = true,
             OverwritePrompt = true

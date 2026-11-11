@@ -5,6 +5,7 @@
     <InternalsVisibleTo Include="DiveClear.Tests" />
     <Resource Include="Assets\SeaClear.ico" />
     <Resource Include="Assets\SeaClear.png" />
+    <EmbeddedResource Include="Shaders\ColorCorrection.hlsl" LogicalName="SeaClear.ColorCorrection.hlsl" />
   </ItemGroup>
 
   <ItemGroup Condition="Exists('..\..\tools\ffmpeg')">

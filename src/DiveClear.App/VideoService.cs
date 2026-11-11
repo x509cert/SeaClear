@@ -4,6 +4,8 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
+using System.Security.Cryptography;
+using System.IO.Pipes;
 using DiveClear.Core;
 
 namespace DiveClear.App;
@@ -368,7 +370,8 @@ public static class VideoService
     }
 
     public static async Task ExportAsync(VideoInfo video, string destination, CorrectionSettings settings,
-        IProgress<double>? progress = null, CancellationToken token = default, int rotationDegrees = 0)
+        IProgress<double>? progress = null, CancellationToken token = default, int rotationDegrees = 0,
+        VideoExportOptions? options = null, IProgress<string>? stage = null, IProgress<VideoExportProgress>? statusProgress = null)
     {
         token.ThrowIfCancellationRequested();
         video.ValidateTrim();
@@ -383,7 +386,7 @@ public static class VideoService
         string temporary = destination + "." + Guid.NewGuid().ToString("N") + ".mp4";
         try
         {
-            await EncodeAsync(video, temporary, settings, progress, token, rotationDegrees);
+            await EncodeAsync(video, temporary, settings, progress, token, rotationDegrees, options ?? new(), stage, statusProgress);
             token.ThrowIfCancellationRequested();
             File.Move(temporary, destination, overwrite: true);
             progress?.Report(1);
@@ -399,9 +402,80 @@ public static class VideoService
         }
     }
 
-    private static async Task EncodeAsync(VideoInfo video, string destination, CorrectionSettings settings,
-        IProgress<double>? progress, CancellationToken token, int rotationDegrees)
+    private sealed class VideoEncoderException(string message) : IOException(message);
+    private sealed record AudioExport(string Codec, int SampleRate, int Channels, string Layout);
+
+    private sealed class ExportPipe : IDisposable
     {
+        private readonly string name = "SeaClear-export-" + Guid.NewGuid().ToString("N");
+        internal NamedPipeServerStream Stream { get; }
+        internal string Url => @"\\.\pipe\" + name;
+
+        internal ExportPipe(PipeDirection direction)
+        {
+            const int capacity = 1024 * 1024;
+            Stream = new NamedPipeServerStream(name, direction, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
+                direction == PipeDirection.In ? capacity : 0, direction == PipeDirection.Out ? capacity : 0);
+        }
+
+        internal async Task ConnectAsync(Process process, Task<string> errors, bool encoder, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task connected = Stream.WaitForConnectionAsync(waiting.Token);
+            Task exited = process.WaitForExitAsync(waiting.Token);
+            try
+            {
+                if (await Task.WhenAny(connected, exited) == exited && !Stream.IsConnected)
+                {
+                    await exited;
+                    string error = (await errors).Trim();
+                    if (encoder)
+                        throw new VideoEncoderException($"Lossless video encoder did not open its input: {error}");
+                    throw new InvalidDataException($"Video decoder did not open its output: {error}");
+                }
+                await connected;
+            }
+            catch (IOException ex) when (encoder && !token.IsCancellationRequested)
+            {
+                throw new VideoEncoderException($"Lossless video encoder input failed: {ex.Message}");
+            }
+            finally { waiting.Cancel(); }
+        }
+
+        public void Dispose() => Stream.Dispose();
+    }
+
+    private static async Task EncodeAsync(VideoInfo video, string destination, CorrectionSettings settings,
+        IProgress<double>? progress, CancellationToken token, int rotationDegrees, VideoExportOptions options, IProgress<string>? stage,
+        IProgress<VideoExportProgress>? statusProgress)
+    {
+        statusProgress?.Report(new(VideoExportPhase.Rendering, 0));
+        var audio = await ReadAudioExportAsync(video.Path, token);
+        string? audioHash = audio is null ? null : await AudioHashAsync(video.Path, audio, video, token);
+        if (options.UseHardwareEncoding)
+        {
+            try
+            {
+                await EncodeAttemptAsync(video, destination, settings, progress, token, rotationDegrees, options, stage, statusProgress, audio, audioHash, hardware: true);
+                return;
+            }
+            catch (VideoEncoderException ex) when (!token.IsCancellationRequested)
+            {
+                Trace.TraceWarning($"Lossless hardware encoding failed; retrying software lossless: {ex.Message}");
+                stage?.Report("Hardware unavailable or verification failed; retrying software lossless RGB.");
+            }
+        }
+        await EncodeAttemptAsync(video, destination, settings, progress, token, rotationDegrees, options, stage, statusProgress, audio, audioHash, hardware: false);
+    }
+
+    private static async Task EncodeAttemptAsync(VideoInfo video, string destination, CorrectionSettings settings,
+        IProgress<double>? progress, CancellationToken token, int rotationDegrees, VideoExportOptions options, IProgress<string>? stage,
+        IProgress<VideoExportProgress>? statusProgress, AudioExport? audio, string? audioHash, bool hardware)
+    {
+        token.ThrowIfCancellationRequested();
+        statusProgress?.Report(new(VideoExportPhase.Rendering, 0, "Detecting HW / SW..."));
         string rotation = rotationDegrees switch
         {
             90 => "transpose=clock,",
@@ -409,68 +483,207 @@ public static class VideoService
             270 => "transpose=cclock,",
             _ => ""
         };
+        using var decodedPipe = new ExportPipe(PipeDirection.In);
+        using var encodingPipe = new ExportPipe(PipeDirection.Out);
         using var decoder = Start("ffmpeg",
         [
-            "-v", "error", "-nostdin", "-ss", Seconds(video.TrimStartSeconds), "-i", video.Path,
+            "-v", "error", "-nostdin", "-y", "-ss", Seconds(video.TrimStartSeconds), "-i", video.Path,
             "-t", Seconds(video.EditedDurationSeconds), "-map", "0:v:0", "-an", "-sn", "-dn",
             "-vf", $"setpts=PTS-STARTPTS,fps={video.RateText},scale={video.Width}:{video.Height},setsar=1",
-            "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"
+            "-pix_fmt", "bgra", "-f", "rawvideo", decodedPipe.Url
         ]);
         var decodeErrors = decoder.StandardError.ReadToEndAsync();
         using var decoderCancellation = token.Register(() => Stop(decoder));
         try
         {
-            using var encoder = Start("ffmpeg",
+            await decodedPipe.ConnectAsync(decoder, decodeErrors, encoder: false, token);
+            List<string> encoding =
             [
                 "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pixel_format", "bgra",
-                "-video_size", $"{video.Width}x{video.Height}", "-framerate", video.RateText, "-i", "pipe:0",
-                "-ss", Seconds(video.TrimStartSeconds), "-i", video.Path, "-map", "0:v:0", "-map", "1:a:0?", "-map_metadata", "-1",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
-                "-vf", rotation + "pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1",
-                "-c:a", "aac", "-b:a", "192k", "-t", Seconds(video.EditedDurationSeconds),
+                "-video_size", $"{video.Width}x{video.Height}", "-framerate", video.RateText, "-i", encodingPipe.Url,
+                "-ss", Seconds(video.TrimStartSeconds), "-i", video.Path, "-map", "0:v:0", "-map", "1:a:0?", "-map_metadata", "-1"
+            ];
+            encoding.AddRange(hardware
+                ? ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "lossless", "-rc", "constqp", "-qp", "0",
+                    "-rc-lookahead", "0", "-bf", "0", "-profile:v", "high444p", "-pix_fmt", "gbrp"]
+                : ["-c:v", "libx264rgb", "-preset", "fast", "-crf", "0", "-pix_fmt", "bgr0"]);
+            encoding.AddRange(
+            [
+                "-colorspace", "rgb", "-color_range", "pc", "-color_primaries", "bt709", "-color_trc", "iec61966-2-1",
+                "-vf", rotation + "setsar=1",
+                "-c:a", audio?.Codec ?? "pcm_f64le", "-t", Seconds(video.EditedDurationSeconds),
                 "-metadata", $"comment={ExportMetadata.CreateComment()}",
                 "-metadata:s:v:0", "rotate=0", "-movflags", "+faststart", destination
-            ], input: true);
+            ]);
+            using var encoder = Start("ffmpeg", encoding);
             using var encoderCancellation = token.Register(() => Stop(encoder));
             var encodeErrors = encoder.StandardError.ReadToEndAsync();
             try
             {
+                await encodingPipe.ConnectAsync(encoder, encodeErrors, encoder: true, token);
                 byte[] pixels = new byte[checked(video.Width * video.Height * 4)];
                 byte[] corrected = GC.AllocateUninitializedArray<byte>(pixels.Length);
+                using var processor = new ExportFrameProcessor(video.Width, video.Height, settings, options.UseDirectX);
+                using var expected = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 long frames = 0;
-                while (await ReadPixelsAsync(decoder.StandardOutput.BaseStream, pixels, token))
+                string? reportedBackend = null;
+                string backend = "";
+                while (await ReadPixelsAsync(decodedPipe.Stream, pixels, token))
                 {
-                    ColorProcessor.ProcessInto(pixels, corrected, video.Width, video.Height, settings, token);
-                    await encoder.StandardInput.BaseStream.WriteAsync(corrected, token);
+                    processor.ProcessInto(pixels, corrected, token);
+                    if (reportedBackend != processor.Backend)
+                    {
+                        reportedBackend = processor.Backend;
+                        backend = $"Correction: {processor.Backend}; encoding: {(hardware ? "HW (NVIDIA NVENC)" : "SW (software libx264rgb)")}";
+                        stage?.Report($"{backend}; lossless RGB + lossless PCM audio.");
+                    }
+                    expected.AppendData(corrected);
+                    try { await encodingPipe.Stream.WriteAsync(corrected, token); }
+                    catch (IOException ex) when (!token.IsCancellationRequested)
+                    {
+                        throw new VideoEncoderException($"Lossless video encoder stopped accepting frames: {ex.Message}");
+                    }
                     frames++;
-                    progress?.Report(Math.Min(0.99, frames / (video.EditedDurationSeconds * video.FrameRate)));
+                    double fraction = frames / (video.EditedDurationSeconds * video.FrameRate);
+                    progress?.Report(Math.Min(0.99, fraction));
+                    statusProgress?.Report(new(VideoExportPhase.Rendering, Math.Min(1, fraction), backend));
                 }
                 await decoder.WaitForExitAsync(token);
                 CheckExit(decoder, await decodeErrors);
                 if (frames == 0)
                     throw new InvalidDataException("The video did not contain any decodable frames.");
-                encoder.StandardInput.Close();
+                statusProgress?.Report(new(VideoExportPhase.Finalizing, Backend: backend));
+                stage?.Report("Finalizing MP4: finishing encoding and writing seek metadata...");
+                encodingPipe.Dispose();
                 await encoder.WaitForExitAsync(token);
-                CheckExit(encoder, await encodeErrors);
+                string error = await encodeErrors;
+                if (encoder.ExitCode != 0)
+                    throw new VideoEncoderException($"Lossless video encoding failed: {error.Trim()}");
+                statusProgress?.Report(new(VideoExportPhase.Verifying, Backend: backend));
+                stage?.Report("Verifying decoded RGB pixels and PCM audio before saving...");
+                string expectedHash = "SHA256=" + Convert.ToHexString(expected.GetHashAndReset());
+                await VerifyExportAsync(destination, rotationDegrees, expectedHash, audio, audioHash, token);
+                stage?.Report($"{backend}; lossless RGB/PCM; decoded hashes verified.");
             }
             catch (IOException ex) when (!token.IsCancellationRequested && encoder.HasExited && encoder.ExitCode != 0)
             {
-                throw new InvalidDataException($"Video encoding failed: {(await encodeErrors).Trim()}", ex);
+                throw new VideoEncoderException($"Lossless video encoding failed: {(await encodeErrors).Trim()} ({ex.Message})");
             }
             finally { Stop(encoder); }
         }
         finally { Stop(decoder); }
     }
 
-    private static Process Start(string tool, IEnumerable<string> arguments, bool input = false, bool background = false)
+    private static async Task VerifyExportAsync(string path, int rotationDegrees, string expectedHash,
+        AudioExport? audio, string? audioHash, CancellationToken token)
+    {
+        try
+        {
+            string inverse = rotationDegrees switch
+            {
+                90 => "transpose=cclock",
+                180 => "hflip,vflip",
+                270 => "transpose=clock",
+                _ => "null"
+            };
+            string actual = await HashAsync(
+                ["-v", "error", "-nostdin", "-noautorotate", "-i", path, "-map", "0:v:0",
+                    "-an", "-vf", inverse, "-pix_fmt", "bgra", "-fps_mode", "passthrough", "-f", "hash", "-hash", "sha256", "-"], token);
+            if (!actual.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                throw new VideoEncoderException("Decoded RGB pixels did not match the corrected frames. No output was accepted. H.264 cannot preserve video alpha.");
+            if (audio is not null)
+            {
+                var actualAudio = await ReadAudioExportAsync(path, token);
+                if (actualAudio is null || actualAudio.SampleRate != audio.SampleRate || actualAudio.Channels != audio.Channels
+                    || audio.Layout.Length > 0 && actualAudio.Layout != audio.Layout)
+                    throw new VideoEncoderException($"Audio format changed: {audio.SampleRate} Hz, {audio.Channels} channels ({audio.Layout}) -> " +
+                        $"{actualAudio?.SampleRate} Hz, {actualAudio?.Channels} channels ({actualAudio?.Layout}). No output was accepted.");
+                if (!string.Equals(audioHash, await AudioHashAsync(path, audio, null, token), StringComparison.OrdinalIgnoreCase))
+                    throw new VideoEncoderException("Decoded audio did not match the selected source samples. No output was accepted.");
+            }
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new VideoEncoderException($"Lossless output could not be verified: {ex.Message}");
+        }
+    }
+
+    private static async Task<AudioExport?> ReadAudioExportAsync(string path, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var probe = Start("ffprobe",
+            ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_fmt,sample_rate,channels,channel_layout", "-of", "json", "-i", path]);
+        using var cancellation = token.Register(() => Stop(probe));
+        var errors = probe.StandardError.ReadToEndAsync();
+        try
+        {
+            string json = await probe.StandardOutput.ReadToEndAsync(token);
+            await probe.WaitForExitAsync(token);
+            CheckExit(probe, await errors);
+            using var document = JsonDocument.Parse(json);
+            var streams = document.RootElement.GetProperty("streams");
+            if (streams.GetArrayLength() == 0)
+                return null;
+            string format = Text(streams[0], "sample_fmt");
+            string codec = format switch
+            {
+                "flt" or "fltp" => "pcm_f32le",
+                "dbl" or "dblp" => "pcm_f64le",
+                "s64" or "s64p" => throw new NotSupportedException("64-bit integer audio is not supported by this MP4 exporter. It will not be narrowed or converted to floating point."),
+                "s32" or "s32p" => "pcm_s32le",
+                "u8" or "u8p" or "s16" or "s16p" => "pcm_s16le",
+                _ => throw new NotSupportedException($"Cannot preserve audio sample format '{format}' losslessly.")
+            };
+            if (!int.TryParse(Text(streams[0], "sample_rate"), out int rate) || rate <= 0
+                || !int.TryParse(Text(streams[0], "channels"), out int channels) || channels <= 0)
+                throw new InvalidDataException("The audio sample rate or channel count is missing.");
+            string layout = Text(streams[0], "channel_layout");
+            if (layout.Length == 0 && channels <= 2)
+                layout = channels == 1 ? "mono" : "stereo";
+            return new AudioExport(codec, rate, channels, layout);
+        }
+        finally { Stop(probe); }
+    }
+
+    private static Task<string> AudioHashAsync(string path, AudioExport audio, VideoInfo? trim, CancellationToken token)
+    {
+        List<string> arguments = ["-v", "error", "-nostdin"];
+        if (trim is not null)
+            arguments.AddRange(["-ss", Seconds(trim.TrimStartSeconds)]);
+        arguments.AddRange(["-i", path, "-map", "0:a:0", "-vn"]);
+        if (trim is not null)
+            arguments.AddRange(["-t", Seconds(trim.EditedDurationSeconds)]);
+        arguments.AddRange(["-c:a", audio.Codec, "-f", "hash", "-hash", "sha256", "-"]);
+        return HashAsync(arguments, token);
+    }
+
+    private static async Task<string> HashAsync(IEnumerable<string> arguments, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var process = Start("ffmpeg", arguments);
+        using var cancellation = token.Register(() => Stop(process));
+        var errors = process.StandardError.ReadToEndAsync();
+        try
+        {
+            string hash = await process.StandardOutput.ReadToEndAsync(token);
+            await process.WaitForExitAsync(token);
+            CheckExit(process, await errors);
+            hash = hash.Trim();
+            if (!hash.StartsWith("SHA256=", StringComparison.Ordinal) || hash.Length != 71)
+                throw new InvalidDataException("The video tool did not return a verification hash.");
+            return hash;
+        }
+        finally { Stop(process); }
+    }
+
+    private static Process Start(string tool, IEnumerable<string> arguments, bool background = false)
     {
         var start = new ProcessStartInfo(FindTool(tool))
         {
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = input
+            RedirectStandardError = true
         };
         foreach (string argument in arguments)
             start.ArgumentList.Add(argument);

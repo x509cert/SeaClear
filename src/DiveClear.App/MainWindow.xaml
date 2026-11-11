@@ -517,6 +517,16 @@
                                 ToolTip="Adjust tonal separation around the midtones."/>
                             <local:AdjustmentControl Label="Haze reduction (%)" CompactLabel="Haze reduction (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Dehaze}" Maximum="50"
                                 ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
+                            <TextBlock Text="VIDEO EXPORT" Style="{StaticResource SectionTitle}"/>
+                            <CheckBox Content="DirectX FP64 correction" IsChecked="{Binding UseDirectXExport}" FontSize="11" Margin="0,2"
+                                      AutomationProperties.AutomationId="DirectXExport"
+                                      ToolTip="Use a compatible GPU for large video frames. Strict double precision; first frame checked against CPU. Falls back to CPU without changing pixels. Preview and photo export remain CPU-based."/>
+                            <CheckBox Content="Lossless NVIDIA encoding" IsChecked="{Binding UseHardwareEncoding}" FontSize="11" Margin="0,2"
+                                      AutomationProperties.AutomationId="HardwareExport"
+                                      ToolTip="Prefer NVIDIA NVENC lossless RGB 4:4:4. Unavailable or failed hardware retries software lossless, never a lossy encoder. Turning this off selects software lossless."/>
+                            <TextBlock Text="Lossless RGB + PCM audio. Larger files; limited player compatibility. Decoded output verified before saving."
+                                       FontSize="11" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            <TextBlock Text="{Binding ExportDetails}" FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,6,0,0"/>
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
@@ -613,8 +623,20 @@
             </DockPanel>
         </Border>
         <Border Grid.Row="3" Background="#14212A" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="26,0">
-            <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="#9EB2BE" FontSize="12"
-                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" AutomationProperties.AutomationId="Status"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="#9EB2BE" FontSize="12"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" AutomationProperties.AutomationId="Status"/>
+                <TextBlock Grid.Column="1" Text="{Binding ExportBackend}" VerticalAlignment="Center" Foreground="#4DDCC3"
+                           FontSize="11" Margin="12,0,0,0" MaxWidth="450" TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding ExportBackend}" AutomationProperties.AutomationId="ExportBackend"/>
+                <TextBlock Grid.Column="2" Text="{Binding ExportElapsed}" VerticalAlignment="Center" Foreground="#9EB2BE"
+                           FontSize="12" Margin="12,0,0,0" AutomationProperties.AutomationId="ExportElapsed"/>
+            </Grid>
         </Border>
     </Grid>
 </Window>

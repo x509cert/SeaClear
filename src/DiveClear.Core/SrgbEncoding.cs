@@ -5,6 +5,8 @@ internal static class SrgbEncoding
     private const int TableSize = 4096;
     private static readonly double[] Thresholds = CreateThresholds();
     private static readonly byte[] Table = CreateTable();
+    internal static ReadOnlySpan<double> RoundingThresholds => Thresholds;
+    internal static ReadOnlySpan<byte> LookupTable => Table;
 
     internal static byte Encode(double value)
     {

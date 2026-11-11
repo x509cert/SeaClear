@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="DiveClear.Tests" />
+    <InternalsVisibleTo Include="SeaClear" />
   </ItemGroup>
 
 </Project>
