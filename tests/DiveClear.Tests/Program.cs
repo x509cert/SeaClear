@@ -42,6 +42,36 @@ internal static class Program
                     await RunPlaybackBenchmark();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--playback-investigation"))
+                {
+                    if (Environment.GetCommandLineArgs().Contains("--expanded-worker-pool"))
+                    {
+                        ThreadPool.GetMinThreads(out int workers, out int completionPorts);
+                        ThreadPool.SetMinThreads(Math.Max(32, workers), completionPorts);
+                    }
+                    await RunPlaybackInvestigation();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--folder-playback-only"))
+                {
+                    await RunFolderPlaybackTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--video-trim-only"))
+                {
+                    await RunVideoTrimTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--attribution-only"))
+                {
+                    await RunAttributionTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--playback-stall-only"))
+                {
+                    await RunPlaybackStallTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--diagnostics-only"))
                 {
                     await RunDiagnosticsTests();
@@ -60,11 +90,15 @@ internal static class Program
                 RunBufferReuseTests();
                 await RunDiagnosticsTests();
                 RunPhotoTests();
+                await RunAttributionTests();
                 await RunVideoTests();
+                await RunVideoTrimTests();
+                await RunPlaybackStallTests();
                 await RunPresentationTests();
                 await RunPanelTests();
                 await RunEditorTests();
                 await RunFolderTests();
+                await RunFolderPlaybackTests();
                 await RunReviewTests();
             }
             catch (Exception ex)
@@ -84,6 +118,45 @@ internal static class Program
 
     private static async Task RunDiagnosticsTests()
     {
+        Test("Playback diagnostics bound slow history and exclude paused time and superseded playback", () =>
+        {
+            var diagnostics = new PlaybackDiagnostics();
+            int run = diagnostics.Start(100);
+            for (int i = 0; i < 40; i++)
+                diagnostics.Add(run, (i + 1) * Stopwatch.Frequency, new PlaybackTiming { SourceSeconds = i, Bindings = 200 + i });
+            Check(diagnostics.Frames == 40 && diagnostics.SlowFrames == 40
+                && diagnostics.RecentSlowFrames.Count == 10
+                && diagnostics.RecentSlowFrames.First().SourceSeconds == 30
+                && diagnostics.RecentSlowFrames.Last().SourceSeconds == 39
+                && diagnostics.Maximum.Bindings == 239,
+                "Playback timings did not retain the most recent slow observations and overall maxima.");
+            diagnostics.Stop(run);
+            int resumed = diagnostics.Start(100);
+            diagnostics.Stop(run);
+            diagnostics.Add(run, 99 * Stopwatch.Frequency, new PlaybackTiming { Bindings = 5000 });
+            diagnostics.Add(resumed, 100 * Stopwatch.Frequency, new PlaybackTiming());
+            Check(diagnostics.Frames == 41 && diagnostics.SlowFrames == 40 && diagnostics.Maximum.FrameGap == 1000,
+                "Paused time or an old playback continuation polluted the measurements.");
+            diagnostics.Reset();
+            diagnostics.Add(resumed, 101 * Stopwatch.Frequency, new PlaybackTiming { Bindings = 5000 });
+            Check(diagnostics.Frames == 0 && diagnostics.RecentSlowFrames.Count == 0 && diagnostics.Maximum == default,
+                "Opening new media retained old playback timings.");
+        });
+        await TestAsync("Decoded-frame readiness is timestamped independently of a blocked UI continuation", async () =>
+        {
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var observation = PlaybackDiagnostics.ObserveAsync(new ValueTask<bool>(completion.Task));
+            var work = Task.Run(async () =>
+            {
+                await Task.Delay(50).ConfigureAwait(false);
+                completion.SetResult(true);
+            });
+            Thread.Sleep(400);
+            var (value, readyAt) = await observation;
+            Check(value && PlaybackDiagnostics.Milliseconds(readyAt, Stopwatch.GetTimestamp()) >= 200,
+                "The decoded-frame completion timestamp incorrectly included the blocked UI continuation.");
+            await work;
+        });
         await TestAsync("Access-denied process cleanup cannot escape a cancellation callback", async () =>
         {
             var start = new ProcessStartInfo(Environment.ProcessPath!)
@@ -230,7 +303,8 @@ internal static class Program
                     "Diagnostics graphs are not sharing the initial sample.");
                 Check(text.IsReadOnly && !text.IsUndoEnabled && text.Text.Contains("PROCESS MEMORY")
                     && text.Text.Contains("Managed heap estimate") && text.Text.Contains("MEMORY PRESSURE")
-                    && text.Text.Contains("Collections Gen 0/1/2") && text.Text.Contains("Total GC pause"),
+                    && text.Text.Contains("Collections Gen 0/1/2") && text.Text.Contains("Total GC pause")
+                    && text.Text.Contains("PLAYBACK STAGE TIMINGS"),
                     "The diagnostics panel is missing memory, pressure, or GC counters.");
                 string first = text.Text;
                 text.Select(0, 7);
@@ -844,6 +918,7 @@ internal static class Program
                     initialGen2 = GC.CollectionCount(2);
                     initialPause = GC.GetTotalPauseDuration();
                 }
+
                 playbackWidth = editor.OriginalPreview!.PixelWidth;
                 playbackHeight = editor.OriginalPreview.PixelHeight;
                 frames++;
@@ -866,6 +941,71 @@ internal static class Program
             + $" {editor.OriginalPreview!.PixelWidth}x{editor.OriginalPreview.PixelHeight}");
         Console.WriteLine($"PLAYBACK GC: {allocated / 1048576.0 / clock.Elapsed.TotalSeconds:F2} MiB/s allocated;"
             + $" {gen2} Gen 2 collections; {pauses.TotalMilliseconds:F1} ms GC pause");
+    }
+
+    private static async Task RunPlaybackInvestigation()
+    {
+        ThreadPool.GetMinThreads(out int minimumWorkers, out _);
+        Console.WriteLine($"PLAYBACK INVESTIGATION: {Environment.ProcessorCount} logical processors;"
+            + $" WPF render tier {RenderCapability.Tier >> 16}; minimum worker threads {minimumWorkers};"
+            + " generated local media; no injected stalls.");
+        foreach (var (codec, size, rate) in new[] { ("libx264", "1920x1080", 60), ("libx265", "3840x2160", 30) })
+            await TestAsync($"Investigate {codec} {size}/{rate} with thumbnails, split view, parade and histogram", async () =>
+            {
+                string folder = Path.Combine(TemporaryDirectory, "investigate-" + codec);
+                Directory.CreateDirectory(folder);
+                string source = Path.Combine(folder, "00-video.mp4");
+                var arguments = new List<string>
+                {
+                    "-v", "error", "-f", "lavfi", "-i", $"testsrc2=size={size}:rate={rate}:duration=4",
+                    "-c:v", codec, "-preset", "veryfast", "-threads", "4", "-pix_fmt", "yuv420p"
+                };
+                if (codec == "libx265")
+                    arguments.AddRange(["-x265-params", "pools=4:frame-threads=2:log-level=error:keyint=60"]);
+                arguments.Add(source);
+                await RunVideoToolAsync("ffmpeg", arguments);
+                for (int i = 1; i < 12; i++)
+                    File.Copy(source, Path.Combine(folder, $"{i:00}-video.mp4"));
+                var window = new MainWindow { WindowState = WindowState.Maximized };
+                var editor = window.Editor;
+                var gaps = new List<double>();
+                long previous = 0;
+                void ObserveFrame(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+                {
+                    if (args.PropertyName != nameof(EditorViewModel.FramePosition) || !editor.IsPlaying)
+                        return;
+                    long now = Stopwatch.GetTimestamp();
+                    if (previous != 0)
+                        gaps.Add(PlaybackDiagnostics.Milliseconds(previous, now));
+                    previous = now;
+                }
+                window.Show();
+                editor.PropertyChanged += ObserveFrame;
+                try
+                {
+                    await editor.OpenFolderAsync(folder);
+                    for (int scope = 0; scope < 2; scope++)
+                    {
+                        editor.ScopeIndex = scope;
+                        gaps.Clear();
+                        previous = 0;
+                        var clock = Stopwatch.StartNew();
+                        await Task.Delay(6000);
+                        Check(editor.IsPlaying && gaps.Count >= 30, "The representative playback workload failed to keep playing.");
+                        double p95 = gaps.Order().ElementAt((int)((gaps.Count - 1) * 0.95));
+                        Console.WriteLine($"{codec} {size}/{rate}, {(scope == 0 ? "parade" : "histogram")}:"
+                            + $" {gaps.Count + 1} frames / {clock.Elapsed.TotalSeconds:F2}s;"
+                            + $" p95 {p95:F1} ms; max {gaps.Max():F1} ms; thumbnails complete {editor.ThumbnailsLoaded.IsCompleted}");
+                        Console.WriteLine(editor.PlaybackDiagnostics.Describe());
+                    }
+                }
+                finally
+                {
+                    editor.PropertyChanged -= ObserveFrame;
+                    window.Close();
+                    await editor.ThumbnailsLoaded;
+                }
+            });
     }
 
     private static Task<double> MeasureFramePipeline(PhotoFrame frame, bool scalar = false, bool reuse = false) => Task.Run(() =>
@@ -1020,7 +1160,9 @@ internal static class Program
             byte[] originalFile = File.ReadAllBytes(source);
             var frame = PhotoService.Load(source, preview: false);
             string output = Path.Combine(TemporaryDirectory, "corrected.png");
+            DateTime exportStarted = DateTime.UtcNow;
             PhotoService.Export(source, output, CorrectionSettings.Neutral);
+            CheckPhotoAttribution(output, exportStarted);
             var exported = PhotoService.Load(output, preview: false);
             Check(frame.Pixels.SequenceEqual(exported.Pixels), "Lossless neutral export changed pixels.");
             Check(File.ReadAllBytes(source).SequenceEqual(originalFile), "Original file changed.");
@@ -1035,7 +1177,9 @@ internal static class Program
         {
             string source = Path.Combine(TemporaryDirectory, "source.png");
             string output = Path.Combine(TemporaryDirectory, "corrected.jpg");
+            DateTime exportStarted = DateTime.UtcNow;
             PhotoService.Export(source, output, new());
+            CheckPhotoAttribution(output, exportStarted);
             var frame = PhotoService.Load(output, preview: false);
             Check(frame.Width == 240 && frame.Height == 160, "JPEG export resized the photo.");
             var original = PhotoService.Load(source, preview: false);
@@ -2239,6 +2383,564 @@ internal static class Program
         }
     }
 
+    private static async Task RunPlaybackStallTests()
+    {
+        string source = Path.Combine(TemporaryDirectory, "playback-stall.mp4");
+        await RunVideoToolAsync("ffmpeg",
+        [
+            "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=10:duration=3",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", source
+        ]);
+        foreach (var (trimmed, atEnd) in new[] { (false, false), (false, true), (true, true) })
+            await TestAsync($"{(trimmed ? "Trimmed" : "Full")} playback resumes with the next frame after a long UI stall {(atEnd ? "at the loop boundary" : "mid-clip")}", async () =>
+            {
+                var window = new MainWindow();
+                var editor = window.Editor;
+                bool stalled = false;
+                double stallAt = 0.8;
+                var resumed = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void ObserveFrame(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+                {
+                    if (args.PropertyName != nameof(EditorViewModel.FramePosition) || !editor.IsPlaying)
+                        return;
+                    if (!stalled && Math.Abs(editor.FramePosition - stallAt) < 0.000001)
+                    {
+                        stalled = true;
+                        Thread.Sleep(1400);
+                    }
+                    else if (stalled)
+                        resumed.TrySetResult(editor.FramePosition);
+                }
+                window.Show();
+                try
+                {
+                    await editor.LoadAsync(source);
+                    editor.PausePlayback();
+                    await WaitForPreview(editor);
+                    if (trimmed)
+                    {
+                        editor.CutVideoAt(0.4, true);
+                        await WaitForPreview(editor);
+                        editor.CutVideoAt(2.6, false);
+                        await WaitForPreview(editor);
+                    }
+                    if (atEnd)
+                        stallAt = editor.VideoMaximum;
+                    editor.VideoPosition = stallAt - 0.2;
+                    await WaitForPreview(editor);
+                    editor.PropertyChanged += ObserveFrame;
+                    editor.StartPlayback();
+                    double firstAfterStall = await resumed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    double expected = atEnd ? editor.VideoMinimum : stallAt + editor.VideoFrameStep;
+                    Check(Math.Abs(firstAfterStall - expected) < 0.000001,
+                        $"Playback jumped to {firstAfterStall:F3}s after the stall instead of showing the next frame at {expected:F3}s.");
+                    Check(editor.PlaybackDiagnostics.RecentSlowFrames.Any(timing => timing.Bindings >= 1300
+                        && timing.DecodedFrameWait < 500 && timing.LargestStage.Stage == "UI updates/bindings"),
+                        "The deliberately blocked UI callback was misattributed to decoder readiness or another playback stage.");
+                }
+                finally
+                {
+                    editor.PropertyChanged -= ObserveFrame;
+                    window.Close();
+                }
+            });
+        await TestAsync("Read-ahead playback propagates decoder errors, validates buffers, and cancels during startup", async () =>
+        {
+            var info = await VideoService.ProbeAsync(source);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await ThrowsAsync<ArgumentException>(async () =>
+            {
+                await foreach (var _ in VideoService.ReadPlaybackBufferedAsync(info, 0, () => new byte[4], timeout.Token, loop: true)) { }
+            });
+            byte[] pixels = new byte[128 * 72 * 4];
+            await ThrowsAsync<InvalidDataException>(async () =>
+            {
+                await foreach (var _ in VideoService.ReadPlaybackBufferedAsync(info with { Path = source + ".missing" },
+                    0, () => pixels, timeout.Token, loop: true)) { }
+            });
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            await ThrowsAsync<OperationCanceledException>(async () =>
+            {
+                await foreach (var _ in VideoService.ReadPlaybackBufferedAsync(info, 0, () => pixels, cancellation.Token, loop: true)) { }
+            });
+        });
+    }
+
+    private static async Task RunVideoTrimTests()
+    {
+        await TestAsync("Right-clicking the timeline thumb cuts at its source time, not its local pixel position", async () =>
+        {
+            string timelineSource = Path.Combine(TemporaryDirectory, "timeline-cut-coordinates.mp4");
+            await RunVideoToolAsync("ffmpeg",
+            [
+                "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=60000/1001:duration=16",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", timelineSource
+            ]);
+            byte[] originalBytes = await File.ReadAllBytesAsync(timelineSource);
+            var window = new MainWindow();
+            var editor = window.Editor;
+            window.Show();
+            try
+            {
+                await editor.LoadAsync(timelineSource);
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                editor.VideoPosition = 13;
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                var timeline = (Slider)window.FindName("VideoTimeline");
+                var track = (System.Windows.Controls.Primitives.Track)timeline.Template.FindName("PART_Track", timeline);
+                var constructor = typeof(ContextMenuEventArgs).GetConstructors(
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Single(candidate => candidate.GetParameters().Length == 4);
+                void RaiseOpening(UIElement origin, Point point)
+                {
+                    // WPF supplies context-menu coordinates relative to the original hit-tested element.
+                    var args = (ContextMenuEventArgs)constructor.Invoke([origin, true, point.X, point.Y]);
+                    origin.RaiseEvent(args);
+                }
+                Point thumbCenter = new(track.Thumb.ActualWidth / 2, track.Thumb.ActualHeight / 2);
+                var thumbChild = FindVisuals<FrameworkElement>(track.Thumb).Last();
+                foreach (UIElement origin in new UIElement[] { timeline, track, track.Thumb, thumbChild })
+                {
+                    RaiseOpening(origin, track.Thumb.TranslatePoint(thumbCenter, origin));
+                    string header = ((MenuItem)window.FindName("VideoCutPoint")).Header.ToString()!;
+                    Check(header.Contains("00:00:12.996"),
+                        $"A menu opened from {origin.GetType().Name} mapped 13 seconds to '{header}'.");
+                }
+                ((MenuItem)window.FindName("CutVideoRight")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await WaitForPreview(editor);
+                Check(editor.VideoDuration is > 12.98 and < 13.02,
+                    $"Cutting right at 13 seconds retained {editor.VideoDuration:F3}s instead of about 13s.");
+                string output = Path.Combine(TemporaryDirectory, "timeline-cut-export.mp4");
+                await editor.ExportAsync(output);
+                Check((await VideoService.ProbeAsync(output)).DurationSeconds is > 12.95 and < 13.05,
+                    "The exported edited video did not retain the correctly positioned cut.");
+                editor.RestoreVideoCuts();
+                await WaitForPreview(editor);
+                editor.VideoPosition = 13;
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                RaiseOpening(track.Thumb, thumbCenter);
+                ((MenuItem)window.FindName("CutVideoLeft")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await WaitForPreview(editor);
+                Check(editor.VideoMinimum is > 12.98 and < 13.02 && editor.VideoDuration is > 2.98 and < 3.05,
+                    "Cutting left from the thumb did not retain the final three seconds.");
+                editor.RestoreVideoCuts();
+                await WaitForPreview(editor);
+                editor.VideoPosition = 7;
+                await WaitForPreview(editor);
+                RaiseOpening(timeline, new Point(-1, -1));
+                Check(((MenuItem)window.FindName("VideoCutPoint")).Header.ToString()!.Contains("00:00:07.007"),
+                    "Keyboard context-menu opening stopped using the playhead.");
+                Check((await File.ReadAllBytesAsync(timelineSource)).SequenceEqual(originalBytes),
+                    "A timeline cut or export changed the original video.");
+            }
+            finally { window.Close(); }
+        });
+        string source = Path.Combine(TemporaryDirectory, "video cuts.mp4");
+        await RunVideoToolAsync("ffmpeg",
+        [
+            "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=5:duration=2",
+            "-f", "lavfi", "-i", "aevalsrc=sin(2*PI*if(lt(t\\,1)\\,440\\,880)*t):s=48000:d=2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", source
+        ]);
+        byte[] sourceBytes = await File.ReadAllBytesAsync(source);
+        var info = await VideoService.ProbeAsync(source);
+        var trimmed = info with { TrimStartSeconds = 1, TrimEndSeconds = 1.8 };
+        await TestAsync("Edited video export trims frames and matching audio without modifying the source", async () =>
+        {
+            string output = Path.Combine(TemporaryDirectory, "trimmed-export.mp4");
+            var settings = CorrectionSettings.Neutral with { Warmth = 0.3 };
+            await VideoService.ExportAsync(trimmed, output, settings, rotationDegrees: 90);
+            var exported = await VideoService.ProbeAsync(output);
+            Check(exported.Width == 48 && exported.Height == 64 && Math.Abs(exported.DurationSeconds - 0.8) < 0.05,
+                "The trimmed export retained discarded frames, lost rotation, or changed the retained duration.");
+            var expected = PhotoService.Correct(await VideoService.ReadFrameAsync(info, 1, false), settings).ToBitmap(90);
+            var actual = await VideoService.ReadFrameAsync(exported, 0, false);
+            byte[] expectedPixels = ReadPixels(expected);
+            double error = Enumerable.Range(0, actual.Pixels.Length).Where(i => i % 4 != 3)
+                .Average(i => Math.Abs(actual.Pixels[i] - expectedPixels[i]));
+            Check(error < 12, $"Trimmed export did not start at the cut frame with the current corrections ({error:F2}).");
+            string audio = Path.Combine(TemporaryDirectory, "trimmed-audio.raw");
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-i", output, "-map", "0:a:0", "-t", "0.4", "-ac", "1", "-ar", "8000", "-f", "s16le", audio]);
+            byte[] samples = await File.ReadAllBytesAsync(audio);
+            int crossings = 0;
+            for (int i = 2; i < samples.Length; i += 2)
+                if ((BitConverter.ToInt16(samples, i) >= 0) != (BitConverter.ToInt16(samples, i - 2) >= 0))
+                    crossings++;
+            double frequency = crossings * 8000.0 / samples.Length;
+            Check(frequency is > 800 and < 950, $"The audio was not cut at the matching source time ({frequency:F1} Hz).");
+            Check((await File.ReadAllBytesAsync(source)).SequenceEqual(sourceBytes), "Trimming overwrote the source video.");
+            await ThrowsAsync<IOException>(() => VideoService.ExportAsync(trimmed, source, settings));
+            foreach (var invalid in new[]
+            {
+                info with { TrimStartSeconds = -1 }, info with { TrimEndSeconds = 3 },
+                info with { TrimStartSeconds = 1, TrimEndSeconds = 1 },
+                info with { TrimEndSeconds = double.NaN }
+            })
+                await ThrowsAsync<ArgumentOutOfRangeException>(() => VideoService.ExportAsync(invalid, output, settings));
+        });
+        await TestAsync("Trimmed playback loops only retained frames, protects buffers, and cancels prefetched decoding", async () =>
+        {
+            var expected = new List<byte[]>();
+            await foreach (var (frame, position) in VideoService.ReadPlaybackAsync(trimmed, 1))
+            {
+                Check(position >= 1 && position < 1.8, "Trimmed decoding emitted a discarded timestamp.");
+                expected.Add(frame.Pixels);
+            }
+            Check(expected.Count == 4, "Trimmed decoding emitted the wrong number of frames.");
+            byte[] first = new byte[64 * 48 * 4], second = new byte[first.Length];
+            byte[]? retained = null, snapshot = null;
+            int count = 0;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await foreach (var (frame, position) in VideoService.ReadPlaybackBufferedAsync(
+                trimmed, 1.2, () => ReferenceEquals(retained, first) ? second : first, timeout.Token, loop: true))
+            {
+                Check(retained is null || retained.SequenceEqual(snapshot!),
+                    "Prefetching the next trimmed loop overwrote a displayed frame.");
+                int index = (count + 1) % expected.Count;
+                Check(frame.Pixels.SequenceEqual(expected[index]) && Math.Abs(position - (1 + index * 0.2)) < 0.000001,
+                    $"A trimmed loop emitted discarded or misordered frames at index {count}.");
+                retained = frame.Pixels;
+                snapshot = (byte[])retained.Clone();
+                if (++count == 11)
+                    break;
+            }
+            Check(count == 11, "Trimmed playback stopped instead of looping.");
+            using var cancellation = new CancellationTokenSource();
+            await ThrowsAsync<OperationCanceledException>(async () =>
+            {
+                await foreach (var _ in VideoService.ReadPlaybackBufferedAsync(trimmed, 1, () => first, cancellation.Token, loop: true))
+                    cancellation.Cancel();
+            });
+        });
+        await TestAsync("Trimmed silent exports, canceled exports, and corrected review preserve the expected files", async () =>
+        {
+            string silent = Path.Combine(TemporaryDirectory, "silent-trim-source.mp4");
+            await RunVideoToolAsync("ffmpeg", ["-v", "error", "-i", source, "-c:v", "copy", "-an", silent]);
+            var silentInfo = await VideoService.ProbeAsync(silent);
+            string output = Path.Combine(TemporaryDirectory, "silent-trim-export.mp4");
+            await VideoService.ExportAsync(silentInfo with { TrimStartSeconds = 0.4, TrimEndSeconds = 1.4 }, output, CorrectionSettings.Neutral);
+            Check(Math.Abs((await VideoService.ProbeAsync(output)).DurationSeconds - 1) < 0.05, "Cutting a silent video lost its retained range.");
+            using var metadata = JsonDocument.Parse(await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", output]));
+            Check(metadata.RootElement.GetProperty("streams").EnumerateArray().All(stream => stream.GetProperty("codec_type").GetString() != "audio"),
+                "A silent trimmed export gained an audio stream.");
+            using var cancellation = new CancellationTokenSource();
+            string canceled = Path.Combine(TemporaryDirectory, "canceled-trim.mp4");
+            await ThrowsAsync<OperationCanceledException>(() => VideoService.ExportAsync(trimmed, canceled, CorrectionSettings.Neutral,
+                new InlineProgress(_ => cancellation.Cancel()), cancellation.Token));
+            Check(!File.Exists(canceled) && Directory.GetFiles(TemporaryDirectory, "canceled-trim.mp4.*.mp4").Length == 0,
+                "Canceling a trimmed export left partial output.");
+            bool recycled = false;
+            using var editor = new EditorViewModel(path =>
+            {
+                Check(path == source && File.ReadAllBytes(path).SequenceEqual(sourceBytes),
+                    "Corrected review passed changed source bytes to the explicit recycle action.");
+                recycled = true;
+                return Task.CompletedTask;
+            });
+            await editor.LoadAsync(source);
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            editor.CutVideoAt(1, true);
+            await WaitForPreview(editor);
+            editor.CutVideoAt(1.8, false);
+            await WaitForPreview(editor);
+            DateTime reviewStarted = DateTime.UtcNow;
+            await editor.ReviewAsync(ReviewAction.KeepCorrected);
+            string reviewed = Path.Combine(TemporaryDirectory, "color_corrected", "video cuts.mp4");
+            Check(recycled && Math.Abs((await VideoService.ProbeAsync(reviewed)).DurationSeconds - 0.8) < 0.05,
+                "Corrected review ignored the cut range or lost its existing explicit recycle behavior.");
+            using var attribution = JsonDocument.Parse(await RunVideoToolAsync("ffprobe",
+                ["-v", "error", "-show_entries", "format_tags=comment", "-of", "json", reviewed]));
+            CheckExportComment(attribution.RootElement.GetProperty("format").GetProperty("tags").GetProperty("comment").GetString(), reviewStarted);
+            string reviewedAudio = Path.Combine(TemporaryDirectory, "reviewed-clip-audio.raw");
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-i", reviewed, "-map", "0:a:0", "-t", "0.4", "-ac", "1", "-ar", "8000", "-f", "s16le", reviewedAudio]);
+            byte[] samples = await File.ReadAllBytesAsync(reviewedAudio);
+            int crossings = 0;
+            for (int i = 2; i < samples.Length; i += 2)
+                if ((BitConverter.ToInt16(samples, i) >= 0) != (BitConverter.ToInt16(samples, i - 2) >= 0))
+                    crossings++;
+            double frequency = crossings * 8000.0 / samples.Length;
+            Check(frequency is > 800 and < 950, "Keep corrected retained audio from the discarded beginning of the source.");
+        });
+        await TestAsync("Full-source timeline seeks outside the clip restart playback while in-range seeks stay paused", async () =>
+        {
+            var window = new MainWindow();
+            var editor = window.Editor;
+            window.Show();
+            try
+            {
+                await editor.LoadAsync(source);
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                editor.CutVideoAt(0.4, true);
+                await WaitForPreview(editor);
+                editor.CutVideoAt(1.6, false);
+                await WaitForPreview(editor);
+                var timeline = (Slider)window.FindName("VideoTimeline");
+                foreach (var (outside, initialPosition, playing) in new[] { (0.0, 1.0, false), (1.8, 0.4, false), (0.0, 1.0, true) })
+                {
+                    editor.VideoPosition = initialPosition;
+                    await WaitForPreview(editor);
+                    if (playing)
+                    {
+                        editor.StartPlayback();
+                        await WaitForPlaybackFrame(editor, initialPosition);
+                    }
+                    var firstFrame = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void ObserveFrame(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+                    {
+                        if (args.PropertyName == nameof(EditorViewModel.FramePosition) && editor.IsPlaying)
+                            firstFrame.TrySetResult(editor.FramePosition);
+                    }
+                    editor.PropertyChanged += ObserveFrame;
+                    try
+                    {
+                        timeline.SetCurrentValue(Slider.ValueProperty, outside);
+                        double position = await firstFrame.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Check(Math.Abs(position - 0.4) < 0.000001 && Math.Abs(timeline.Value - 0.4) < 0.000001,
+                            "An excluded timeline position did not snap both playback and the thumb to the clip start.");
+                    }
+                    finally
+                    {
+                        editor.PropertyChanged -= ObserveFrame;
+                        editor.PausePlayback();
+                        await WaitForPreview(editor);
+                    }
+                }
+                timeline.SetCurrentValue(Slider.ValueProperty, 1.0);
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - 1) < 0.000001
+                    && editor.VideoTimeLabel == "00:00:01.000 / 00:00:02.000",
+                    "In-range seeking restarted paused playback or displayed clip-relative source timestamps.");
+                timeline.SetCurrentValue(Slider.ValueProperty, 1.6);
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - 1.4) < 0.000001,
+                    "Clicking the clip's end marker restarted playback instead of selecting its last frame.");
+            }
+            finally { window.Close(); }
+        });
+        await TestAsync("Cursor cuts trim only the edited video, retain one frame safely, and can be restored", async () =>
+        {
+            var window = new MainWindow();
+            var editor = window.Editor;
+            window.Show();
+            try
+            {
+                await editor.LoadAsync(source);
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                editor.Warmth = 30;
+                editor.VideoPosition = 1;
+                await WaitForPreview(editor);
+                editor.ShowOriginal = true;
+                byte[] originalFrame = ReadPixels(editor.OriginalPreview!);
+                var timeline = (Slider)window.FindName("VideoTimeline");
+                window.UpdateLayout();
+                var track = (System.Windows.Controls.Primitives.Track)timeline.Template.FindName("PART_Track", timeline);
+                double sourceMaximum = timeline.Maximum;
+                var markers = (Canvas)window.FindName("VideoTrimMarkers");
+                var startMarker = (System.Windows.Shapes.Line)window.FindName("VideoTrimStartMarker");
+                var endMarker = (System.Windows.Shapes.Line)window.FindName("VideoTrimEndMarker");
+                var trimLine = (System.Windows.Shapes.Line)window.FindName("VideoTrimLine");
+                void CheckMarkers()
+                {
+                    window.UpdateLayout();
+                    Check(timeline.Minimum == 0 && timeline.Maximum == sourceMaximum && markers.IsVisible && !markers.IsHitTestVisible,
+                        "A cut rescaled the source timeline or the markers block timeline input.");
+                    foreach (var (marker, seconds) in new[] { (startMarker, editor.VideoMinimum), (endMarker, Math.Min(editor.VideoTrimEnd, sourceMaximum)) })
+                    {
+                        var point = markers.TranslatePoint(new Point(marker.X1, marker.Y1), track);
+                        Check(Math.Abs(track.ValueFromPoint(point) - seconds) < 0.000001 && marker.X1 == marker.X2,
+                            "A trim boundary marker is not aligned with its source timestamp.");
+                    }
+                    double trackCenter = track.TranslatePoint(new Point(0, track.ActualHeight / 2), markers).Y;
+                    Check(trimLine.X1 == startMarker.X1 && trimLine.X2 == endMarker.X1
+                        && trimLine.Y1 == trimLine.Y2 && trimLine.Y1 < trackCenter && trimLine.StrokeThickness == 1
+                        && trimLine.StrokeDashArray.Count > 0,
+                        "The trim range is not a single thin dashed line above the original timeline.");
+                }
+                void PrepareAt(double seconds)
+                {
+                    double x = track.Thumb.ActualWidth / 2 + (seconds - timeline.Minimum) / (timeline.Maximum - timeline.Minimum)
+                        * (track.ActualWidth - track.Thumb.ActualWidth);
+                    window.PrepareVideoCutMenu(track.TranslatePoint(new Point(x, track.ActualHeight / 2), timeline));
+                }
+                PrepareAt(0.8);
+                var left = (MenuItem)window.FindName("CutVideoLeft");
+                var right = (MenuItem)window.FindName("CutVideoRight");
+                Check(((MenuItem)window.FindName("VideoCutPoint")).Header.ToString()!.Contains("00:00:00.800"),
+                    "The split point followed the playhead instead of the cursor.");
+                left.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await WaitForPreview(editor);
+                Check(Math.Abs(editor.VideoMinimum - 0.8) < 0.000001 && editor.IsVideoTrimmed && editor.Warmth == 30
+                    && ReadPixels(editor.OriginalPreview!).SequenceEqual(originalFrame),
+                    "Cutting left changed original pixels, lost color corrections, or failed to update the timeline.");
+                CheckMarkers();
+                timeline.ContextMenu.IsOpen = true;
+                var menuKey = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Enter)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(menuKey);
+                Check(!menuKey.Handled && !editor.IsBusy, "The cut menu's Enter key triggered a source review action.");
+                timeline.ContextMenu.IsOpen = false;
+                PrepareAt(1.6);
+                right.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await WaitForPreview(editor);
+                Check(Math.Abs(editor.VideoDuration - 0.8) < 0.000001 && Math.Abs(editor.VideoMaximum - 1.4) < 0.000001,
+                    "Cutting right did not retain the range between the two cursor cuts.");
+                CheckMarkers();
+                window.Width += 160;
+                window.UpdateLayout();
+                CheckMarkers();
+                editor.VideoPosition = 0.8;
+                await WaitForPreview(editor);
+                Check(Math.Abs(editor.FramePosition - 0.8) < 0.000001, "Seeking escaped the retained range.");
+                double previousPosition = 0, loopGap = double.NaN;
+                long previousStamp = 0;
+                void ObserveLoop(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+                {
+                    if (args.PropertyName != nameof(EditorViewModel.FramePosition) || !editor.IsPlaying)
+                        return;
+                    long now = Stopwatch.GetTimestamp();
+                    if (previousStamp != 0 && editor.FramePosition < previousPosition)
+                        loopGap = Stopwatch.GetElapsedTime(previousStamp, now).TotalMilliseconds;
+                    previousStamp = now;
+                    previousPosition = editor.FramePosition;
+                }
+                editor.PropertyChanged += ObserveLoop;
+                editor.StartPlayback();
+                var timer = Stopwatch.StartNew();
+                try
+                {
+                    while (double.IsNaN(loopGap) && timer.Elapsed < TimeSpan.FromSeconds(5))
+                        await Task.Delay(20);
+                    Check(double.IsFinite(loopGap) && loopGap < 400, $"Edited playback did not loop promptly inside its cut range ({loopGap:F1} ms).");
+                }
+                finally
+                {
+                    editor.PropertyChanged -= ObserveLoop;
+                    editor.PausePlayback();
+                    await WaitForPreview(editor);
+                }
+                string output = Path.Combine(TemporaryDirectory, "editor-trimmed.mp4");
+                await editor.ExportAsync(output);
+                Check(Math.Abs((await VideoService.ProbeAsync(output)).DurationSeconds - 0.8) < 0.05,
+                    "Exporting while comparing the original ignored the edited cuts.");
+                editor.CutVideoAt(1.4, cutLeft: true);
+                await WaitForPreview(editor);
+                Check(!editor.CanCutVideoAt(1.4, true) && !editor.CanCutVideoAt(1.6, false),
+                    "Cuts allowed an empty edited video.");
+                string singleFrame = Path.Combine(TemporaryDirectory, "single-frame-trim.mp4");
+                await editor.ExportAsync(singleFrame);
+                Check(Math.Abs((await VideoService.ProbeAsync(singleFrame)).DurationSeconds - 0.2) < 0.05,
+                    "A valid one-frame retained range could not be exported.");
+                editor.StartPlayback();
+                await Task.Delay(500);
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                Check(Math.Abs(editor.FramePosition - 1.4) < 0.000001, "A one-frame edited video failed to loop safely.");
+                window.PrepareVideoCutMenu(null);
+                ((MenuItem)window.FindName("RestoreVideoCuts")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await WaitForPreview(editor);
+                Check(!editor.IsVideoTrimmed && editor.VideoMinimum == 0 && editor.VideoDuration == 2,
+                    "Restore full edited video did not undo both cuts.");
+                Check(!markers.IsVisible && timeline.Maximum == sourceMaximum,
+                    "Restoring the clip retained its trim overlay or changed the source timeline.");
+                editor.CutVideoAt(0.4, true);
+                await WaitForPreview(editor);
+                editor.Reset();
+                await WaitForPreview(editor);
+                Check(!editor.IsVideoTrimmed, "Reset retained the video cuts.");
+                editor.CutVideoAt(0.4, true);
+                await WaitForPreview(editor);
+                await editor.LoadAsync(source + ".missing");
+                Check(editor.IsVideoTrimmed, "A failed media open discarded existing cuts.");
+                await editor.LoadAsync(CreateFixture("trim-photo.png", 16, 16));
+                Check(!editor.IsVideoTrimmed && !editor.CanCutVideoAt(0.4, true), "Video cuts leaked into a photo.");
+                await editor.LoadAsync(source);
+                Check(editor.IsPlaying && !editor.IsVideoTrimmed && editor.VideoMinimum == 0,
+                    "A successful media open carried video-specific cuts into the next video.");
+                Check((await File.ReadAllBytesAsync(source)).SequenceEqual(sourceBytes), "Editing video cuts changed the source bytes.");
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    private static async Task RunFolderPlaybackTests()
+    {
+        await TestAsync("Folder thumbnails load without starving automatically started video playback", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "folder playback");
+            Directory.CreateDirectory(folder);
+            string source = Path.Combine(folder, "00-video.mp4");
+            await RunVideoToolAsync("ffmpeg",
+            [
+                "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=30:duration=2",
+                "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", source
+            ]);
+            for (int i = 1; i < 12; i++)
+                File.Copy(source, Path.Combine(folder, $"{i:00}-video.mp4"));
+            var window = new MainWindow();
+            var editor = window.Editor;
+            var gaps = new List<double>();
+            long previous = 0;
+            void ObserveFrame(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+            {
+                if (args.PropertyName != nameof(EditorViewModel.FramePosition) || !editor.IsPlaying)
+                    return;
+                long now = Stopwatch.GetTimestamp();
+                if (previous != 0 && !editor.ThumbnailsLoaded.IsCompleted)
+                    gaps.Add(Stopwatch.GetElapsedTime(previous, now).TotalMilliseconds);
+                previous = now;
+            }
+            window.Show();
+            editor.PropertyChanged += ObserveFrame;
+            try
+            {
+                await editor.OpenFolderAsync(folder);
+                Check(editor.IsPlaying && editor.SelectedMediaIndex == 0,
+                    "Folder opening no longer automatically plays the first video.");
+                await editor.ThumbnailsLoaded.WaitAsync(TimeSpan.FromSeconds(45));
+                Check(editor.IsPlaying && editor.MediaItems.All(item => item.Thumbnail is { PixelWidth: <= 160, PixelHeight: <= 160 }),
+                    "Background thumbnail generation stopped playback or left valid thumbnails unloaded.");
+                Check(gaps.Count >= 15, "Not enough video frames were presented while thumbnails were loading.");
+                double p95 = gaps.Order().ElementAt((int)((gaps.Count - 1) * 0.95));
+                Console.WriteLine($"FOLDER PLAYBACK: {gaps.Count} frames during thumbnails; p95 {p95:F1} ms; maximum {gaps.Max():F1} ms");
+                Check(p95 < 100 && gaps.Max() < 350,
+                    $"Thumbnail loading starved 30 fps playback: p95 {p95:F1} ms, maximum {gaps.Max():F1} ms.");
+            }
+            finally
+            {
+                editor.PropertyChanged -= ObserveFrame;
+                window.Close();
+                await editor.ThumbnailsLoaded;
+            }
+        });
+        await TestAsync("Background video thumbnails preserve pixels, bound dimensions, and observe cancellation", async () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "folder playback", "00-video.mp4");
+            var thumbnail = await VideoService.ReadThumbnailAsync(source);
+            Check(thumbnail.Width == 160 && thumbnail.Height == 90 && thumbnail.Pixels.Length == 160 * 90 * 4,
+                "The background thumbnail decoder returned full-resolution pixels or distorted the aspect ratio.");
+            var info = await VideoService.ProbeAsync(source);
+            var expected = await VideoService.ReadFrameAsync(info with { Width = 160, Height = 90 }, 0, true);
+            Check(thumbnail.Pixels.SequenceEqual(expected.Pixels),
+                "Limiting thumbnail decoder resources changed the decoded first frame.");
+            using var cancellation = new CancellationTokenSource();
+            cancellation.CancelAfter(1);
+            await ThrowsAsync<OperationCanceledException>(() => VideoService.ReadThumbnailAsync(source, cancellation.Token));
+            string corrupt = Path.Combine(TemporaryDirectory, "broken-thumbnail.mp4");
+            await File.WriteAllTextAsync(corrupt, "not a video");
+            await ThrowsAsync<InvalidDataException>(() => VideoService.ReadThumbnailAsync(corrupt));
+        });
+    }
+
     private static async Task RunFolderTests()
     {
         string folder = Path.Combine(TemporaryDirectory, "folder workflow");
@@ -2656,7 +3358,8 @@ internal static class Program
                 { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
                 window.RaiseEvent(key);
                 var timer = Stopwatch.StartNew();
-                while ((editor.IsBusy || editor.FileName != "02-delete.png") && timer.Elapsed < TimeSpan.FromSeconds(10))
+                while ((editor.IsBusy || editor.FileName != "02-delete.png" || editor.SelectedMediaIndex != 0)
+                    && timer.Elapsed < TimeSpan.FromSeconds(10))
                     await Task.Delay(20);
                 Check(key.Handled && editor.FileName == "02-delete.png" && editor.MediaItems.Count == 3
                     && recycledPaths.Count == 0 && File.ReadAllBytes(Path.Combine(folder, "01-keep.png")).SequenceEqual(original),
@@ -2667,7 +3370,8 @@ internal static class Program
                 { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
                 window.RaiseEvent(deleteKey);
                 timer.Restart();
-                while ((editor.IsBusy || editor.FileName != "03-correct.png") && timer.Elapsed < TimeSpan.FromSeconds(10))
+                while ((editor.IsBusy || editor.FileName != "03-correct.png" || editor.SelectedMediaIndex != 0)
+                    && timer.Elapsed < TimeSpan.FromSeconds(10))
                     await Task.Delay(20);
                 Check(deleteKey.Handled && editor.FileName == "03-correct.png" && editor.MediaItems.Count == 2
                     && recycledPaths.Count == 1 && !File.Exists(Path.Combine(folder, "02-delete.png")) && editor.Warmth == -20,
@@ -2697,11 +3401,13 @@ internal static class Program
                 var enter = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
                     PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Enter)
                 { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                DateTime reviewStarted = DateTime.UtcNow;
                 window.RaiseEvent(enter);
                 var timer = Stopwatch.StartNew();
-                while ((editor.IsBusy || !editor.IsVideo) && timer.Elapsed < TimeSpan.FromSeconds(15))
+                while ((editor.IsBusy || !editor.IsVideo || editor.SelectedMediaIndex != 0) && timer.Elapsed < TimeSpan.FromSeconds(15))
                     await Task.Delay(20);
                 string output = Path.Combine(corrected, "03-correct (1).png");
+                CheckPhotoAttribution(output, reviewStarted);
                 var actual = PhotoService.Load(output, false);
                 var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(recycled, "03-correct.png"), false),
                     new() { Warmth = 0.4 });
@@ -2717,11 +3423,13 @@ internal static class Program
                 if (!editor.IsPlaying)
                     editor.TogglePlayback();
                 await WaitForPlaybackFrame(editor, 0.2);
+                DateTime reviewStarted = DateTime.UtcNow;
                 await editor.ReviewAsync(ReviewAction.KeepCorrected);
                 string output = Path.Combine(corrected, "04-video.mp4");
                 var info = await VideoService.ProbeAsync(output);
-                string json = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", output]);
+                string json = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", output]);
                 using var document = JsonDocument.Parse(json);
+                CheckExportComment(document.RootElement.GetProperty("format").GetProperty("tags").GetProperty("comment").GetString(), reviewStarted);
                 Check(info.Width == 64 && info.Height == 48 && Math.Abs(info.DurationSeconds - 2) < 0.1
                     && document.RootElement.GetProperty("streams").EnumerateArray().Any(stream =>
                         stream.GetProperty("codec_type").GetString() == "audio"),
@@ -2787,6 +3495,141 @@ internal static class Program
             }
             await ThrowsAsync<FileNotFoundException>(() => RecycleBinService.MoveAsync(source + ".missing"));
         });
+    }
+
+    private static async Task RunAttributionTests()
+    {
+        string source = CreateFixture("Edited by SeaClear.png", 16, 16);
+        string taggedPng = Path.Combine(TemporaryDirectory, "previously-edited.png");
+        string taggedJpeg = Path.Combine(TemporaryDirectory, "previously-edited.jpg");
+        PhotoService.Export(source, taggedPng, CorrectionSettings.Neutral);
+        PhotoService.Export(source, taggedJpeg, CorrectionSettings.Neutral);
+        Test("Photo attribution reads all PNG text chunks and JPEG software without matching unrelated editor names", () =>
+        {
+            foreach (var (software, comment, expected) in new[]
+            {
+                ("Other editor", "Edited by SeaClear 1.0.0; invalid optional export date", true),
+                ("SeaClear 1.0.0", "Other comment", true),
+                ("SeaClearwater", "Edited by SeaClearwater", false),
+                ("Other editor", "A caption mentioning Edited by SeaClear", false)
+            })
+                foreach (bool png in new[] { false, true })
+                {
+                    BitmapMetadata metadata;
+                    BitmapEncoder encoder;
+                    if (png)
+                    {
+                        metadata = new BitmapMetadata("png");
+                        metadata.SetQuery("/[0]tEXt/{str=Title}", "Unrelated text");
+                        metadata.SetQuery("/[1]tEXt/{str=Comment}", comment);
+                        metadata.SetQuery("/[2]tEXt/{str=Software}", software);
+                        encoder = new PngBitmapEncoder();
+                    }
+                    else
+                    {
+                        metadata = new BitmapMetadata("jpg") { ApplicationName = software, Comment = comment };
+                        encoder = new JpegBitmapEncoder();
+                    }
+                    encoder.Frames.Add(BitmapFrame.Create(PhotoService.Load(source, false).ToBitmap(), null, metadata, null));
+                    string path = Path.Combine(TemporaryDirectory, "attribution-fields." + (png ? "png" : "jpg"));
+                    using (var stream = File.Create(path))
+                        encoder.Save(stream);
+                    Check(PhotoService.ReadDetails(path).PreviouslyEditedBySeaClear == expected,
+                        $"Attribution was incorrectly detected for {metadata.Format}: software '{software}', comment '{comment}'.");
+                }
+        });
+        await TestAsync("Opening attributed photos and videos displays the source badge and clears it on untagged media or review", async () =>
+        {
+            string video = Path.Combine(TemporaryDirectory, "attribution-source.mp4");
+            string taggedVideo = Path.Combine(TemporaryDirectory, "previously-edited.mp4");
+            string remuxedVideo = Path.Combine(TemporaryDirectory, "previously-edited.mkv");
+            await RunVideoToolAsync("ffmpeg",
+            [
+                "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=5:duration=2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", video
+            ]);
+            await VideoService.ExportAsync(await VideoService.ProbeAsync(video), taggedVideo, CorrectionSettings.Neutral);
+            await RunVideoToolAsync("ffmpeg", ["-v", "error", "-i", taggedVideo, "-c", "copy", remuxedVideo]);
+            var window = new MainWindow();
+            var editor = window.Editor;
+            window.Show();
+            try
+            {
+                var badge = (Border)window.FindName("SeaClearEditIndicator");
+                void CheckBadge(bool expected)
+                {
+                    window.UpdateLayout();
+                    Check(editor.PreviouslyEditedBySeaClear == expected && badge.IsVisible == expected,
+                        "The metadata-backed SeaClear indicator does not match the currently opened source.");
+                }
+                async Task WaitForSourcePreview(string context)
+                {
+                    try { await WaitForPreview(editor); }
+                    catch (Exception ex)
+                    {
+                        throw new Exception($"{context}: {ex.Message} Rendering={editor.IsRendering}, seeking={editor.IsSeeking}, playing={editor.IsPlaying}; {editor.Status}", ex);
+                    }
+                }
+                CheckBadge(false);
+                foreach (var (path, expected) in new[]
+                {
+                    (taggedPng, true), (source, false), (taggedJpeg, true),
+                    (video, false), (taggedVideo, true), (remuxedVideo, true), (source, false)
+                })
+                {
+                    byte[] bytes = await File.ReadAllBytesAsync(path);
+                    await editor.LoadAsync(path);
+                    editor.PausePlayback();
+                    await WaitForSourcePreview(Path.GetFileName(path));
+                    Check(editor.HasImage, "An otherwise supported file failed to load while reading optional attribution.");
+                    CheckBadge(expected);
+                    Check((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes), "Opening media rewrote the source's metadata.");
+                }
+                editor.Warmth = 25;
+                await WaitForSourcePreview("Unsaved adjustment");
+                CheckBadge(false);
+                await editor.LoadAsync(taggedPng);
+                await editor.LoadAsync(taggedPng + ".missing");
+                CheckBadge(true);
+                editor.Reset();
+                await WaitForSourcePreview("Reset attributed source");
+                CheckBadge(true);
+                byte[] originalBytes = await File.ReadAllBytesAsync(taggedPng);
+                await editor.ReviewAsync(ReviewAction.KeepAsIs);
+                CheckBadge(false);
+                Check(editor.IsEmpty && (await File.ReadAllBytesAsync(taggedPng)).SequenceEqual(originalBytes),
+                    "Clearing the reviewed source retained its badge or changed the kept original.");
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    private static void CheckPhotoAttribution(string path, DateTime exportStarted)
+    {
+        using var stream = File.OpenRead(path);
+        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        var metadata = (BitmapMetadata)decoder.Frames[0].Metadata;
+        bool jpeg = decoder is JpegBitmapDecoder;
+        string? software = jpeg ? metadata.ApplicationName : metadata.GetQuery("/tEXt/{str=Software}") as string;
+        string? comment = jpeg ? metadata.Comment : metadata.GetQuery("/[1]tEXt/{str=Comment}") as string;
+        Check(software?.StartsWith("SeaClear ", StringComparison.Ordinal) == true
+            && comment?.StartsWith($"Edited by {software};", StringComparison.Ordinal) == true,
+            "The exported photo is missing its SeaClear software or attribution metadata.");
+        CheckExportComment(comment, exportStarted);
+    }
+
+    private static void CheckExportComment(string? comment, DateTime exportStarted)
+    {
+        const string prefix = "Edited by SeaClear ";
+        const string separator = "; exported UTC ";
+        int split = comment?.IndexOf(separator, StringComparison.Ordinal) ?? -1;
+        Check(comment?.StartsWith(prefix, StringComparison.Ordinal) == true && split > prefix.Length,
+            "The exported media is missing its SeaClear attribution comment.");
+        Check(Version.TryParse(comment![prefix.Length..split], out _)
+            && DateTime.TryParseExact(comment[(split + separator.Length)..], "O",
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var exported)
+            && exported.Kind == DateTimeKind.Utc && exported >= exportStarted && exported <= DateTime.UtcNow,
+            "The SeaClear attribution is missing a valid application version or UTC export timestamp.");
     }
 
     private static async Task WaitForPlaybackFrame(EditorViewModel editor, double position)
@@ -2865,6 +3708,7 @@ internal static class Program
                 GreenLuminosity = -0.02,
                 BlueLuminosity = 0.03
             };
+            DateTime exportStarted = DateTime.UtcNow;
             await Task.Run(() => VideoService.ExportAsync(info, output, settings));
             var exportedInfo = await VideoService.ProbeAsync(output);
             Check(exportedInfo.Width == 64 && exportedInfo.Height == 48
@@ -2876,8 +3720,9 @@ internal static class Program
             double error = Enumerable.Range(0, actual.Pixels.Length).Where(i => i % 4 != 3)
                 .Average(i => Math.Abs(actual.Pixels[i] - expected.Pixels[i]));
             Check(error < 12, $"Export does not match the C# correction (mean channel error {error:F2}).");
-            string metadata = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", output]);
+            string metadata = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", output]);
             using var json = JsonDocument.Parse(metadata);
+            CheckExportComment(json.RootElement.GetProperty("format").GetProperty("tags").GetProperty("comment").GetString(), exportStarted);
             Check(json.RootElement.GetProperty("streams").EnumerateArray().Any(stream =>
                 stream.GetProperty("codec_type").GetString() == "audio" && stream.GetProperty("codec_name").GetString() == "aac"),
                 "Export lost the original audio track.");

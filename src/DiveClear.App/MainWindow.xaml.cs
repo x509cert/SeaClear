@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,6 +18,7 @@ public partial class MainWindow : Window
     private double scrubStartSeconds;
     private bool navigatingMedia;
     private double navigationStartX;
+    private double videoCutPosition;
     public EditorViewModel Editor { get; }
     internal Window? FloatingAdjustmentsWindow => adjustmentsWindow;
 
@@ -28,8 +30,13 @@ public partial class MainWindow : Window
         InitializeComponent();
         NameScope.SetNameScope(AdjustmentsPanel, NameScope.GetNameScope(this));
         DataContext = Editor;
+        Editor.PropertyChanged += Editor_TimelineChanged;
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
-        Closed += (_, _) => Editor.Dispose();
+        Closed += (_, _) =>
+        {
+            Editor.PropertyChanged -= Editor_TimelineChanged;
+            Editor.Dispose();
+        };
     }
 
     private void ToggleMediaRibbon_Click(object sender, RoutedEventArgs e)
@@ -145,7 +152,7 @@ public partial class MainWindow : Window
             diagnosticsWindow.Close();
             return;
         }
-        diagnosticsWindow = new DiagnosticsWindow { Owner = this };
+        diagnosticsWindow = new DiagnosticsWindow(Editor) { Owner = this };
         diagnosticsWindow.Closed += (_, _) => diagnosticsWindow = null;
         diagnosticsWindow.Show();
     }
@@ -238,6 +245,70 @@ public partial class MainWindow : Window
     }
     private void ToggleOriginal_Click(object sender, RoutedEventArgs e) => Editor.ToggleOriginal();
     private void Playback_Click(object sender, RoutedEventArgs e) => Editor.TogglePlayback();
+    private void Editor_TimelineChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(EditorViewModel.VideoMinimum)
+            or nameof(EditorViewModel.VideoTrimEnd) or nameof(EditorViewModel.VideoSourceMaximum)
+            or nameof(EditorViewModel.IsVideoTrimmed))
+            UpdateVideoTrimMarkers();
+    }
+
+    private void VideoTimeline_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateVideoTrimMarkers();
+
+    private void UpdateVideoTrimMarkers()
+    {
+        if (!Editor.IsVideoTrimmed || Editor.VideoSourceMaximum <= 0
+            || VideoTimeline.Template?.FindName("PART_Track", VideoTimeline) is not System.Windows.Controls.Primitives.Track track)
+            return;
+        double halfThumb = track.Thumb.ActualWidth / 2;
+        double width = Math.Max(0, track.ActualWidth - 2 * halfThumb);
+        double Position(double seconds)
+        {
+            double fraction = Math.Clamp(seconds / Editor.VideoSourceMaximum, 0, 1);
+            if (track.IsDirectionReversed)
+                fraction = 1 - fraction;
+            return track.TranslatePoint(new Point(halfThumb + fraction * width, 0), VideoTrimMarkers).X;
+        }
+        double start = Position(Editor.VideoMinimum), end = Position(Editor.VideoTrimEnd);
+        VideoTrimStartMarker.X1 = VideoTrimStartMarker.X2 = VideoTrimLine.X1 = start;
+        VideoTrimEndMarker.X1 = VideoTrimEndMarker.X2 = VideoTrimLine.X2 = end;
+    }
+
+    private void VideoTimeline_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (!Editor.CanScrub || Editor.IsSeeking)
+        {
+            e.Handled = true;
+            return;
+        }
+        Point? cursor = null;
+        if (e.CursorLeft >= 0)
+        {
+            var point = new Point(e.CursorLeft, e.CursorTop);
+            // Context-menu coordinates belong to the hit-tested template element, not the slider.
+            cursor = e.OriginalSource is UIElement origin
+                ? origin.TranslatePoint(point, VideoTimeline)
+                : Mouse.GetPosition(VideoTimeline);
+        }
+        PrepareVideoCutMenu(cursor);
+    }
+
+    internal void PrepareVideoCutMenu(Point? cursor)
+    {
+        double position = Editor.VideoPosition;
+        if (cursor is Point point && VideoTimeline.Maximum > VideoTimeline.Minimum
+            && VideoTimeline.Template.FindName("PART_Track", VideoTimeline) is System.Windows.Controls.Primitives.Track track)
+            position = track.ValueFromPoint(VideoTimeline.TranslatePoint(point, track));
+        videoCutPosition = Editor.SnapVideoCutPosition(position);
+        VideoCutPoint.Header = $"Split at {TimeSpan.FromSeconds(videoCutPosition):hh\\:mm\\:ss\\.fff} (source time)";
+        CutVideoLeft.IsEnabled = Editor.CanCutVideoAt(videoCutPosition, cutLeft: true);
+        CutVideoRight.IsEnabled = Editor.CanCutVideoAt(videoCutPosition, cutLeft: false);
+        RestoreVideoCuts.IsEnabled = Editor.CanScrub && Editor.IsVideoTrimmed;
+    }
+
+    private void CutVideoLeft_Click(object sender, RoutedEventArgs e) => Editor.CutVideoAt(videoCutPosition, cutLeft: true);
+    private void CutVideoRight_Click(object sender, RoutedEventArgs e) => Editor.CutVideoAt(videoCutPosition, cutLeft: false);
+    private void RestoreVideoCuts_Click(object sender, RoutedEventArgs e) => Editor.RestoreVideoCuts();
     private void RotateLeft_Click(object sender, RoutedEventArgs e) => Editor.RotateLeft();
     private void RotateRight_Click(object sender, RoutedEventArgs e) => Editor.RotateRight();
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
@@ -325,6 +396,8 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (VideoTimeline.ContextMenu.IsOpen)
+            return;
         if (e.Key == Key.F12 && Keyboard.Modifiers == ModifierKeys.None)
         {
             if (!e.IsRepeat)

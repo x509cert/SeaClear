@@ -295,15 +295,48 @@
                                 Padding="12,5" Margin="0,0,12,6" IsEnabled="{Binding CanPlay}"
                                 AutomationProperties.AutomationId="VideoPlayback" ToolTip="Play / pause looping video preview (P). F12 opens fullscreen. Preview audio is muted."/>
                         <TextBlock DockPanel.Dock="Right" Text="{Binding VideoTimeLabel}" Foreground="#4DDCC3" FontSize="12"/>
-                        <TextBlock Text="DRAG LEFT / RIGHT TO SCRUB" Foreground="#9EB2BE" FontSize="10"/>
+                        <TextBlock Text="DRAG TO SCRUB | RIGHT-CLICK TIMELINE TO CUT EDITED VIDEO" Foreground="#9EB2BE" FontSize="10"/>
                     </DockPanel>
-                    <Slider Minimum="0" Maximum="{Binding VideoMaximum}" Value="{Binding VideoPosition, Mode=TwoWay}"
-                            SmallChange="{Binding VideoFrameStep}" LargeChange="1" IsMoveToPointEnabled="True"
-                            IsEnabled="{Binding CanScrub}" AutomationProperties.Name="Video position"
-                            AutomationProperties.AutomationId="VideoTimeline"
-                            ToolTip="Choose a position; playback continues if already playing. Left / Right navigates the media shuttle; drag the preview to scrub."/>
+                    <Grid SizeChanged="VideoTimeline_SizeChanged">
+                        <Slider x:Name="VideoTimeline" Minimum="0" Maximum="{Binding VideoSourceMaximum}" Value="{Binding VideoPosition, Mode=TwoWay}"
+                                SmallChange="{Binding VideoFrameStep}" LargeChange="1" IsMoveToPointEnabled="True"
+                                IsEnabled="{Binding CanScrub}" AutomationProperties.Name="Video position"
+                                AutomationProperties.AutomationId="VideoTimeline"
+                                ContextMenuOpening="VideoTimeline_ContextMenuOpening"
+                                ToolTip="Full source timeline. Dashed markers show the edited clip. Click outside the clip to play from its start. Right-click to cut the edited video only; the original is never changed.">
+                            <Slider.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem x:Name="VideoCutPoint" IsEnabled="False"/>
+                                    <MenuItem x:Name="CutVideoLeft" Header="Cut off left (edited video)" Click="CutVideoLeft_Click"
+                                              AutomationProperties.AutomationId="CutVideoLeft"/>
+                                    <MenuItem x:Name="CutVideoRight" Header="Cut off right (edited video)" Click="CutVideoRight_Click"
+                                              AutomationProperties.AutomationId="CutVideoRight"/>
+                                    <Separator/>
+                                    <MenuItem x:Name="RestoreVideoCuts" Header="Restore full edited video" Click="RestoreVideoCuts_Click"
+                                              AutomationProperties.AutomationId="RestoreVideoCuts"/>
+                                </ContextMenu>
+                            </Slider.ContextMenu>
+                        </Slider>
+                        <Canvas x:Name="VideoTrimMarkers" IsHitTestVisible="False"
+                                Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}">
+                            <Line x:Name="VideoTrimLine" Y1="4.5" Y2="4.5" Stroke="#F6C761" StrokeThickness="1" StrokeDashArray="4,3"/>
+                            <Line x:Name="VideoTrimStartMarker" Y1="1.5" Y2="15.5" Stroke="#F6C761" StrokeThickness="1.5"/>
+                            <Line x:Name="VideoTrimEndMarker" Y1="1.5" Y2="15.5" Stroke="#F6C761" StrokeThickness="1.5"/>
+                        </Canvas>
+                    </Grid>
+                    <TextBlock Text="{Binding VideoTrimLabel}" Foreground="#4DDCC3" FontSize="11" Margin="0,3,0,0"
+                               Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}"
+                               AutomationProperties.AutomationId="VideoTrimRange"/>
                 </StackPanel>
                 <StackPanel Grid.Row="3" Margin="0,10,0,0">
+                    <Border x:Name="SeaClearEditIndicator" Background="#243E36" BorderBrush="#4DDCC3" BorderThickness="1"
+                            CornerRadius="3" Padding="7,3" Margin="0,0,0,5" HorizontalAlignment="Left"
+                            Visibility="{Binding PreviouslyEditedBySeaClear, Converter={StaticResource BoolVisibility}}"
+                            ToolTip="Detected from this file's SeaClear export metadata. Attribution metadata can be removed or changed by other tools."
+                            AutomationProperties.Name="Previously edited by SeaClear"
+                            AutomationProperties.AutomationId="SeaClearEditIndicator">
+                        <TextBlock Text="Previously edited by SeaClear" Foreground="#4DDCC3" FontSize="11" FontWeight="SemiBold"/>
+                    </Border>
                     <TextBlock Text="{Binding Metadata}" Foreground="#B6C9D4" FontSize="12" TextWrapping="Wrap"
                                AutomationProperties.AutomationId="MediaMetadata"/>
                     <TextBlock Text="{Binding ImageInfo}" Foreground="#9EB2BE" FontSize="11" Margin="0,4,0,0"/>

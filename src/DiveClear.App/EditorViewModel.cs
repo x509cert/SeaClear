@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using DiveClear.Core;
 
 namespace DiveClear.App;
@@ -68,6 +69,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
     internal bool IsRefreshingMediaItems { get; private set; }
     public Task ThumbnailsLoaded { get; private set; } = Task.CompletedTask;
+    internal PlaybackDiagnostics PlaybackDiagnostics { get; } = new();
     public int SelectedMediaIndex => selectedMediaIndex;
     public bool HasFolder => folderPath is not null;
     public string FolderLabel => !HasFolder ? "" : showPhotos && showVideos
@@ -77,6 +79,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool CanPrevious => CanOpen && selectedMediaIndex > 0;
     public bool CanNext => CanOpen && selectedMediaIndex < MediaItems.Count - 1;
     public string Metadata => metadata;
+    public bool PreviouslyEditedBySeaClear { get; private set; }
     public int RotationDegrees => rotationDegrees;
     public BitmapSource? Preview => ShowOriginal ? originalBitmap : correctedBitmap ?? originalBitmap;
     public BitmapSource? OriginalPreview => originalBitmap;
@@ -159,8 +162,16 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool IsSeeking { get => seeking; private set { seeking = value; Notify(); Notify(nameof(IsUpdating)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); } }
     public bool IsExporting { get => exporting; private set { exporting = value; Notify(); } }
     public bool IsUpdating => IsRendering || IsSeeking;
-    public double VideoDuration => video?.DurationSeconds ?? 0;
+    public double VideoDuration => video?.EditedDurationSeconds ?? 0;
+    public double VideoSourceDuration => video?.DurationSeconds ?? 0;
+    public double VideoSourceMaximum => Math.Max(0, VideoSourceDuration - VideoFrameStep);
+    public double VideoMinimum => video?.TrimStartSeconds ?? 0;
     public double VideoMaximum => video?.LastFrameSeconds ?? 0;
+    public double VideoTrimEnd => video?.EndSeconds ?? 0;
+    public bool IsVideoTrimmed => video?.IsTrimmed == true;
+    public string VideoTrimLabel => IsVideoTrimmed
+        ? $"Edited range: {TimeSpan.FromSeconds(VideoMinimum):hh\\:mm\\:ss\\.fff} - {TimeSpan.FromSeconds(video!.EndSeconds):hh\\:mm\\:ss\\.fff}. Original unchanged."
+        : "";
     public double VideoFrameStep => video is null ? 1 : 1 / video.FrameRate;
     public double FramePosition => framePosition;
     public double VideoPosition
@@ -172,10 +183,18 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 throw new ArgumentOutOfRangeException(nameof(value), "Video position must be finite.");
             if (!CanScrub)
                 return;
-            value = Math.Clamp(value, 0, VideoMaximum);
+            bool restartClip = IsVideoTrimmed && (value < VideoMinimum || value > VideoTrimEnd);
+            value = restartClip ? VideoMinimum : Math.Clamp(value, VideoMinimum, VideoMaximum);
             if (Math.Abs(videoPosition - value) < 0.000001)
+            {
+                if (restartClip)
+                {
+                    Notify();
+                    StartPlayback();
+                }
                 return;
-            resumeAfterSeek = IsPlaying;
+            }
+            resumeAfterSeek = IsPlaying || restartClip;
             playbackCancellation?.Cancel();
             playbackCancellation = null;
             CancelPreview();
@@ -184,7 +203,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             QueueSeek();
         }
     }
-    public string VideoTimeLabel => $"{TimeLabel(framePosition)} / {TimeLabel(VideoDuration)}";
+    public string VideoTimeLabel => $"{TimeLabel(framePosition)} / {TimeLabel(VideoSourceDuration)}";
     public string ExportLabel => IsVideo ? "Export video" : "Export photo";
     public string FileName => sourcePath is null ? "No media selected" : Path.GetFileName(sourcePath);
     public string ImageInfo
@@ -376,16 +395,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     {
                         PhotoFrame frame;
                         if (item.IsVideo)
-                        {
-                            var info = await VideoService.ProbeAsync(item.Path, cancellation.Token);
-                            double scale = Math.Min(1, 160.0 / Math.Max(info.Width, info.Height));
-                            info = info with { Width = Math.Max(1, (int)(info.Width * scale)), Height = Math.Max(1, (int)(info.Height * scale)) };
-                            frame = await VideoService.ReadFrameAsync(info, 0, true, cancellation.Token);
-                        }
+                            frame = await VideoService.ReadThumbnailAsync(item.Path, cancellation.Token);
                         else
                             frame = PhotoService.Load(item.Path, true, 160);
                         return frame.ToBitmap();
                     }, cancellation.Token);
+                    await Dispatcher.Yield(DispatcherPriority.Background);
                     if (disposed || cancellation.IsCancellationRequested)
                         return;
                     item.Thumbnail = bitmap;
@@ -434,11 +449,13 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     : await VideoService.ReadFrameAsync(info, 0, preview: true, cancellation.Token);
                 correctedPixels = RentCorrectionBuffer(frame.Pixels.Length);
                 var corrected = PhotoService.CorrectInto(frame, correctedPixels, snapshot, cancellation.Token);
-                string details = info is null ? PhotoService.ReadMetadata(path)
+                var photoDetails = info is null ? PhotoService.ReadDetails(path) : default;
+                string details = info is null ? photoDetails.Description
                     : $"{info.Width:N0} x {info.Height:N0} | {info.FrameRate:0.##} fps | {TimeLabel(info.DurationSeconds)}";
                 details += $" | {Path.GetExtension(path).TrimStart('.').ToUpperInvariant()} | {new FileInfo(path).Length / 1048576.0:0.##} MB";
                 return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, Video: info,
-                    Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null, Metadata: details);
+                    Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null, Metadata: details,
+                    PreviouslyEditedBySeaClear: info?.PreviouslyEditedBySeaClear ?? photoDetails.PreviouslyEditedBySeaClear);
             }, cancellation.Token);
             if (disposed)
                 return false;
@@ -448,8 +465,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             correctedBitmap = loaded.Corrected.UpdateBitmap(correctedBitmap);
             correctedHistogram = loaded.CorrectedHistogram;
             metadata = loaded.Metadata;
+            PreviouslyEditedBySeaClear = loaded.PreviouslyEditedBySeaClear;
             Notify(nameof(Metadata));
+            Notify(nameof(PreviouslyEditedBySeaClear));
             video = loaded.Video;
+            PlaybackDiagnostics.Reset();
             videoPosition = framePosition = 0;
             rotationDegrees = 0;
             Notify(nameof(RotationDegrees));
@@ -457,7 +477,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             Comparison = ComparisonMode.Vertical;
             Notify(nameof(HasImage)); Notify(nameof(IsEmpty)); Notify(nameof(FileName)); Notify(nameof(ImageInfo)); NotifyFrames();
             Notify(nameof(IsVideo)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(ExportLabel));
-            Notify(nameof(VideoDuration)); Notify(nameof(VideoMaximum)); Notify(nameof(VideoFrameStep));
+            Notify(nameof(VideoDuration)); Notify(nameof(VideoMinimum)); Notify(nameof(VideoMaximum)); Notify(nameof(VideoFrameStep));
+            Notify(nameof(VideoSourceDuration)); Notify(nameof(VideoSourceMaximum)); Notify(nameof(VideoTrimEnd));
+            Notify(nameof(IsVideoTrimmed)); Notify(nameof(VideoTrimLabel));
             Notify(nameof(VideoPosition)); Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
             Status = IsVideo ? "Video loaded. Playing your edits; pause or drag left/right to scrub."
                 : "Photo loaded. Adjust depth to match your dive.";
@@ -660,6 +682,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         video = null;
         sourcePath = null;
         metadata = "";
+        PreviouslyEditedBySeaClear = false;
         videoPosition = framePosition = 0;
         rotationDegrees = 0;
         Notify(string.Empty);
@@ -716,7 +739,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         CancelSeek();
         CancelPreview();
         var sourceVideo = video;
-        double start = videoPosition >= VideoMaximum ? 0 : videoPosition;
+        double start = videoPosition >= VideoMaximum ? VideoMinimum : videoPosition;
         var cancellation = new CancellationTokenSource();
         playbackCancellation = cancellation;
         IsPlaying = true;
@@ -727,36 +750,61 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         byte[]? retainedPixels = null;
         byte[] correctedPixels = RentCorrectionBuffer(first.Length);
         long lastHistogram = 0;
-        long playbackIndex = 0;
+        double frameInterval = 1 / sourceVideo.PlaybackRate;
+        double nextFrameDue = 0;
+        int diagnosticsRun = PlaybackDiagnostics.Start(frameInterval * 1000);
         try
         {
-            await foreach (var (frame, position) in VideoService.ReadPlaybackBufferedAsync(sourceVideo, start,
-                () => ReferenceEquals(retainedPixels, first) ? second : first, cancellation.Token, loop: true))
+            await using var reader = VideoService.ReadPlaybackBufferedAsync(sourceVideo, start,
+                () => ReferenceEquals(retainedPixels, first) ? second : first, cancellation.Token, loop: true).GetAsyncEnumerator();
+            while (true)
             {
+                long readStarted = Stopwatch.GetTimestamp();
+                TimeSpan initialPause = GC.GetTotalPauseDuration();
+                var (hasFrame, frameReady) = await PlaybackDiagnostics.ObserveAsync(reader.MoveNextAsync());
+                long resumedAt = Stopwatch.GetTimestamp();
+                if (!hasFrame)
+                    break;
+                var (frame, position) = reader.Current;
+                double dispatch = PlaybackDiagnostics.Milliseconds(frameReady, resumedAt);
+                double timerOverrun = 0;
                 if (!clock.IsRunning)
                     clock.Start();
-                double delay = playbackIndex++ / sourceVideo.PlaybackRate - clock.Elapsed.TotalSeconds;
-                if (delay < -1 / sourceVideo.PlaybackRate)
-                    continue;
+                double delay = nextFrameDue - clock.Elapsed.TotalSeconds;
+                if (delay < -frameInterval)
+                    nextFrameDue = clock.Elapsed.TotalSeconds;
                 if (delay > 0)
-                    await Task.Delay(TimeSpan.FromSeconds(delay), cancellation.Token);
+                {
+                    long delayStarted = Stopwatch.GetTimestamp();
+                    long delayReady = await PlaybackDiagnostics.DelayAsync(TimeSpan.FromSeconds(delay), cancellation.Token);
+                    dispatch += PlaybackDiagnostics.Milliseconds(delayReady, Stopwatch.GetTimestamp());
+                    timerOverrun = Math.Max(0, PlaybackDiagnostics.Milliseconds(delayStarted, delayReady) - delay * 1000);
+                }
                 var snapshot = settings;
                 bool sampleHistogram = IsHistogramActive
                     && (lastHistogram == 0 || Stopwatch.GetElapsedTime(lastHistogram).TotalMilliseconds >= 100);
                 bool sampleOriginal = sampleHistogram && ShowOriginal;
+                long workRequested = Stopwatch.GetTimestamp();
                 var result = await Task.Run(() =>
                 {
+                    long workStarted = Stopwatch.GetTimestamp();
                     var corrected = PhotoService.CorrectInto(frame, correctedPixels, snapshot, cancellation.Token);
+                    var sourceHistogram = sampleOriginal ? CalculateHistogram(frame.Pixels, cancellation.Token) : null;
+                    var editedHistogram = sampleHistogram && !sampleOriginal ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null;
                     return (Corrected: corrected,
-                        OriginalHistogram: sampleOriginal ? CalculateHistogram(frame.Pixels, cancellation.Token) : null,
-                        CorrectedHistogram: sampleHistogram && !sampleOriginal ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null);
+                        OriginalHistogram: sourceHistogram, CorrectedHistogram: editedHistogram,
+                        StartedAt: workStarted, FinishedAt: Stopwatch.GetTimestamp());
                 }, cancellation.Token);
+                dispatch += PlaybackDiagnostics.Milliseconds(result.FinishedAt, Stopwatch.GetTimestamp());
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
                 original = frame;
                 retainedPixels = frame.Pixels;
+                long originalUploadStarted = Stopwatch.GetTimestamp();
                 originalBitmap = frame.UpdateBitmap(originalBitmap);
+                long editedUploadStarted = Stopwatch.GetTimestamp();
                 correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
+                long presentedAt = Stopwatch.GetTimestamp();
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
                 if (sampleHistogram)
@@ -764,6 +812,27 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 videoPosition = framePosition = position;
                 Notify(nameof(VideoPosition)); Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
                 NotifyFrames(sampleHistogram);
+                long yieldStarted = Stopwatch.GetTimestamp();
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                long yieldFinished = Stopwatch.GetTimestamp();
+                PlaybackDiagnostics.Add(diagnosticsRun, presentedAt, new PlaybackTiming
+                {
+                    SourceSeconds = position,
+                    DecodedFrameWait = PlaybackDiagnostics.Milliseconds(readStarted, frameReady),
+                    UiDispatch = dispatch,
+                    TimerOverrun = timerOverrun,
+                    WorkerQueue = PlaybackDiagnostics.Milliseconds(workRequested, result.StartedAt),
+                    Processing = PlaybackDiagnostics.Milliseconds(result.StartedAt, result.FinishedAt),
+                    OriginalUpload = PlaybackDiagnostics.Milliseconds(originalUploadStarted, editedUploadStarted),
+                    EditedUpload = PlaybackDiagnostics.Milliseconds(editedUploadStarted, presentedAt),
+                    Bindings = PlaybackDiagnostics.Milliseconds(presentedAt, yieldStarted),
+                    RenderQueue = PlaybackDiagnostics.Milliseconds(yieldStarted, yieldFinished),
+                    GcPause = (GC.GetTotalPauseDuration() - initialPause).TotalMilliseconds
+                });
+                nextFrameDue += frameInterval;
+                // A slow decode/render pauses the preview clock, not the media underneath it.
+                if (nextFrameDue < clock.Elapsed.TotalSeconds - frameInterval)
+                    nextFrameDue = clock.Elapsed.TotalSeconds;
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -775,6 +844,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         finally
         {
+            PlaybackDiagnostics.Stop(diagnosticsRun);
             ReturnCorrectionBuffer(correctedPixels);
             if (ReferenceEquals(playbackCancellation, cancellation))
             {
@@ -837,8 +907,62 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     {
         settings = new();
         rotationDegrees = 0;
+        RestoreVideoCuts();
         Notify(string.Empty);
         QueuePreview();
+    }
+
+    internal double SnapVideoCutPosition(double seconds)
+    {
+        if (!double.IsFinite(seconds))
+            throw new ArgumentOutOfRangeException(nameof(seconds));
+        return video is null ? 0 : Math.Clamp(
+            Math.Round(seconds * video.FrameRate, MidpointRounding.AwayFromZero) / video.FrameRate,
+            VideoMinimum, video.EndSeconds);
+    }
+
+    public bool CanCutVideoAt(double seconds, bool cutLeft)
+    {
+        if (!CanScrub || video is null || IsSeeking || disposed)
+            return false;
+        double cut = SnapVideoCutPosition(seconds);
+        double duration = cutLeft ? video.EndSeconds - cut : cut - VideoMinimum;
+        return cut > VideoMinimum && cut < video.EndSeconds && duration + 0.000001 >= VideoFrameStep;
+    }
+
+    public void CutVideoAt(double seconds, bool cutLeft)
+    {
+        if (!CanCutVideoAt(seconds, cutLeft) || video is null)
+            return;
+        double cut = SnapVideoCutPosition(seconds);
+        ApplyVideoTrim(cutLeft ? video with { TrimStartSeconds = cut } : video with { TrimEndSeconds = cut });
+        Status = cutLeft
+            ? "Cut off the left of the edited video. Original unchanged; export saves only the retained range."
+            : "Cut off the right of the edited video. Original unchanged; export saves only the retained range.";
+    }
+
+    public void RestoreVideoCuts()
+    {
+        if (!CanScrub || !IsVideoTrimmed || video is null || disposed)
+            return;
+        ApplyVideoTrim(video with { TrimStartSeconds = 0, TrimEndSeconds = null });
+        Status = "Restored the full edited video. Original unchanged.";
+    }
+
+    private void ApplyVideoTrim(VideoInfo next)
+    {
+        bool resume = IsPlaying;
+        playbackCancellation?.Cancel();
+        playbackCancellation = null;
+        CancelSeek();
+        CancelPreview();
+        video = next;
+        videoPosition = Math.Clamp(framePosition, VideoMinimum, VideoMaximum);
+        Notify(nameof(VideoMinimum)); Notify(nameof(VideoMaximum)); Notify(nameof(VideoDuration));
+        Notify(nameof(VideoTrimEnd));
+        Notify(nameof(IsVideoTrimmed)); Notify(nameof(VideoTrimLabel)); Notify(nameof(VideoPosition)); Notify(nameof(VideoTimeLabel));
+        resumeAfterSeek = resume;
+        QueueSeek();
     }
 
     public void RotateLeft() => Rotate(-90);

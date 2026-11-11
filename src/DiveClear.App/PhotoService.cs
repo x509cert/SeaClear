@@ -84,7 +84,9 @@ public static class PhotoService
         return frame with { Pixels = destination };
     }
 
-    public static string ReadMetadata(string path)
+    public static string ReadMetadata(string path) => ReadDetails(path).Description;
+
+    internal static (string Description, bool PreviouslyEditedBySeaClear) ReadDetails(string path)
     {
         using var stream = File.OpenRead(path);
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
@@ -138,7 +140,7 @@ public static class PhotoService
                 // Optional EXIF fields must not prevent opening an otherwise decodable photo.
             }
         }
-        return string.Join(" | ", parts);
+        return (string.Join(" | ", parts), ExportMetadata.ReadPhotoAttribution(metadata));
     }
 
     public static void Export(string sourcePath, string destinationPath, CorrectionSettings settings,
@@ -155,7 +157,8 @@ public static class PhotoService
             ".png" => new PngBitmapEncoder(),
             _ => throw new NotSupportedException("Export supports JPEG (.jpg) and PNG (.png).")
         };
-        encoder.Frames.Add(BitmapFrame.Create(frame.ToBitmap(rotationDegrees), null, null,
+        encoder.Frames.Add(BitmapFrame.Create(frame.ToBitmap(rotationDegrees), null,
+            ExportMetadata.CreatePhoto(encoder is JpegBitmapEncoder),
             new ReadOnlyCollection<ColorContext>([new ColorContext(PixelFormats.Bgra32)])));
         // Encode next to the destination and replace only after a successful write.
         string temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";

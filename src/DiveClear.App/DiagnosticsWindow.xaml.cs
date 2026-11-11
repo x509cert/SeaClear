@@ -8,11 +8,15 @@ public partial class DiagnosticsWindow : Window
 {
     private readonly RuntimeDiagnostics diagnostics = new();
     private readonly DispatcherTimer timer;
+    private readonly EditorViewModel? editor;
     internal bool IsSampling => timer.IsEnabled;
     internal DiagnosticsHistory History { get; } = new();
 
-    public DiagnosticsWindow()
+    public DiagnosticsWindow() : this(null) { }
+
+    public DiagnosticsWindow(EditorViewModel? editor)
     {
+        this.editor = editor;
         InitializeComponent();
         MemoryGraph.History = AllocationGraph.History = CollectionGraph.History = History;
         CommandBindings.Add(new CommandBinding(MainWindow.DiagnosticsCommand, (_, _) => Close()));
@@ -43,7 +47,7 @@ public partial class DiagnosticsWindow : Window
 
     private void Sample()
     {
-        DiagnosticsText.Text = diagnostics.Sample();
+        DiagnosticsText.Text = diagnostics.Sample() + (editor is null ? "" : Environment.NewLine + editor.PlaybackDiagnostics.Describe());
         var sample = diagnostics.Latest;
         History.Add(sample);
         CollectionSummary.Text = $"GC collections since last sample: Gen 0 +{sample.Gen0Collections} / Gen 1 +{sample.Gen1Collections} / Gen 2 +{sample.Gen2Collections}"

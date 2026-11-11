@@ -3,13 +3,20 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading.Channels;
 using DiveClear.Core;
 
 namespace DiveClear.App;
 
 public sealed record VideoInfo(string Path, int Width, int Height, double DurationSeconds, double FrameRate)
 {
-    public double LastFrameSeconds => Math.Max(0, DurationSeconds - 1 / FrameRate);
+    public bool PreviouslyEditedBySeaClear { get; init; }
+    public double TrimStartSeconds { get; init; }
+    public double? TrimEndSeconds { get; init; }
+    public double EndSeconds => TrimEndSeconds ?? DurationSeconds;
+    public double EditedDurationSeconds => EndSeconds - TrimStartSeconds;
+    public bool IsTrimmed => TrimStartSeconds > 0 || EndSeconds < DurationSeconds;
+    public double LastFrameSeconds => Math.Max(TrimStartSeconds, EndSeconds - 1 / FrameRate);
     public string RateText => FrameRate.ToString("0.########", CultureInfo.InvariantCulture);
     public double PlaybackRate => Math.Min(30, FrameRate);
     public (int Width, int Height) PlaybackSize
@@ -28,6 +35,14 @@ public sealed record VideoInfo(string Path, int Width, int Height, double Durati
             double scale = Math.Min(1, (double)PhotoService.PreviewSize / Math.Max(Width, Height));
             return (Math.Max(1, (int)Math.Round(Width * scale)), Math.Max(1, (int)Math.Round(Height * scale)));
         }
+    }
+
+    internal void ValidateTrim()
+    {
+        if (!double.IsFinite(TrimStartSeconds) || !double.IsFinite(EndSeconds)
+            || TrimStartSeconds < 0 || EndSeconds > DurationSeconds || EndSeconds <= TrimStartSeconds
+            || (IsTrimmed && EditedDurationSeconds + 0.000001 < 1 / FrameRate))
+            throw new ArgumentOutOfRangeException(nameof(TrimStartSeconds), "The edited video range must be inside the source and contain at least one frame.");
     }
 }
 
@@ -55,16 +70,23 @@ public static class VideoService
         throw new FileNotFoundException("Video tools are not installed. Run .\\build.ps1 -Video, then reopen SeaClear.");
     }
 
-    public static async Task<VideoInfo> ProbeAsync(string path, CancellationToken token = default)
+    public static Task<VideoInfo> ProbeAsync(string path, CancellationToken token = default)
+        => ProbeCoreAsync(path, token, background: false);
+
+    private static async Task<VideoInfo> ProbeCoreAsync(string path, CancellationToken token, bool background)
     {
         token.ThrowIfCancellationRequested();
         path = Path.GetFullPath(path);
-        using var process = Start("ffprobe",
+        List<string> arguments = ["-v", "error"];
+        if (background)
+            arguments.AddRange(["-threads", "1"]);
+        arguments.AddRange(
         [
-            "-v", "error", "-select_streams", "v:0", "-show_entries",
-            "stream=width,height,avg_frame_rate,duration,sample_aspect_ratio,color_transfer:stream_side_data=rotation:format=duration",
+            "-select_streams", "v:0", "-show_entries",
+            "stream=width,height,avg_frame_rate,duration,sample_aspect_ratio,color_transfer:stream_side_data=rotation:format=duration:format_tags=comment",
             "-of", "json", "-i", path
         ]);
+        using var process = Start("ffprobe", arguments, background: background);
         using var cancellation = token.Register(() => Stop(process));
         var errors = process.StandardError.ReadToEndAsync();
         try
@@ -100,7 +122,10 @@ public static class VideoService
                 throw new NotSupportedException("Video frames must be between 1 and 100 megapixels.");
             if (!double.IsFinite(rate) || rate < 0.1 || rate > 240 || !double.IsFinite(duration) || duration <= 0)
                 throw new NotSupportedException("The video needs a finite duration and a frame rate between 0.1 and 240 fps.");
-            return new(path, width, height, duration, rate);
+            bool previouslyEdited = root.TryGetProperty("format", out var container)
+                && container.TryGetProperty("tags", out var tags) && tags.EnumerateObject().Any(tag =>
+                    tag.Name.Equals("comment", StringComparison.OrdinalIgnoreCase) && ExportMetadata.IsSeaClearEdit(tag.Value.ToString()));
+            return new(path, width, height, duration, rate) { PreviouslyEditedBySeaClear = previouslyEdited };
         }
         finally { Stop(process); }
     }
@@ -109,27 +134,44 @@ public static class VideoService
         CancellationToken token = default)
         => ReadFrameCoreAsync(video, seconds, preview, null, token);
 
+    internal static async Task<PhotoFrame> ReadThumbnailAsync(string path, CancellationToken token = default)
+    {
+        var video = await ProbeCoreAsync(path, token, background: true).ConfigureAwait(false);
+        double scale = Math.Min(1, 160.0 / Math.Max(video.Width, video.Height));
+        video = video with { Width = Math.Max(1, (int)(video.Width * scale)), Height = Math.Max(1, (int)(video.Height * scale)) };
+        return await ReadFrameCoreAsync(video, 0, true, null, token, background: true).ConfigureAwait(false);
+    }
+
     internal static Task<PhotoFrame> ReadFrameIntoAsync(VideoInfo video, double seconds, byte[] pixels,
         CancellationToken token = default)
         => ReadFrameCoreAsync(video, seconds, true, pixels, token);
 
     private static async Task<PhotoFrame> ReadFrameCoreAsync(VideoInfo video, double seconds, bool preview,
-        byte[]? pixels, CancellationToken token)
+        byte[]? pixels, CancellationToken token, bool background = false)
     {
         token.ThrowIfCancellationRequested();
+        video.ValidateTrim();
         if (!double.IsFinite(seconds))
             throw new ArgumentOutOfRangeException(nameof(seconds));
-        seconds = Math.Clamp(seconds, 0, video.LastFrameSeconds);
+        seconds = Math.Clamp(seconds, video.TrimStartSeconds, video.LastFrameSeconds);
         var (width, height) = preview ? video.PreviewSize : (video.Width, video.Height);
         int length = checked(width * height * 4);
         if (pixels is not null && pixels.Length != length)
             throw new ArgumentException("The pixel buffer must match the decoded frame size.", nameof(pixels));
-        using var process = Start("ffmpeg",
+        List<string> arguments = ["-v", "error", "-nostdin"];
+        // A single thumbnail must not start a full decoder/filter thread pool beside live playback.
+        if (background)
+            arguments.AddRange(["-threads", "1", "-filter_threads", "1"]);
+        arguments.AddRange(
         [
-            "-v", "error", "-nostdin", "-ss", Seconds(seconds), "-i", video.Path,
+            "-ss", Seconds(seconds), "-i", video.Path,
             "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn",
-            "-vf", $"scale={width}:{height},setsar=1", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"
+            "-vf", $"scale={width}:{height},setsar=1"
         ]);
+        if (background)
+            arguments.AddRange(["-threads", "1"]);
+        arguments.AddRange(["-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"]);
+        using var process = Start("ffmpeg", arguments, background: background);
         using var cancellation = token.Register(() => Stop(process));
         var errors = process.StandardError.ReadToEndAsync();
         try
@@ -147,30 +189,156 @@ public static class VideoService
 
     public static IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackAsync(
         VideoInfo video, double seconds, CancellationToken token = default)
-        => ReadPlaybackCoreAsync(video, seconds, null, false, token);
+        => ReadPlaybackCoreAsync(video, seconds, null, token);
 
     // The caller must not supply a buffer that is still retained by a displayed frame or worker.
     internal static IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackBufferedAsync(
         VideoInfo video, double seconds, Func<byte[]> acquirePixels, CancellationToken token = default, bool loop = false)
-        => ReadPlaybackCoreAsync(video, seconds, acquirePixels, loop, token);
+        => loop
+            ? ReadAheadPlaybackAsync(video, seconds, acquirePixels, token)
+            : ReadPlaybackCoreAsync(video, seconds, acquirePixels, token);
 
-    private static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackCoreAsync(
-        VideoInfo video, double seconds, Func<byte[]>? acquirePixels, bool loop, [EnumeratorCancellation] CancellationToken token)
+    private static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadAheadPlaybackAsync(
+        VideoInfo video, double seconds, Func<byte[]> acquirePixels, [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        video.ValidateTrim();
+        const int capacity = 4;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var frames = Channel.CreateBounded<(PhotoFrame Frame, double Position)>(new BoundedChannelOptions(capacity)
+        { SingleReader = true, SingleWriter = true });
+        var available = Channel.CreateBounded<byte[]>(capacity + 1);
+        var (width, height) = video.PlaybackSize;
+        for (int i = 0; i <= capacity; i++)
+            available.Writer.TryWrite(GC.AllocateUninitializedArray<byte>(checked(width * height * 4)));
+        var primed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task DecodeAsync()
+        {
+            Exception? error = null;
+            byte[] pixels = [];
+            try
+            {
+                await using var reader = ReadLoopingPlaybackAsync(video, seconds, () => pixels, cancellation.Token).GetAsyncEnumerator();
+                int count = 0;
+                while (true)
+                {
+                    pixels = await available.Reader.ReadAsync(cancellation.Token).ConfigureAwait(false);
+                    if (!await reader.MoveNextAsync().ConfigureAwait(false))
+                        break;
+                    await frames.Writer.WriteAsync(reader.Current, cancellation.Token).ConfigureAwait(false);
+                    if (++count == 3)
+                        primed.TrySetResult();
+                }
+            }
+            catch (Exception ex) { error = ex; }
+            finally
+            {
+                frames.Writer.TryComplete(error);
+                primed.TrySetResult();
+            }
+        }
+        var decoding = Task.Run(DecodeAsync);
+        try
+        {
+            await primed.Task.WaitAsync(token).ConfigureAwait(false);
+            await foreach (var (frame, position) in frames.Reader.ReadAllAsync(token).ConfigureAwait(false))
+            {
+                byte[] pixels = acquirePixels();
+                if (pixels.Length != frame.Pixels.Length)
+                    throw new ArgumentException("The pixel buffer must match the playback frame size.", nameof(acquirePixels));
+                frame.Pixels.CopyTo(pixels, 0);
+                available.Writer.TryWrite(frame.Pixels);
+                yield return (frame with { Pixels = pixels }, position);
+            }
+        }
+        finally
+        {
+            cancellation.Cancel();
+            await decoding.ConfigureAwait(false);
+        }
+    }
+
+    private static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadLoopingPlaybackAsync(
+        VideoInfo video, double seconds, Func<byte[]> acquirePixels, [EnumeratorCancellation] CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        video.ValidateTrim();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var (width, height) = video.PlaybackSize;
+        byte[] currentBuffer = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
+        byte[] nextBuffer = GC.AllocateUninitializedArray<byte>(currentBuffer.Length);
+        IAsyncEnumerator<(PhotoFrame Frame, double Position)> Reader(double start, byte[] buffer)
+            => ReadPlaybackCoreAsync(video, start, () => buffer, cancellation.Token).GetAsyncEnumerator();
+        var current = Reader(seconds, currentBuffer);
+        IAsyncEnumerator<(PhotoFrame Frame, double Position)>? next = null;
+        Task<bool>? nextReady = null;
+        try
+        {
+            bool ready = await current.MoveNextAsync().ConfigureAwait(false);
+            while (ready)
+            {
+                token.ThrowIfCancellationRequested();
+                var (frame, position) = current.Current;
+                bool singleFrame = video.EditedDurationSeconds <= 1 / video.FrameRate + 0.000001;
+                // Prime the next pass in a separate buffer while the current pass plays.
+                if (!singleFrame && next is null)
+                {
+                    next = Reader(video.TrimStartSeconds, nextBuffer);
+                    nextReady = next.MoveNextAsync().AsTask();
+                }
+                byte[] pixels = acquirePixels();
+                if (pixels.Length != frame.Pixels.Length)
+                    throw new ArgumentException("The pixel buffer must match the playback frame size.", nameof(acquirePixels));
+                frame.Pixels.CopyTo(pixels, 0);
+                yield return (frame with { Pixels = pixels }, position);
+                if (singleFrame)
+                    continue;
+                ready = await current.MoveNextAsync().ConfigureAwait(false);
+                if (!ready)
+                {
+                    await current.DisposeAsync().ConfigureAwait(false);
+                    current = next!;
+                    next = null;
+                    ready = await nextReady!.ConfigureAwait(false);
+                    nextReady = null;
+                    (currentBuffer, nextBuffer) = (nextBuffer, currentBuffer);
+                }
+            }
+        }
+        finally
+        {
+            cancellation.Cancel();
+            if (nextReady is not null)
+            {
+                try { await nextReady.ConfigureAwait(false); }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidOperationException
+                    or System.ComponentModel.Win32Exception)
+                { }
+            }
+            await current.DisposeAsync().ConfigureAwait(false);
+            if (next is not null)
+                await next.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackCoreAsync(
+        VideoInfo video, double seconds, Func<byte[]>? acquirePixels, [EnumeratorCancellation] CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        video.ValidateTrim();
         if (!double.IsFinite(seconds))
             throw new ArgumentOutOfRangeException(nameof(seconds));
-        seconds = Math.Clamp(seconds, 0, video.LastFrameSeconds);
+        seconds = Math.Clamp(seconds, video.TrimStartSeconds, video.LastFrameSeconds);
         var (width, height) = video.PlaybackSize;
         string rate = video.PlaybackRate.ToString("0.########", CultureInfo.InvariantCulture);
         List<string> arguments = ["-v", "error", "-nostdin"];
-        if (loop)
-            arguments.AddRange(["-stream_loop", "-1"]);
+        arguments.AddRange(["-ss", Seconds(seconds), "-i", video.Path]);
+        if (video.IsTrimmed)
+            arguments.AddRange(["-t", Seconds(video.EndSeconds - seconds)]);
         arguments.AddRange(
         [
-            "-ss", Seconds(seconds), "-i", video.Path,
             "-map", "0:v:0", "-an", "-sn", "-dn",
-            "-vf", $"setpts=PTS-STARTPTS,fps={rate},scale={width}:{height},setsar=1",
+            "-vf", $"setpts=PTS-STARTPTS,fps={rate}{(video.IsTrimmed ? ":eof_action=pass" : "")},scale={width}:{height},setsar=1",
             "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"
         ]);
         using var process = Start("ffmpeg", arguments);
@@ -189,12 +357,6 @@ public static class VideoService
                 if (!await ReadPixelsAsync(process.StandardOutput.BaseStream, pixels, token).ConfigureAwait(false))
                     break;
                 double position = seconds + index++ / video.PlaybackRate;
-                if (loop)
-                {
-                    position %= video.DurationSeconds;
-                    if (video.DurationSeconds - position < 0.000001)
-                        position = 0;
-                }
                 yield return (new(pixels, width, height, 96, 96), Math.Min(video.LastFrameSeconds, position));
             }
             await process.WaitForExitAsync(token).ConfigureAwait(false);
@@ -209,6 +371,7 @@ public static class VideoService
         IProgress<double>? progress = null, CancellationToken token = default, int rotationDegrees = 0)
     {
         token.ThrowIfCancellationRequested();
+        video.ValidateTrim();
         settings.Validate();
         if (rotationDegrees is not (0 or 90 or 180 or 270))
             throw new ArgumentOutOfRangeException(nameof(rotationDegrees));
@@ -248,7 +411,8 @@ public static class VideoService
         };
         using var decoder = Start("ffmpeg",
         [
-            "-v", "error", "-nostdin", "-i", video.Path, "-map", "0:v:0", "-an", "-sn", "-dn",
+            "-v", "error", "-nostdin", "-ss", Seconds(video.TrimStartSeconds), "-i", video.Path,
+            "-t", Seconds(video.EditedDurationSeconds), "-map", "0:v:0", "-an", "-sn", "-dn",
             "-vf", $"setpts=PTS-STARTPTS,fps={video.RateText},scale={video.Width}:{video.Height},setsar=1",
             "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"
         ]);
@@ -260,10 +424,11 @@ public static class VideoService
             [
                 "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pixel_format", "bgra",
                 "-video_size", $"{video.Width}x{video.Height}", "-framerate", video.RateText, "-i", "pipe:0",
-                "-i", video.Path, "-map", "0:v:0", "-map", "1:a:0?", "-map_metadata", "-1",
+                "-ss", Seconds(video.TrimStartSeconds), "-i", video.Path, "-map", "0:v:0", "-map", "1:a:0?", "-map_metadata", "-1",
                 "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
                 "-vf", rotation + "pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1",
-                "-c:a", "aac", "-b:a", "192k", "-t", Seconds(video.DurationSeconds),
+                "-c:a", "aac", "-b:a", "192k", "-t", Seconds(video.EditedDurationSeconds),
+                "-metadata", $"comment={ExportMetadata.CreateComment()}",
                 "-metadata:s:v:0", "rotate=0", "-movflags", "+faststart", destination
             ], input: true);
             using var encoderCancellation = token.Register(() => Stop(encoder));
@@ -278,7 +443,7 @@ public static class VideoService
                     ColorProcessor.ProcessInto(pixels, corrected, video.Width, video.Height, settings, token);
                     await encoder.StandardInput.BaseStream.WriteAsync(corrected, token);
                     frames++;
-                    progress?.Report(Math.Min(0.99, frames / (video.DurationSeconds * video.FrameRate)));
+                    progress?.Report(Math.Min(0.99, frames / (video.EditedDurationSeconds * video.FrameRate)));
                 }
                 await decoder.WaitForExitAsync(token);
                 CheckExit(decoder, await decodeErrors);
@@ -297,7 +462,7 @@ public static class VideoService
         finally { Stop(decoder); }
     }
 
-    private static Process Start(string tool, IEnumerable<string> arguments, bool input = false)
+    private static Process Start(string tool, IEnumerable<string> arguments, bool input = false, bool background = false)
     {
         var start = new ProcessStartInfo(FindTool(tool))
         {
@@ -309,7 +474,17 @@ public static class VideoService
         };
         foreach (string argument in arguments)
             start.ArgumentList.Add(argument);
-        return Process.Start(start) ?? throw new IOException($"Could not start {tool}.");
+        var process = Process.Start(start) ?? throw new IOException($"Could not start {tool}.");
+        if (background)
+        {
+            try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                Trace.TraceWarning($"Could not lower thumbnail process priority: {ex.Message}");
+            }
+        }
+        return process;
     }
 
     private static async Task<bool> ReadPixelsAsync(Stream stream, byte[] pixels, CancellationToken token)
