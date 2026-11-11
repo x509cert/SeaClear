@@ -46,7 +46,7 @@
                 </Button>
                 <Button Content="{Binding PlaybackLabel}" Click="Playback_Click" IsEnabled="{Binding CanPlay}"
                         Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
-                        Padding="12,5" Margin="0,0,12,0" ToolTip="Play / pause (P or Space)"
+                        Padding="12,5" Margin="0,0,12,0" ToolTip="Play / stop (P or Space). Stop keeps the current frame."
                         AutomationProperties.AutomationId="FullscreenPlayback"/>
                 <TextBlock Text="F12 / Esc to return" Foreground="#E8F0F4" VerticalAlignment="Center"/>
             </StackPanel>

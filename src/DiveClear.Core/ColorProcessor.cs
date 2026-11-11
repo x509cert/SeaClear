@@ -31,13 +31,14 @@ public static class ColorProcessor
         ProcessCore(source, destination, width, height, settings, cancellationToken);
     }
 
-    /// <summary>Aligns visible 99.5th-percentile highlights within channel limits, keeping every visible peak at or below 95%.</summary>
+    /// <summary>Fits nonempty channels with a 3% shadow floor and 95% peak ceiling, within channel limits.</summary>
     public static CorrectionSettings AutoFitRgb(byte[] source, int width, int height, CorrectionSettings settings,
         CancellationToken cancellationToken = default)
     {
         Validate(source, width, height, settings, cancellationToken);
         var transform = new Transform(settings);
         double redPeak = 0, greenPeak = 0, bluePeak = 0;
+        double redMinimum = double.PositiveInfinity, greenMinimum = double.PositiveInfinity, blueMinimum = double.PositiveInfinity;
         int visible = 0;
         for (int i = 0; i < source.Length; i += 4)
         {
@@ -50,6 +51,9 @@ public static class ColorProcessor
             redPeak = Math.Max(redPeak, r);
             greenPeak = Math.Max(greenPeak, g);
             bluePeak = Math.Max(bluePeak, b);
+            redMinimum = Math.Min(redMinimum, r);
+            greenMinimum = Math.Min(greenMinimum, g);
+            blueMinimum = Math.Min(blueMinimum, b);
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (visible == 0)
@@ -68,21 +72,23 @@ public static class ColorProcessor
             bins[binCount + Bin(g, greenPeak)]++;
             bins[binCount * 2 + Bin(b, bluePeak)]++;
         }
-        double redHighlight = Highlight(Percentile(bins[..binCount], redPeak, visible), redPeak, settings.RedGain, settings.RedLuminosity);
-        double greenHighlight = Highlight(Percentile(bins.Slice(binCount, binCount), greenPeak, visible), greenPeak, settings.GreenGain, settings.GreenLuminosity);
-        double blueHighlight = Highlight(Percentile(bins[(binCount * 2)..], bluePeak, visible), bluePeak, settings.BlueGain, settings.BlueLuminosity);
+        double redHighlight = Highlight(Percentile(bins[..binCount], redPeak, visible), redPeak);
+        double greenHighlight = Highlight(Percentile(bins.Slice(binCount, binCount), greenPeak, visible), greenPeak);
+        double blueHighlight = Highlight(Percentile(bins[(binCount * 2)..], bluePeak, visible), bluePeak);
         // Invert the shoulder so the populated highlights land near 95% after protection.
         double range = HighlightLimit - HighlightKnee;
         double target = HighlightKnee + range * (Linear[242] - HighlightKnee) / (HighlightLimit - Linear[242]);
         double peakCeiling = target;
-        target = LimitTarget(target, redHighlight, redPeak, settings.RedGain, settings.RedLuminosity, peakCeiling);
-        target = LimitTarget(target, greenHighlight, greenPeak, settings.GreenGain, settings.GreenLuminosity, peakCeiling);
-        target = LimitTarget(target, blueHighlight, bluePeak, settings.BlueGain, settings.BlueLuminosity, peakCeiling);
-        if (redHighlight <= 0 && greenHighlight <= 0 && blueHighlight <= 0)
+        double shadowFloor = Linear[8];
+        target = LimitTarget(target, redMinimum, redPeak, redHighlight, shadowFloor, peakCeiling);
+        target = LimitTarget(target, greenMinimum, greenPeak, greenHighlight, shadowFloor, peakCeiling);
+        target = LimitTarget(target, blueMinimum, bluePeak, blueHighlight, shadowFloor, peakCeiling);
+        if (redHighlight <= 0 && greenHighlight <= 0 && blueHighlight <= 0
+            && settings.RedLuminosity <= 0 && settings.GreenLuminosity <= 0 && settings.BlueLuminosity <= 0)
             return settings;
-        var red = Fit(redHighlight, settings.RedGain, settings.RedLuminosity, target);
-        var green = Fit(greenHighlight, settings.GreenGain, settings.GreenLuminosity, target);
-        var blue = Fit(blueHighlight, settings.BlueGain, settings.BlueLuminosity, target);
+        var red = Fit(redMinimum, redPeak, redHighlight, settings.RedGain, settings.RedLuminosity);
+        var green = Fit(greenMinimum, greenPeak, greenHighlight, settings.GreenGain, settings.GreenLuminosity);
+        var blue = Fit(blueMinimum, bluePeak, blueHighlight, settings.BlueGain, settings.BlueLuminosity);
         cancellationToken.ThrowIfCancellationRequested();
         return settings with
         {
@@ -110,38 +116,34 @@ public static class ColorProcessor
             return maximum;
         }
 
-        static double MaximumScale(double gain, double luminosity)
-        {
-            double scale = double.MaxValue;
-            if (gain > 0)
-                scale = Math.Min(scale, 2 / gain);
-            if (luminosity != 0)
-                scale = Math.Min(scale, 1 / Math.Abs(luminosity));
-            return scale;
-        }
+        static double Highlight(double percentile, double maximum) => percentile > 0 ? percentile : maximum;
 
-        static double Highlight(double percentile, double maximum, double gain, double luminosity)
+        static double LimitTarget(double target, double minimum, double maximum, double highlight, double floor, double ceiling)
         {
-            double highlight = percentile * gain + luminosity;
-            // A mostly black channel can still contain a visible bright outlier.
-            return highlight > 0 ? highlight : Math.Max(0, maximum * gain + luminosity);
-        }
-
-        static double LimitTarget(double target, double highlight, double maximum, double gain, double luminosity, double peakCeiling)
-        {
-            if (highlight <= 0)
+            if (maximum <= 0)
                 return target;
-            double peak = maximum * gain + luminosity;
-            return Math.Min(target, Math.Min(highlight * MaximumScale(gain, luminosity), peakCeiling * (highlight / peak)));
+            double limit = ceiling * (highlight / maximum);
+            if (minimum * (ceiling / maximum) < floor && maximum > minimum)
+                limit = floor + (ceiling - floor) * ((highlight - minimum) / (maximum - minimum));
+            // A gain-limited channel must not darken every other channel to its achievable level.
+            return Math.Min(target, limit);
         }
 
-        static (double Gain, double Luminosity) Fit(double highlight, double gain, double luminosity, double target)
+        (double Gain, double Luminosity) Fit(double minimum, double maximum, double highlight, double gain, double luminosity)
         {
-            if (highlight <= 0)
+            if (maximum <= 0)
                 return (gain, luminosity);
-            double scale = Math.Min(target / highlight, MaximumScale(gain, luminosity));
-            // Scale the offset too, so lifted highlights are not left clipped after reducing gain.
-            return (Math.Clamp(gain * scale, 0, 2), Math.Clamp(luminosity * scale, -1, 1));
+            gain = Math.Min(2, target / highlight);
+            luminosity = 0;
+            if (minimum * gain < shadowFloor)
+            {
+                if (highlight > minimum && target > shadowFloor)
+                    gain = Math.Min(gain, (target - shadowFloor) / (highlight - minimum));
+                if (maximum > minimum)
+                    gain = Math.Min(gain, (peakCeiling - shadowFloor) / (maximum - minimum));
+                luminosity = shadowFloor - minimum * gain;
+            }
+            return (Math.Clamp(gain, 0, 2), Math.Clamp(luminosity, 0, 1));
         }
     }
 

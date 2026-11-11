@@ -1,0 +1,74 @@
+<UserControl x:Class="DiveClear.App.PixelInspectorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="306" IsHitTestVisible="False" Focusable="False"
+             FontFamily="Segoe UI" FontSize="11" Foreground="#E8F0F4"
+             AutomationProperties.Name="Pixel RGB comparison">
+    <UserControl.Resources>
+        <Style TargetType="ProgressBar">
+            <Setter Property="Minimum" Value="0"/>
+            <Setter Property="Maximum" Value="255"/>
+            <Setter Property="Height" Value="13"/>
+            <Setter Property="Margin" Value="0,2"/>
+            <Setter Property="Background" Value="#091219"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid x:Name="PART_Track" Background="{TemplateBinding Background}" ClipToBounds="True">
+                            <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="PixelReadingTemplate">
+            <StackPanel>
+                <TextBlock Text="{Binding Label}" Foreground="#4DDCC3" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="68"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBlock Text="R" Width="29" VerticalAlignment="Center"/>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Red}" Width="29" TextAlignment="Right"/>
+                            <ProgressBar Value="{Binding Red, Mode=OneWay}" Foreground="#E34E55" AutomationProperties.Name="Red"/>
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock Text="G" Width="29" VerticalAlignment="Center"/>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Green}" Width="29" TextAlignment="Right"/>
+                            <ProgressBar Value="{Binding Green, Mode=OneWay}" Foreground="#59AF63" AutomationProperties.Name="Green"/>
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock Text="B" Width="29" VerticalAlignment="Center"/>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Blue}" Width="29" TextAlignment="Right"/>
+                            <ProgressBar Value="{Binding Blue, Mode=OneWay}" Foreground="#348FE0" AutomationProperties.Name="Blue"/>
+                        </DockPanel>
+                        <DockPanel ToolTip="Luminosity: Rec.709 luma, 0.2126 R + 0.7152 G + 0.0722 B (0-255)">
+                            <TextBlock Text="Lum" Width="29" VerticalAlignment="Center" FontSize="10"/>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Luminosity}" Width="29" TextAlignment="Right"/>
+                            <ProgressBar Value="{Binding Luminosity, Mode=OneWay}" Foreground="#CAD8DF" AutomationProperties.Name="Luminosity"/>
+                        </DockPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                        <Border Width="56" Height="56" Background="{Binding Swatch}" BorderBrush="#9EB2BE" BorderThickness="1"
+                                AutomationProperties.Name="Pixel color sample"/>
+                        <TextBlock Text="{Binding Coordinates}" HorizontalAlignment="Center" FontSize="9" Foreground="#9EB2BE" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+    <Border Background="#F514212A" BorderBrush="#526C7C" BorderThickness="1" CornerRadius="6" Padding="10">
+        <StackPanel>
+            <ContentControl Content="{Binding Current}" ContentTemplate="{StaticResource PixelReadingTemplate}"/>
+            <Border Height="1" Background="#344A57" Margin="0,9"/>
+            <ContentControl Content="{Binding Other}" ContentTemplate="{StaticResource PixelReadingTemplate}"/>
+            <TextBlock Foreground="#9EB2BE" FontSize="9" Margin="0,9,0,0">
+                <Run Text="{Binding SamplingLabel, Mode=OneWay}"/><LineBreak/>
+                <Run Text="Luminosity: Rec.709 luma (0-255)"/>
+            </TextBlock>
+        </StackPanel>
+    </Border>
+</UserControl>

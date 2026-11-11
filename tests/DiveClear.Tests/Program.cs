@@ -62,6 +62,26 @@ internal static partial class Program
                     await RunVideoTrimTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--pixel-inspector-only"))
+                {
+                    await RunPixelInspectorTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--linked-rgb-only"))
+                {
+                    await RunLinkedRgbTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--verification-modes-only"))
+                {
+                    await RunVerificationModeTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--compressed-only"))
+                {
+                    await RunCompressedExportTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--attribution-only"))
                 {
                     await RunAttributionTests();
@@ -86,6 +106,8 @@ internal static partial class Program
                 {
                     RunExportFrameTests();
                     await RunLosslessExportTests();
+                    await RunVerificationModeTests();
+                    await RunCompressedExportTests();
                     await RunVideoTests();
                     return;
                 }
@@ -100,6 +122,11 @@ internal static partial class Program
                     await RunExportBenchmark();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--verification-benchmark"))
+                {
+                    await RunVerificationBenchmark();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--core-only"))
                     Console.WriteLine($"CPU: {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}; SIMD128: {System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated}; AVX2: {System.Runtime.Intrinsics.X86.Avx2.IsSupported}");
                 RunCoreTests();
@@ -108,6 +135,8 @@ internal static partial class Program
                 RunBufferReuseTests();
                 RunExportFrameTests();
                 await RunLosslessExportTests();
+                await RunVerificationModeTests();
+                await RunCompressedExportTests();
                 await RunDiagnosticsTests();
                 RunPhotoTests();
                 await RunAttributionTests();
@@ -117,6 +146,8 @@ internal static partial class Program
                 await RunPresentationTests();
                 await RunPanelTests();
                 await RunEditorTests();
+                await RunLinkedRgbTests();
+                await RunPixelInspectorTests();
                 await RunFolderTests();
                 await RunFolderPlaybackTests();
                 await RunReviewTests();
@@ -554,7 +585,7 @@ internal static partial class Program
             Check(ColorProcessor.Process(input, 256, 1, repeated).SequenceEqual(output),
                 "Repeating Auto RGB changed an already-fitted image.");
         });
-        Test("Auto RGB aligns populated highlights despite sparse bright outliers and shared gain limits", () =>
+        Test("Auto RGB aligns populated highlights despite bright outliers without dimming other channels to a gain-limited channel", () =>
         {
             byte[] pixels = Enumerable.Range(0, 4096)
                 .SelectMany(i => i == 4095 ? new byte[] { 255, 255, 255, 255 } : new byte[] { 210, 180, 100, 255 }).ToArray();
@@ -567,8 +598,54 @@ internal static partial class Program
             pixels = Enumerable.Repeat(new byte[] { 210, 180, 30, 255 }, 4096).SelectMany(pixel => pixel).ToArray();
             fitted = ColorProcessor.AutoFitRgb(pixels, 64, 64, settings);
             output = ColorProcessor.Process(pixels, 64, 64, fitted);
-            Check(fitted.RedGain == 2 && output[..3].Max() - output[..3].Min() <= 1,
-                "A limited red gain left green and blue above the shared achievable highlight level.");
+            Check(fitted.RedGain == 2 && output[0] == 242 && output[1] == 242 && output[2] is > 8 and < 242,
+                "A weak red channel dimmed the other channels instead of respecting its own gain limit.");
+        });
+        Test("Auto RGB fits both ends, recovers crushed channel offsets, and preserves shadow detail and brightness", () =>
+        {
+            byte[] pixels = Enumerable.Range(0, 256).SelectMany(i => new byte[]
+            {
+                (byte)i, (byte)(i * 3 / 4), (byte)(i / 4), (byte)(i % 2 == 0 ? 37 : 255)
+            }).ToArray();
+            byte[] original = (byte[])pixels.Clone();
+            var settings = CorrectionSettings.Neutral with
+            {
+                RedGain = 0.6,
+                GreenGain = 1.4,
+                BlueGain = 1.8,
+                RedLuminosity = -0.2,
+                GreenLuminosity = -0.15,
+                BlueLuminosity = -0.1
+            };
+            byte[] before = ColorProcessor.Process(pixels, 256, 1, settings);
+            Check(Enumerable.Range(0, 256).All(i => before[i * 4 + 2] == 0),
+                "The shadow fixture did not exercise a completely crushed red channel.");
+            var fitted = ColorProcessor.AutoFitRgb(pixels, 256, 1, settings);
+            fitted.Validate();
+            byte[] output = ColorProcessor.Process(pixels, 256, 1, fitted);
+            for (int channel = 0; channel < 3; channel++)
+            {
+                byte[] values = Enumerable.Range(0, 256).Select(i => output[i * 4 + channel]).ToArray();
+                Check(values.Min() == 8 && values.Max() <= 242 && values.Distinct().Count() > 40,
+                    "Auto RGB left a channel on the black floor, clipped a highlight, or flattened recoverable shadow detail.");
+            }
+            Check(output[^4] == 242 && output[^3] == 242 && output[^2] > 50 && fitted.RedGain == 2,
+                "The weak red channel still darkened the whole image or was not recovered within its gain limit.");
+            Check(pixels.SequenceEqual(original) && Enumerable.Range(0, 256).All(i => output[i * 4 + 3] == pixels[i * 4 + 3]),
+                "Shadow fitting modified the source or alpha.");
+            Check(ColorProcessor.Process(pixels, 256, 1, ColorProcessor.AutoFitRgb(pixels, 256, 1, fitted)).SequenceEqual(output),
+                "Repeating a shadow-protected fit drifted the image.");
+        });
+        Test("Auto RGB does not pull positive shadows down to black or include transparent shadow extrema", () =>
+        {
+            byte[] visible = Enumerable.Range(80, 141).SelectMany(i => new byte[] { (byte)i, (byte)i, (byte)i, 255 }).ToArray();
+            byte[] pixels = [.. visible, 0, 0, 0, 0, 255, 255, 255, 0];
+            var fitted = ColorProcessor.AutoFitRgb(pixels, pixels.Length / 4, 1, CorrectionSettings.Neutral);
+            byte[] output = ColorProcessor.Process(pixels, pixels.Length / 4, 1, fitted);
+            Check(fitted == ColorProcessor.AutoFitRgb(visible, 141, 1, CorrectionSettings.Neutral)
+                && fitted.RedLuminosity == 0 && fitted.GreenLuminosity == 0 && fitted.BlueLuminosity == 0
+                && output[0] > 80 && output[1] > 80 && output[2] > 80,
+                "Auto RGB stretched already-positive shadows down to black or included invisible pixels in its endpoint fit.");
         });
         Test("Auto RGB keeps sparse peaks below 95% even when channel percentiles are black", () =>
         {
@@ -594,7 +671,9 @@ internal static partial class Program
                 byte[] output = ColorProcessor.Process(pixels, 64, 64, fitted);
                 Check(fitted.ProtectHighlights && output[^4..^1].All(value => value == 242),
                     "A sparse channel peak was skipped because its populated highlights were black.");
-                Check(output[..^4].SequenceEqual(pixels[..^4]), "Fitting sparse highlights lifted the black background.");
+                Check(Enumerable.Range(0, 4095).All(i => output[i * 4] == 8 && output[i * 4 + 1] == 8
+                    && output[i * 4 + 2] == 8 && output[i * 4 + 3] == 255),
+                    "Fitting sparse highlights did not retain the protected shadow floor and alpha.");
                 Check(ColorProcessor.Process(pixels, 64, 64, ColorProcessor.AutoFitRgb(pixels, 64, 64, fitted)).SequenceEqual(output),
                     "Repeating a peak-limited fit changed the image.");
             }
@@ -625,6 +704,10 @@ internal static partial class Program
                 "An entirely transparent frame changed channel settings.");
             Check(ColorProcessor.AutoFitRgb([0, 0, 0, 255], 1, 1, CorrectionSettings.Neutral) == CorrectionSettings.Neutral,
                 "A black frame was divided by zero or lifted artificially.");
+            var liftedBlack = ColorProcessor.AutoFitRgb([0, 0, 0, 255], 1, 1,
+                CorrectionSettings.Neutral with { RedLuminosity = 1, GreenLuminosity = 1, BlueLuminosity = 1 });
+            Check(ColorProcessor.Process([0, 0, 0, 255], 1, 1, liftedBlack)[..3].All(value => value <= 242),
+                "A constant luminosity offset bypassed the peak ceiling on an otherwise empty channel.");
         });
         Test("Auto RGB respects channel limits, rejects invalid input, and observes cancellation", () =>
         {
@@ -1830,8 +1913,9 @@ internal static partial class Program
                 await WaitForPreview(editor);
                 byte[] output = ReadPixels(editor.Preview!);
                 for (int channel = 0; channel < 3; channel++)
-                    Check(Enumerable.Range(0, output.Length / 4).Max(i => output[i * 4 + channel]) == 242,
-                        "The fitted preview did not align channel highlights below clipping.");
+                    Check(Enumerable.Range(0, output.Length / 4).Max(i => output[i * 4 + channel]) == 242
+                        && Enumerable.Range(0, output.Length / 4).Min(i => output[i * 4 + channel]) >= 8,
+                        "The fitted preview left a channel's shadows or highlights clipped.");
                 Check(!editor.ShowOriginal && editor.Exposure == 3 && editor.RotationDegrees == 90
                     && source.SequenceEqual(ReadPixels(editor.OriginalPreview!)),
                     "Auto RGB changed the source, exposure, or rotation, or left the corrected result hidden.");
@@ -2528,6 +2612,125 @@ internal static partial class Program
 
     private static async Task RunVideoTrimTests()
     {
+        await TestAsync("Timeline transport buttons seek within the playable range and preserve playback mode", async () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "timeline-transport.mp4");
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=5:duration=30",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", source]);
+            var window = new MainWindow();
+            var editor = window.Editor;
+            window.Show();
+            try
+            {
+                await editor.LoadAsync(source);
+                Button TransportButton(string name) => FindVisuals<Button>(window).Single(button =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(button) == name);
+                void Click(string name) => TransportButton(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Click("VideoPlaybackToggle");
+                await WaitForPreview(editor);
+                var transport = (WrapPanel)window.FindName("VideoTransportControls");
+                string[] expectedButtons = ["VideoStart", "VideoBack10", "VideoBack5", "VideoPlaybackToggle", "VideoForward5", "VideoForward10"];
+                Check(transport.Children.OfType<Button>().Select(System.Windows.Automation.AutomationProperties.GetAutomationId)
+                    .SequenceEqual(expectedButtons), "The timeline transport controls are missing or out of order.");
+                Check(!FindVisuals<Button>(window).Any(button =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "VideoPlayback"),
+                    "The old left-side play/pause button is still present.");
+                window.Width = window.MinWidth;
+                window.Height = window.MinHeight;
+                window.UpdateLayout();
+                var timeline = (Slider)window.FindName("VideoTimeline");
+                var toggle = TransportButton("VideoPlaybackToggle");
+                void CheckToggle(string label)
+                {
+                    Check(System.Windows.Automation.AutomationProperties.GetName(toggle) == label
+                        && FindVisuals<TextBlock>(toggle).Single().Text == label,
+                        "The playback toggle's visible and accessible labels disagree with playback.");
+                }
+                CheckToggle("Play");
+                Check(timeline.ActualHeight >= 32, "The timeline's click target was not enlarged.");
+                var thinTrack = (Border)timeline.Template.FindName("VideoPlayableTrack", timeline);
+                Check(thinTrack.ActualHeight == 4, "Enlarging the hit target also thickened the visible timeline.");
+                foreach (double x in new[] { timeline.ActualWidth * 0.1, timeline.ActualWidth * 0.5, timeline.ActualWidth * 0.9 })
+                    foreach (double y in new[] { 2d, timeline.ActualHeight - 2 })
+                        Check(timeline.InputHitTest(new Point(x, y)) is Visual hit && timeline.IsAncestorOf(hit),
+                            "The enlarged timeline contains an unclickable area above or below the visible line.");
+                var preview = (FrameworkElement)window.FindName("PreviewSurface");
+                double timelineBottom = timeline.TranslatePoint(new Point(0, timeline.ActualHeight), window).Y;
+                double previewLeft = preview.TranslatePoint(new Point(), window).X;
+                foreach (string name in expectedButtons)
+                {
+                    var button = TransportButton(name);
+                    var point = button.TranslatePoint(new Point(), window);
+                    Check(button.IsVisible && button.IsEnabled && FindVisuals<System.Windows.Shapes.Path>(button).Any()
+                        && point.Y >= timelineBottom && point.X >= previewLeft
+                        && point.X + button.ActualWidth <= previewLeft + preview.ActualWidth,
+                        $"{name} lacks an icon or is clipped/misplaced at the minimum window size.");
+                }
+                editor.VideoPosition = 15;
+                await WaitForPreview(editor);
+                foreach (var (name, expected) in new[]
+                {
+                    ("VideoBack10", 5d), ("VideoForward10", 15d), ("VideoBack5", 10d),
+                    ("VideoForward5", 15d), ("VideoStart", 0d), ("VideoBack10", 0d)
+                })
+                {
+                    Click(name);
+                    await WaitForPreview(editor);
+                    Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - expected) < 0.001,
+                        $"{name} sought to {editor.FramePosition} instead of {expected}, or started playback.");
+                }
+                editor.VideoPosition = 26;
+                await WaitForPreview(editor);
+                Click("VideoForward10");
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - editor.VideoMaximum) < 0.001,
+                    "Skipping beyond the full video did not stop at its last frame.");
+                editor.CutVideoAt(8, true);
+                await WaitForPreview(editor);
+                editor.CutVideoAt(22, false);
+                await WaitForPreview(editor);
+                editor.VideoPosition = 12;
+                await WaitForPreview(editor);
+                Click("VideoBack10");
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && editor.FramePosition == 8,
+                    "Skipping left of a trimmed clip restarted playback instead of clamping to its start.");
+                Click("VideoForward10");
+                await WaitForPreview(editor);
+                Click("VideoForward5");
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - editor.VideoMaximum) < 0.001,
+                    "Skipping right of a trimmed clip restarted it instead of clamping to its last frame.");
+                Click("VideoStart");
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && editor.FramePosition == 8, "Start did not seek to the retained clip's start.");
+                Click("VideoPlaybackToggle");
+                await WaitForPlaybackFrame(editor, 8.2);
+                CheckToggle("Stop");
+                double target = editor.VideoPosition + 5;
+                Click("VideoForward5");
+                await WaitForPreview(editor);
+                Check(editor.IsPlaying && Math.Abs(editor.FramePosition - target) < 0.21,
+                    "Skipping while playing failed to seek five seconds ahead and resume.");
+                Click("VideoBack10");
+                Click("VideoForward5");
+                await WaitForPreview(editor);
+                Check(editor.IsPlaying && Math.Abs(editor.FramePosition - 13) < 0.21,
+                    "Rapid skip clicks did not coalesce or preserve playback mode.");
+                Click("VideoForward10");
+                Click("VideoPlaybackToggle");
+                await WaitForPreview(editor);
+                CheckToggle("Play");
+                Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - editor.VideoMaximum) < 0.001,
+                    "Pause during a pending skip resumed playback or discarded the seek.");
+                await editor.LoadAsync(CreateFixture("timeline-transport-photo.png", 4, 4));
+                await WaitForPreview(editor);
+                Check(!transport.IsVisible && expectedButtons.All(name => !TransportButton(name).IsEnabled),
+                    "Video transport buttons remained visible or enabled for a photo.");
+            }
+            finally { window.Close(); }
+        });
         await TestAsync("Right-clicking the timeline thumb cuts at its source time, not its local pixel position", async () =>
         {
             string timelineSource = Path.Combine(TemporaryDirectory, "timeline-cut-coordinates.mp4");
@@ -2568,6 +2771,18 @@ internal static partial class Program
                     Check(header.Contains("00:00:12.996"),
                         $"A menu opened from {origin.GetType().Name} mapped 13 seconds to '{header}'.");
                 }
+                foreach (double y in new[] { 2d, timeline.ActualHeight - 2 })
+                {
+                    double x = track.Thumb.TranslatePoint(thumbCenter, timeline).X;
+                    var point = new Point(x - track.Thumb.ActualWidth, y);
+                    var origin = (UIElement)timeline.InputHitTest(point);
+                    RaiseOpening(origin, timeline.TranslatePoint(point, origin));
+                    double expected = editor.SnapVideoCutPosition(track.ValueFromPoint(timeline.TranslatePoint(point, track)));
+                    Check(((MenuItem)window.FindName("VideoCutPoint")).Header.ToString()!
+                        .Contains(TimeSpan.FromSeconds(expected).ToString("hh\\:mm\\:ss\\.fff")),
+                        "Right-clicking the expanded timeline hit area used the wrong timestamp.");
+                }
+                RaiseOpening(track.Thumb, thumbCenter);
                 ((MenuItem)window.FindName("CutVideoRight")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 await WaitForPreview(editor);
                 Check(editor.VideoDuration is > 12.98 and < 13.02,
@@ -2744,7 +2959,10 @@ internal static partial class Program
                 editor.CutVideoAt(1.6, false);
                 await WaitForPreview(editor);
                 var timeline = (Slider)window.FindName("VideoTimeline");
-                foreach (var (outside, initialPosition, playing) in new[] { (0.0, 1.0, false), (1.8, 0.4, false), (0.0, 1.0, true) })
+                foreach (var (outside, initialPosition, playing, doubleClick) in new[]
+                {
+                    (0.0, 1.0, false, false), (1.8, 0.4, false, false), (0.0, 1.0, true, false), (0.0, 1.0, false, true)
+                })
                 {
                     editor.VideoPosition = initialPosition;
                     await WaitForPreview(editor);
@@ -2762,7 +2980,17 @@ internal static partial class Program
                     editor.PropertyChanged += ObserveFrame;
                     try
                     {
-                        timeline.SetCurrentValue(Slider.ValueProperty, outside);
+                        if (doubleClick)
+                        {
+                            var track = (System.Windows.Controls.Primitives.Track)timeline.Template.FindName("PART_Track", timeline);
+                            var click = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+                                Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                            { RoutedEvent = Control.PreviewMouseDoubleClickEvent };
+                            track.Thumb.RaiseEvent(click);
+                            Check(click.Handled, "The video timeline thumb lost its double-click reset behavior.");
+                        }
+                        else
+                            timeline.SetCurrentValue(Slider.ValueProperty, outside);
                         double position = await firstFrame.Task.WaitAsync(TimeSpan.FromSeconds(10));
                         Check(Math.Abs(position - 0.4) < 0.000001 && Math.Abs(timeline.Value - 0.4) < 0.000001,
                             "An excluded timeline position did not snap both playback and the thumb to the clip start.");
@@ -2809,6 +3037,55 @@ internal static partial class Program
                 var startMarker = (System.Windows.Shapes.Line)window.FindName("VideoTrimStartMarker");
                 var endMarker = (System.Windows.Shapes.Line)window.FindName("VideoTrimEndMarker");
                 var trimLine = (System.Windows.Shapes.Line)window.FindName("VideoTrimLine");
+                var cutRegions = (Canvas)timeline.Template.FindName("VideoCutRegions", timeline);
+                var leftCut = (System.Windows.Shapes.Rectangle)timeline.Template.FindName("VideoCutLeftRegion", timeline);
+                var rightCut = (System.Windows.Shapes.Rectangle)timeline.Template.FindName("VideoCutRightRegion", timeline);
+                var playableTrack = (Border)timeline.Template.FindName("VideoPlayableTrack", timeline);
+                void CheckTrackRendering()
+                {
+                    window.UpdateLayout();
+                    int width = (int)Math.Ceiling(timeline.ActualWidth), height = (int)Math.Ceiling(timeline.ActualHeight);
+                    var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(timeline);
+                    byte[] pixels = ReadPixels(bitmap);
+                    int CountRed(double from, double to)
+                    {
+                        int count = 0;
+                        for (int x = Math.Max(0, (int)Math.Ceiling(from)); x < Math.Min(width, (int)Math.Floor(to)); x++)
+                            for (int y = 0; y < height; y++)
+                            {
+                                int offset = (y * width + x) * 4;
+                                if (pixels[offset + 2] > pixels[offset + 1] + 60 && pixels[offset + 2] > pixels[offset] + 60)
+                                    count++;
+                            }
+                        return count;
+                    }
+                    double start = editor.IsVideoTrimmed ? markers.TranslatePoint(new Point(startMarker.X1, 0), timeline).X : 5;
+                    double end = editor.IsVideoTrimmed ? markers.TranslatePoint(new Point(endMarker.X1, 0), timeline).X : width - 5;
+                    var center = playableTrack.TranslatePoint(new Point(0, playableTrack.ActualHeight / 2), timeline);
+                    int sample = ((int)center.Y * width + (int)((start + end) / 2)) * 4;
+                    Check(pixels[sample + 1] > pixels[sample + 2] + 80 && pixels[sample] > pixels[sample + 2] + 60
+                        && CountRed(start + 2, end - 2) == 0,
+                        "The playable track is not turquoise ahead of the playhead, or has red hatching inside the retained range.");
+                    if (!editor.IsVideoTrimmed)
+                    {
+                        Check(!cutRegions.IsVisible && CountRed(0, width) == 0, "Restoring the clip left cut hatching on the source timeline.");
+                        return;
+                    }
+                    Check(!cutRegions.IsHitTestVisible, "Cut hatching intercepts timeline input.");
+                    foreach (var (region, discarded, boundary) in new[]
+                    {
+                        (leftCut, editor.VideoMinimum > 0, start), (rightCut, editor.VideoTrimEnd < editor.VideoSourceDuration, end)
+                    })
+                    {
+                        double x = region.TranslatePoint(new Point(), timeline).X;
+                        Check(discarded ? region.ActualWidth > 0 && CountRed(x, x + region.ActualWidth) > 10 : region.Width == 0,
+                            "A discarded timeline section lacks visible red cross-hatching, or an uncut side is marked as discarded.");
+                        if (discarded)
+                            Check(Math.Abs((ReferenceEquals(region, leftCut) ? x + region.ActualWidth : x) - boundary) < 0.001,
+                                "Cut hatching does not end at its frame-aligned trim boundary.");
+                    }
+                }
                 void CheckMarkers()
                 {
                     window.UpdateLayout();
@@ -2825,6 +3102,7 @@ internal static partial class Program
                         && trimLine.Y1 == trimLine.Y2 && trimLine.Y1 < trackCenter && trimLine.StrokeThickness == 1
                         && trimLine.StrokeDashArray.Count > 0,
                         "The trim range is not a single thin dashed line above the original timeline.");
+                    CheckTrackRendering();
                 }
                 void PrepareAt(double seconds)
                 {
@@ -2913,6 +3191,12 @@ internal static partial class Program
                     "Restore full edited video did not undo both cuts.");
                 Check(!markers.IsVisible && timeline.Maximum == sourceMaximum,
                     "Restoring the clip retained its trim overlay or changed the source timeline.");
+                CheckTrackRendering();
+                editor.CutVideoAt(1.6, false);
+                await WaitForPreview(editor);
+                CheckMarkers();
+                editor.RestoreVideoCuts();
+                await WaitForPreview(editor);
                 editor.CutVideoAt(0.4, true);
                 await WaitForPreview(editor);
                 editor.Reset();
@@ -3859,13 +4143,15 @@ internal static partial class Program
             var first = await VideoService.ReadFrameAsync(info, 0, false);
             var expected = PhotoService.Correct(first, settings);
             var actual = await VideoService.ReadFrameAsync(exportedInfo, 0, false);
-            Check(actual.Pixels.SequenceEqual(expected.Pixels), "Lossless export did not exactly match the C# correction.");
+            double meanError = Enumerable.Range(0, actual.Pixels.Length).Where(i => i % 4 != 3)
+                .Average(i => Math.Abs(actual.Pixels[i] - expected.Pixels[i]));
+            Check(meanError < 12, $"Compressed export did not retain the C# correction (mean channel error {meanError:F2}).");
             string metadata = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", output]);
             using var json = JsonDocument.Parse(metadata);
             CheckExportComment(json.RootElement.GetProperty("format").GetProperty("tags").GetProperty("comment").GetString(), exportStarted);
             Check(json.RootElement.GetProperty("streams").EnumerateArray().Any(stream =>
-                stream.GetProperty("codec_type").GetString() == "audio" && stream.GetProperty("codec_name").GetString() == "pcm_f32le"),
-                "Export lost or lossily re-encoded the original audio track.");
+                stream.GetProperty("codec_type").GetString() == "audio" && stream.GetProperty("codec_name").GetString() == "aac"),
+                "The default compressed export lost its AAC audio track.");
             Check((await File.ReadAllBytesAsync(source)).SequenceEqual(originalFile), "Video export modified the original.");
             await ThrowsAsync<IOException>(() => VideoService.ExportAsync(info, source, new()));
             await ThrowsAsync<NotSupportedException>(() => VideoService.ExportAsync(info, output + ".avi", new()));
@@ -4155,22 +4441,26 @@ internal static partial class Program
         editor.PausePlayback();
         editor.Reset();
         await WaitForPreview(editor);
-        await TestAsync("Play/pause advances synchronized video panes and resumes after seeking", async () =>
+        await TestAsync("Play/Stop toggles synchronized video playback and resumes after seeking", async () =>
         {
             var play = FindVisuals<Button>(window).Single(control =>
-                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoPlayback");
+                System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoPlaybackToggle");
             editor.Comparison = ComparisonMode.Horizontal;
             var originalSurface = editor.OriginalPreview;
             var correctedSurface = editor.EditedPreview;
             play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(editor.IsPlaying && !editor.CanExport, "Play did not start or allowed conflicting export.");
+            play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForPreview(editor);
+            Check(!editor.IsPlaying && editor.PlaybackLabel == "Play", "Stop did not pause playback and restore Play.");
+            play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitForPlaybackFrame(editor, 0.4);
             editor.Warmth = 35;
             await WaitForPlaybackFrame(editor, 0.8);
             Check(ReferenceEquals(originalSurface, editor.OriginalPreview)
                 && ReferenceEquals(correctedSurface, editor.EditedPreview),
                 "Same-size playback frames recreated display surfaces.");
-            editor.PausePlayback();
+            play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             double paused = editor.FramePosition;
             await WaitForPreview(editor);
             await Task.Delay(250);
@@ -4212,7 +4502,7 @@ internal static partial class Program
             timeline.Value = 1.4;
             timeline.Value = 0.2;
             timeline.Value = 0.4;
-            Check(editor.IsPlaying && editor.PlaybackLabel == "Pause" && editor.IsSeeking,
+            Check(editor.IsPlaying && editor.PlaybackLabel == "Stop" && editor.IsSeeking,
                 "Timeline seeking lost the active Play mode.");
             await WaitForPreview(editor);
             Check(editor.IsPlaying && Math.Abs(editor.FramePosition - 0.4) < 0.001,

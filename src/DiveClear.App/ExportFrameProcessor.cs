@@ -16,6 +16,7 @@ internal sealed class ExportFrameProcessor : IDisposable
     private IExportGpuProcessor? gpu;
     private bool verified, disposed;
     internal string Backend { get; private set; } = "SW (CPU)";
+    internal string? VerificationIssue { get; private set; }
 
     internal ExportFrameProcessor(int width, int height, CorrectionSettings settings, bool useDirectX,
         Func<int, int, CorrectionSettings, IExportGpuProcessor>? factory = null)
@@ -54,7 +55,10 @@ internal sealed class ExportFrameProcessor : IDisposable
                 {
                     var reference = ColorProcessor.Process(source, width, height, settings, token);
                     if (!reference.AsSpan().SequenceEqual(destination))
+                    {
+                        VerificationIssue = "DirectX verification failed: GPU pixels differed from the CPU. Correction fell back to the CPU.";
                         throw new InvalidOperationException("GPU output did not match the CPU byte-for-byte.");
+                    }
                     verified = true;
                 }
                 Backend = "HW (DirectX FP64; CPU-verified)";

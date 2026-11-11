@@ -20,7 +20,10 @@ public partial class MainWindow : Window
     private double navigationStartX;
     private double videoCutPosition;
     public EditorViewModel Editor { get; }
+    internal PixelInspector PixelInspector { get; }
     internal Window? FloatingAdjustmentsWindow => adjustmentsWindow;
+    internal string VerificationSettingsPath { get; set; } = VideoVerificationPreferences.DefaultPath;
+    private bool verificationConfigured;
 
     public MainWindow() : this(new EditorViewModel()) { }
 
@@ -30,6 +33,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         NameScope.SetNameScope(AdjustmentsPanel, NameScope.GetNameScope(this));
         DataContext = Editor;
+        PixelInspector = new PixelInspector(this, Editor);
+        PixelInspector.Attach(OriginalPreviewImage, () => true);
+        PixelInspector.Attach(EditedPreviewImage, () => !Editor.IsSplit && Editor.ShowOriginal);
         Editor.PropertyChanged += Editor_TimelineChanged;
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         Closed += (_, _) =>
@@ -223,14 +229,37 @@ public partial class MainWindow : Window
         {
             Title = Editor.IsVideo ? "Export corrected video" : "Export corrected photo",
             FileName = Path.GetFileNameWithoutExtension(Editor.FileName) + (Editor.IsVideo ? "-seaclear.mp4" : "-seaclear.jpg"),
-            Filter = Editor.IsVideo ? "Lossless MP4 video (RGB H.264 / PCM)|*.mp4" : "JPEG photo|*.jpg|PNG photo (lossless)|*.png",
+            Filter = Editor.IsVideo ? "MP4 video (selected export format)|*.mp4" : "JPEG photo|*.jpg|PNG photo (lossless)|*.png",
             DefaultExt = Editor.IsVideo ? ".mp4" : ".jpg",
             AddExtension = true,
             OverwritePrompt = true
         };
-        if (dialog.ShowDialog(this) == true)
+        if (dialog.ShowDialog(this) == true && ConfigureVideoVerification())
             await Editor.ExportAsync(dialog.FileName);
     }
+
+    internal bool ConfigureVideoVerification(bool force = false)
+    {
+        if (!force && !Editor.IsVideo)
+            return true;
+        var saved = verificationConfigured ? Editor.VerificationMode : VideoVerificationPreferences.Load(VerificationSettingsPath);
+        var dialog = new VideoVerificationWindow(saved ?? VideoVerificationMode.Quick, Editor.ExportFormat, Editor.ExportResolution) { Owner = this };
+        if (dialog.ShowDialog() != true)
+            return false;
+        Editor.VerificationMode = dialog.SelectedMode;
+        Editor.ExportFormat = dialog.SelectedFormat;
+        Editor.ExportResolution = dialog.SelectedResolution;
+        verificationConfigured = true;
+        try { VideoVerificationPreferences.Save(VerificationSettingsPath, dialog.SelectedMode); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Your choice applies for this session, but could not be saved for next time.\n\n{ex.Message}",
+                "Video verification preference", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        return true;
+    }
+
+    private void VerificationOptions_Click(object sender, RoutedEventArgs e) => ConfigureVideoVerification(force: true);
 
     private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
     private async void AutoRgb_Click(object sender, RoutedEventArgs e) => await Editor.AutoFitRgbAsync();
@@ -244,7 +273,14 @@ public partial class MainWindow : Window
         Editor.Comparison = ComparisonMode.Vertical;
     }
     private void ToggleOriginal_Click(object sender, RoutedEventArgs e) => Editor.ToggleOriginal();
-    private void Playback_Click(object sender, RoutedEventArgs e) => Editor.TogglePlayback();
+    private void VideoStart_Click(object sender, RoutedEventArgs e) => Editor.VideoPosition = Editor.VideoMinimum;
+    private void VideoPlayback_Click(object sender, RoutedEventArgs e) => Editor.TogglePlayback();
+    private void VideoSkip_Click(object sender, RoutedEventArgs e)
+    {
+        if (Editor.CanScrub && sender is Button { Tag: string seconds })
+            Editor.VideoPosition = Math.Clamp(Editor.VideoPosition + double.Parse(seconds, System.Globalization.CultureInfo.InvariantCulture),
+                Editor.VideoMinimum, Editor.VideoMaximum);
+    }
     private void Editor_TimelineChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(EditorViewModel.VideoMinimum)
@@ -272,6 +308,34 @@ public partial class MainWindow : Window
         double start = Position(Editor.VideoMinimum), end = Position(Editor.VideoTrimEnd);
         VideoTrimStartMarker.X1 = VideoTrimStartMarker.X2 = VideoTrimLine.X1 = start;
         VideoTrimEndMarker.X1 = VideoTrimEndMarker.X2 = VideoTrimLine.X2 = end;
+        double center = track.TranslatePoint(new Point(0, track.ActualHeight / 2), VideoTrimMarkers).Y;
+        VideoTrimLine.Y1 = VideoTrimLine.Y2 = center - 2.5;
+        VideoTrimStartMarker.Y1 = VideoTrimEndMarker.Y1 = center - 7;
+        VideoTrimStartMarker.Y2 = VideoTrimEndMarker.Y2 = center + 7;
+        if (VideoTimeline.Template.FindName("VideoPlayableTrack", VideoTimeline) is not FrameworkElement playableTrack
+            || VideoTimeline.Template.FindName("VideoCutRegions", VideoTimeline) is not Canvas regions
+            || VideoTimeline.Template.FindName("VideoCutLeftRegion", VideoTimeline) is not System.Windows.Shapes.Rectangle leftCut
+            || VideoTimeline.Template.FindName("VideoCutRightRegion", VideoTimeline) is not System.Windows.Shapes.Rectangle rightCut)
+            return;
+        double trackLeft = playableTrack.TranslatePoint(new Point(), regions).X;
+        double trackRight = trackLeft + playableTrack.ActualWidth;
+        double cutStart = VideoTrimMarkers.TranslatePoint(new Point(start, 0), regions).X;
+        double cutEnd = VideoTrimMarkers.TranslatePoint(new Point(end, 0), regions).X;
+        double top = track.TranslatePoint(new Point(0, track.ActualHeight / 2), regions).Y - leftCut.Height / 2;
+        Canvas.SetLeft(leftCut, trackLeft);
+        Canvas.SetTop(leftCut, top);
+        leftCut.Width = Editor.VideoMinimum > 0 ? Math.Max(0, cutStart - trackLeft) : 0;
+        Canvas.SetLeft(rightCut, cutEnd);
+        Canvas.SetTop(rightCut, top);
+        rightCut.Width = Editor.VideoTrimEnd < Editor.VideoSourceDuration ? Math.Max(0, trackRight - cutEnd) : 0;
+    }
+
+    private void VideoTimelineThumb_PreviewMouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left)
+            return;
+        VideoTimeline.SetCurrentValue(Slider.ValueProperty, 0.0);
+        e.Handled = true;
     }
 
     private void VideoTimeline_ContextMenuOpening(object sender, ContextMenuEventArgs e)
@@ -314,7 +378,11 @@ public partial class MainWindow : Window
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
     private async void Delete_Click(object sender, RoutedEventArgs e) => await Editor.ReviewAsync(ReviewAction.Delete);
     private async void KeepAsIs_Click(object sender, RoutedEventArgs e) => await Editor.ReviewAsync(ReviewAction.KeepAsIs);
-    private async void KeepCorrected_Click(object sender, RoutedEventArgs e) => await Editor.ReviewAsync(ReviewAction.KeepCorrected);
+    private async void KeepCorrected_Click(object sender, RoutedEventArgs e)
+    {
+        if (Editor.CanReview && ConfigureVideoVerification())
+            await Editor.ReviewAsync(ReviewAction.KeepCorrected);
+    }
 
     private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {

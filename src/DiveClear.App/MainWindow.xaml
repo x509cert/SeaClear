@@ -39,7 +39,7 @@
                     <Button Content="Cancel export" Click="CancelExport_Click" Margin="0,0,10,0"
                             Visibility="{Binding IsExporting, Converter={StaticResource BoolVisibility}}"/>
                     <Button Content="{Binding ExportLabel}" Click="Export_Click" IsEnabled="{Binding CanExport}"
-                            Background="#4DDCC3" Foreground="#10252B" ToolTip="Export full resolution (Ctrl+Shift+S)"
+                            Background="#4DDCC3" Foreground="#10252B" ToolTip="Export corrected photo or video (Ctrl+Shift+S)"
                             AutomationProperties.AutomationId="ExportPhoto"/>
                 </StackPanel>
             </Grid>
@@ -51,7 +51,7 @@
             </Grid.ColumnDefinitions>
             <Grid Margin="24,20,24,18">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="42"/>
+                    <RowDefinition Height="Auto" MinHeight="42"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
@@ -128,33 +128,38 @@
                                 ToolTip="Minimize adjustments" AutomationProperties.Name="Minimize adjustments"
                                 AutomationProperties.AutomationId="ToggleAdjustments"/>
                     </StackPanel>
-                    <DockPanel HorizontalAlignment="Left" Margin="0,0,14,0" VerticalAlignment="Center">
-                        <Grid DockPanel.Dock="Right" Width="20" Height="20" Margin="8,0,0,0"
-                              Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
-                            <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
-                                  Data="M 2,3 L 18,3 18,17 2,17 Z M 2,14 L 7,9 11,13 14,10 18,14 M 12,7 A 1,1 0 1 0 14,7 A 1,1 0 1 0 12,7"
-                                  ToolTip="Photo" AutomationProperties.Name="Photo"
-                                  AutomationProperties.AutomationId="PhotoFileIcon">
-                                <Path.Style>
-                                    <Style TargetType="Path">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsVideo}" Value="True">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Path.Style>
-                            </Path>
-                            <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
-                                  Data="M 2,5 L 13,5 13,15 2,15 Z M 13,8 L 18,5 18,15 13,12"
-                                  Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
-                                  ToolTip="Video" AutomationProperties.Name="Video"
-                                  AutomationProperties.AutomationId="VideoFileIcon"/>
-                        </Grid>
-                        <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" FontWeight="SemiBold"
-                                   AutomationProperties.AutomationId="LoadedFileName"/>
-                    </DockPanel>
+                    <StackPanel Margin="0,0,14,0" VerticalAlignment="Center">
+                        <DockPanel HorizontalAlignment="Left">
+                            <Grid DockPanel.Dock="Right" Width="20" Height="20" Margin="8,0,0,0"
+                                  Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
+                                <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                      Data="M 2,3 L 18,3 18,17 2,17 Z M 2,14 L 7,9 11,13 14,10 18,14 M 12,7 A 1,1 0 1 0 14,7 A 1,1 0 1 0 12,7"
+                                      ToolTip="Photo" AutomationProperties.Name="Photo"
+                                      AutomationProperties.AutomationId="PhotoFileIcon">
+                                    <Path.Style>
+                                        <Style TargetType="Path">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsVideo}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Path.Style>
+                                </Path>
+                                <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                      Data="M 2,5 L 13,5 13,15 2,15 Z M 13,8 L 18,5 18,15 13,12"
+                                      Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                                      ToolTip="Video" AutomationProperties.Name="Video"
+                                      AutomationProperties.AutomationId="VideoFileIcon"/>
+                            </Grid>
+                            <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" FontWeight="SemiBold"
+                                       AutomationProperties.AutomationId="LoadedFileName"/>
+                        </DockPanel>
+                        <TextBlock x:Name="LoadedWorkingFolder" Text="{Binding WorkingFolder}" FontSize="12"
+                                   Foreground="#9EB2BE" TextWrapping="Wrap" ToolTip="{Binding WorkingFolder}"
+                                   AutomationProperties.AutomationId="LoadedWorkingFolder"/>
+                    </StackPanel>
                 </DockPanel>
                 <Border x:Name="PreviewSurface" Grid.Row="1" Background="#091219" BorderBrush="#243641"
                         BorderThickness="1" CornerRadius="10" ClipToBounds="True" Focusable="True"
@@ -203,7 +208,7 @@
                                 </ColumnDefinition>
                             </Grid.ColumnDefinitions>
                             <Grid Visibility="{Binding IsSplit, Converter={StaticResource BoolVisibility}}">
-                                <Image Source="{Binding OriginalPreview}" Stretch="Uniform" Margin="12"
+                                <Image x:Name="OriginalPreviewImage" Source="{Binding OriginalPreview}" Stretch="Uniform" Margin="12"
                                        RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.AutomationId="OriginalPreview">
                                     <Image.LayoutTransform>
                                         <RotateTransform Angle="{Binding RotationDegrees}"/>
@@ -232,7 +237,7 @@
                                     </Style>
                                 </Border.Style>
                                 <Grid>
-                                    <Image Stretch="Uniform" Margin="12" RenderOptions.BitmapScalingMode="HighQuality"
+                                    <Image x:Name="EditedPreviewImage" Stretch="Uniform" Margin="12" RenderOptions.BitmapScalingMode="HighQuality"
                                            AutomationProperties.AutomationId="PhotoPreview">
                                         <Image.LayoutTransform>
                                             <RotateTransform Angle="{Binding RotationDegrees}"/>
@@ -291,19 +296,88 @@
                 <StackPanel Grid.Row="2" Margin="0,14,0,0"
                             Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}">
                     <DockPanel>
-                        <Button DockPanel.Dock="Left" Content="{Binding PlaybackLabel}" Click="Playback_Click"
-                                Padding="12,5" Margin="0,0,12,6" IsEnabled="{Binding CanPlay}"
-                                AutomationProperties.AutomationId="VideoPlayback" ToolTip="Play / pause looping video preview (P). F12 opens fullscreen. Preview audio is muted."/>
                         <TextBlock DockPanel.Dock="Right" Text="{Binding VideoTimeLabel}" Foreground="#4DDCC3" FontSize="12"/>
                         <TextBlock Text="DRAG TO SCRUB | RIGHT-CLICK TIMELINE TO CUT EDITED VIDEO" Foreground="#9EB2BE" FontSize="10"/>
                     </DockPanel>
                     <Grid SizeChanged="VideoTimeline_SizeChanged">
                         <Slider x:Name="VideoTimeline" Minimum="0" Maximum="{Binding VideoSourceMaximum}" Value="{Binding VideoPosition, Mode=TwoWay}"
-                                SmallChange="{Binding VideoFrameStep}" LargeChange="1" IsMoveToPointEnabled="True"
+                                SmallChange="{Binding VideoFrameStep}" LargeChange="1" IsMoveToPointEnabled="True" Height="32"
                                 IsEnabled="{Binding CanScrub}" AutomationProperties.Name="Video position"
                                 AutomationProperties.AutomationId="VideoTimeline"
                                 ContextMenuOpening="VideoTimeline_ContextMenuOpening"
-                                ToolTip="Full source timeline. Dashed markers show the edited clip. Click outside the clip to play from its start. Right-click to cut the edited video only; the original is never changed.">
+                                ToolTip="Full source timeline. Turquoise is playable; red cross-hatching marks cut sections. Click outside the clip to play from its start. Right-click to cut the edited video only; the original is never changed.">
+                            <Slider.Resources>
+                                <DrawingBrush x:Key="VideoCutHatchBrush" TileMode="Tile" Viewport="0,0,8,8" ViewportUnits="Absolute"
+                                              Viewbox="0,0,8,8" ViewboxUnits="Absolute">
+                                    <DrawingBrush.Drawing>
+                                        <DrawingGroup>
+                                            <GeometryDrawing Brush="#344A57">
+                                                <GeometryDrawing.Geometry>
+                                                    <RectangleGeometry Rect="0,2,8,4"/>
+                                                </GeometryDrawing.Geometry>
+                                            </GeometryDrawing>
+                                            <GeometryDrawing>
+                                                <GeometryDrawing.Pen>
+                                                    <Pen Brush="#FF6A75" Thickness="1.25"/>
+                                                </GeometryDrawing.Pen>
+                                                <GeometryDrawing.Geometry>
+                                                    <GeometryGroup>
+                                                        <LineGeometry StartPoint="0,0" EndPoint="8,8"/>
+                                                        <LineGeometry StartPoint="0,8" EndPoint="8,0"/>
+                                                    </GeometryGroup>
+                                                </GeometryDrawing.Geometry>
+                                            </GeometryDrawing>
+                                        </DrawingGroup>
+                                    </DrawingBrush.Drawing>
+                                </DrawingBrush>
+                            </Slider.Resources>
+                            <Slider.Template>
+                                <ControlTemplate TargetType="Slider">
+                                    <Grid Background="Transparent">
+                                        <Border x:Name="VideoPlayableTrack" Height="4" Background="#4DDCC3" CornerRadius="2" Margin="5,0"/>
+                                        <Canvas x:Name="VideoCutRegions" IsHitTestVisible="False"
+                                                Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}">
+                                            <Rectangle x:Name="VideoCutLeftRegion" Height="8" Fill="{StaticResource VideoCutHatchBrush}"/>
+                                            <Rectangle x:Name="VideoCutRightRegion" Height="8" Fill="{StaticResource VideoCutHatchBrush}"/>
+                                        </Canvas>
+                                        <Track x:Name="PART_Track">
+                                            <Track.DecreaseRepeatButton>
+                                                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                                    <RepeatButton.Template>
+                                                        <ControlTemplate TargetType="RepeatButton">
+                                                            <Border Background="Transparent"/>
+                                                        </ControlTemplate>
+                                                    </RepeatButton.Template>
+                                                </RepeatButton>
+                                            </Track.DecreaseRepeatButton>
+                                            <Track.Thumb>
+                                                <Thumb Width="14" Height="14" PreviewMouseDoubleClick="VideoTimelineThumb_PreviewMouseDoubleClick"
+                                                       ToolTip="Double-click to set to 0">
+                                                    <Thumb.Template>
+                                                        <ControlTemplate TargetType="Thumb">
+                                                            <Ellipse Fill="#DBFFF8" Stroke="#4DDCC3" StrokeThickness="2"/>
+                                                        </ControlTemplate>
+                                                    </Thumb.Template>
+                                                </Thumb>
+                                            </Track.Thumb>
+                                            <Track.IncreaseRepeatButton>
+                                                <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                                    <RepeatButton.Template>
+                                                        <ControlTemplate TargetType="RepeatButton">
+                                                            <Border Background="Transparent"/>
+                                                        </ControlTemplate>
+                                                    </RepeatButton.Template>
+                                                </RepeatButton>
+                                            </Track.IncreaseRepeatButton>
+                                        </Track>
+                                    </Grid>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Opacity" Value="0.35"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Slider.Template>
                             <Slider.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem x:Name="VideoCutPoint" IsEnabled="False"/>
@@ -327,6 +401,77 @@
                     <TextBlock Text="{Binding VideoTrimLabel}" Foreground="#4DDCC3" FontSize="11" Margin="0,3,0,0"
                                Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}"
                                AutomationProperties.AutomationId="VideoTrimRange"/>
+                    <WrapPanel x:Name="VideoTransportControls" HorizontalAlignment="Center" Margin="0,8,0,0"
+                               IsEnabled="{Binding CanPlay}" AutomationProperties.AutomationId="VideoTransportControls">
+                        <WrapPanel.Resources>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Setter Property="Padding" Value="9,6"/>
+                                <Setter Property="Margin" Value="3,0,3,4"/>
+                                <Setter Property="MinHeight" Value="32"/>
+                                <Setter Property="FontSize" Value="12"/>
+                            </Style>
+                            <Style TargetType="Path">
+                                <Setter Property="Width" Value="12"/>
+                                <Setter Property="Height" Value="12"/>
+                                <Setter Property="Stretch" Value="Uniform"/>
+                                <Setter Property="Margin" Value="0,0,6,0"/>
+                                <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Style>
+                        </WrapPanel.Resources>
+                        <Button Click="VideoStart_Click" ToolTip="Go to the start of the playable clip"
+                                AutomationProperties.Name="Start" AutomationProperties.AutomationId="VideoStart">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M 0,0 L 2,0 2,12 0,12 Z M 12,0 L 3,6 12,12 Z"/>
+                                <TextBlock Text="Start"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Click="VideoSkip_Click" Tag="-10" ToolTip="Skip back 10 seconds"
+                                AutomationProperties.Name="Back 10 seconds" AutomationProperties.AutomationId="VideoBack10">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
+                                <TextBlock Text="-10s"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Click="VideoSkip_Click" Tag="-5" ToolTip="Skip back 5 seconds"
+                                AutomationProperties.Name="Back 5 seconds" AutomationProperties.AutomationId="VideoBack5">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
+                                <TextBlock Text="-5s"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Click="VideoPlayback_Click" ToolTip="Play / stop (P). Stop keeps the current frame. Preview audio is muted."
+                                AutomationProperties.Name="{Binding PlaybackLabel}" AutomationProperties.AutomationId="VideoPlaybackToggle">
+                            <StackPanel Orientation="Horizontal">
+                                <Path>
+                                    <Path.Style>
+                                        <Style TargetType="Path" BasedOn="{StaticResource {x:Type Path}}">
+                                            <Setter Property="Data" Value="M 1,0 L 11,6 1,12 Z"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                    <Setter Property="Data" Value="M 0,0 L 12,0 12,12 0,12 Z"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Path.Style>
+                                </Path>
+                                <TextBlock Text="{Binding PlaybackLabel}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Click="VideoSkip_Click" Tag="5" ToolTip="Skip forward 5 seconds"
+                                AutomationProperties.Name="Forward 5 seconds" AutomationProperties.AutomationId="VideoForward5">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
+                                <TextBlock Text="+5s"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Click="VideoSkip_Click" Tag="10" ToolTip="Skip forward 10 seconds"
+                                AutomationProperties.Name="Forward 10 seconds" AutomationProperties.AutomationId="VideoForward10">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
+                                <TextBlock Text="+10s"/>
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
                 </StackPanel>
                 <StackPanel Grid.Row="3" Margin="0,10,0,0">
                     <Border x:Name="SeaClearEditIndicator" Background="#243E36" BorderBrush="#4DDCC3" BorderThickness="1"
@@ -468,33 +613,43 @@
                                 </ComboBox>
                                 <DockPanel Margin="0,2,0,4">
                                     <Button DockPanel.Dock="Right" Content="Auto RGB" Click="AutoRgb_Click" IsEnabled="{Binding CanAutoFitRgb}"
-                                            FontSize="10" Padding="6,2" AutomationProperties.Name="Auto fit RGB highlights"
+                                            FontSize="10" Padding="6,2" AutomationProperties.Name="Auto fit RGB shadows and highlights"
                                             AutomationProperties.AutomationId="AutoRgb"
-                                            ToolTip="Align populated R/G/B highlights while keeping every visible channel peak at or below 95%, within shared gain/luminosity limits. Enables soft highlight protection. Works during video playback using the current frame; settings then stay fixed for playback/export. Reapply after other edits or scene changes. Cannot recover clipping already in the source."/>
+                                            ToolTip="Fit populated R/G/B highlights with about 3% shadow headroom and a 95% peak ceiling. Lifts crushed channel offsets without forcing healthy shadows down to black or dimming every channel to the weakest channel's gain limit. Empty channels stay unchanged. Enables soft highlight protection. Uses the current photo/video frame; settings stay fixed for playback/export. Reapply after other edits or scene changes. Cannot recover detail already clipped in the source or earlier grading."/>
                                     <TextBlock Text="RGB CHANNEL GAIN (%)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <local:AdjustmentControl Label="Red (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
                                     Value="{Binding RedGain}" Maximum="200"
-                                    ToolTip="Red-only linear-light gain after grading. 100% is unchanged; 0% removes red."/>
+                                    ToolTip="Red linear-light gain after grading. 100% is unchanged; 0% removes red. With Link RGB, all three channels move together."/>
                                 <local:AdjustmentControl Label="Green (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
                                     Value="{Binding GreenGain}" Maximum="200"
-                                    ToolTip="Green-only linear-light gain after grading. 100% is unchanged; 0% removes green."/>
+                                    ToolTip="Green linear-light gain after grading. 100% is unchanged; 0% removes green. With Link RGB, all three channels move together."/>
                                 <local:AdjustmentControl Label="Blue (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
                                     Value="{Binding BlueGain}" Maximum="200"
-                                    ToolTip="Blue-only linear-light gain after grading. 100% is unchanged; 0% removes blue."/>
-                                <CheckBox Content="Protect highlights" IsChecked="{Binding ProtectHighlights}" FontSize="11" Margin="0,2,0,2"
-                                          AutomationProperties.AutomationId="ProtectHighlights"
-                                          ToolTip="Gently compress bright highlights instead of clipping them flat. Auto RGB enables this; it also protects later video frames. Disable to return to the original hard-clipping behavior."/>
-                                <TextBlock Text="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionTitle}" Margin="0,8,0,4"/>
+                                    ToolTip="Blue linear-light gain after grading. 100% is unchanged; 0% removes blue. With Link RGB, all three channels move together."/>
+                                <DockPanel Margin="0,2,0,2">
+                                    <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbGains}" FontSize="11" Margin="6,0,0,0"
+                                              AutomationProperties.Name="Link RGB gains" AutomationProperties.AutomationId="LinkRgbGains"
+                                              ToolTip="Move all three gain sliders by the same amount, preserving their offsets. The group stops when any channel reaches 0% or 200%. Auto RGB still fits each channel independently."/>
+                                    <CheckBox Content="Protect highlights" IsChecked="{Binding ProtectHighlights}" FontSize="11" VerticalAlignment="Center"
+                                              AutomationProperties.AutomationId="ProtectHighlights"
+                                              ToolTip="Gently compress bright highlights instead of clipping them flat. Auto RGB enables this; it also protects later video frames. Disable to return to the original hard-clipping behavior."/>
+                                </DockPanel>
+                                <DockPanel Margin="0,8,0,4">
+                                    <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbLuminosity}" FontSize="10" Margin="6,0,0,0"
+                                              AutomationProperties.Name="Link RGB luminosity" AutomationProperties.AutomationId="LinkRgbLuminosity"
+                                              ToolTip="Move all three luminosity sliders by the same amount, preserving their offsets. The group stops when any channel reaches -100% or +100%."/>
+                                    <TextBlock Text="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                                </DockPanel>
                                 <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
                                     Value="{Binding RedLuminosity}" Minimum="-100"
-                                    ToolTip="Lift or lower only red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
+                                    ToolTip="Lift or lower red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
                                 <local:AdjustmentControl Label="Green luminosity (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
                                     Value="{Binding GreenLuminosity}" Minimum="-100"
-                                    ToolTip="Lift or lower only green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
+                                    ToolTip="Lift or lower green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
                                 <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
                                     Value="{Binding BlueLuminosity}" Minimum="-100"
-                                    ToolTip="Lift or lower only blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip."/>
+                                    ToolTip="Lift or lower blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
                                 <local:AdjustmentControl Label="Color recovery (%)" CompactLabel="Color recovery (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Strength}"
                                     ToolTip="How strongly to compensate for the underwater color cast."/>
                                 <local:AdjustmentControl Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
@@ -518,15 +673,39 @@
                             <local:AdjustmentControl Label="Haze reduction (%)" CompactLabel="Haze reduction (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Dehaze}" Maximum="50"
                                 ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
                             <TextBlock Text="VIDEO EXPORT" Style="{StaticResource SectionTitle}"/>
+                            <ComboBox x:Name="VideoExportFormat" SelectedValue="{Binding ExportFormat}" SelectedValuePath="Tag"
+                                      AutomationProperties.Name="Video export format" AutomationProperties.AutomationId="VideoExportFormat"
+                                      ToolTip="H.264 is the compatible, high-quality default. HEVC can produce smaller files. Lossless archival preserves corrected pixels but creates very large files.">
+                                <ComboBoxItem Content="H.264 - high quality (default)" Tag="{x:Static local:VideoExportFormat.H264}"/>
+                                <ComboBoxItem Content="HEVC / H.265 - high quality" Tag="{x:Static local:VideoExportFormat.Hevc}"/>
+                                <ComboBoxItem Content="Lossless RGB + PCM - archival" Tag="{x:Static local:VideoExportFormat.Lossless}"/>
+                            </ComboBox>
+                            <ComboBox x:Name="VideoExportResolution" SelectedValue="{Binding ExportResolution}" SelectedValuePath="Tag" Margin="0,6,0,0"
+                                      AutomationProperties.Name="Video export size" AutomationProperties.AutomationId="VideoExportResolution"
+                                      ToolTip="Fit the selected size without cropping or enlarging smaller sources. Portrait orientation and frame rate are preserved.">
+                                <ComboBoxItem Content="Original size" Tag="{x:Static local:VideoExportResolution.Original}"/>
+                                <ComboBoxItem Content="4K UHD - up to 3840 x 2160" Tag="{x:Static local:VideoExportResolution.Uhd4K}"/>
+                                <ComboBoxItem Content="1080p - up to 1920 x 1080" Tag="{x:Static local:VideoExportResolution.FullHd1080}"/>
+                                <ComboBoxItem Content="720p - up to 1280 x 720" Tag="{x:Static local:VideoExportResolution.Hd720}"/>
+                            </ComboBox>
                             <CheckBox Content="DirectX FP64 correction" IsChecked="{Binding UseDirectXExport}" FontSize="11" Margin="0,2"
                                       AutomationProperties.AutomationId="DirectXExport"
                                       ToolTip="Use a compatible GPU for large video frames. Strict double precision; first frame checked against CPU. Falls back to CPU without changing pixels. Preview and photo export remain CPU-based."/>
-                            <CheckBox Content="Lossless NVIDIA encoding" IsChecked="{Binding UseHardwareEncoding}" FontSize="11" Margin="0,2"
+                            <CheckBox Content="NVIDIA encoding (when available)" IsChecked="{Binding UseHardwareEncoding}" FontSize="11" Margin="0,2"
                                       AutomationProperties.AutomationId="HardwareExport"
-                                      ToolTip="Prefer NVIDIA NVENC lossless RGB 4:4:4. Unavailable or failed hardware retries software lossless, never a lossy encoder. Turning this off selects software lossless."/>
-                            <TextBlock Text="Lossless RGB + PCM audio. Larger files; limited player compatibility. Decoded output verified before saving."
+                                      ToolTip="Prefer NVIDIA NVENC for the selected format. Unavailable or failed hardware retries software in the same format. Archival mode never falls back to lossy encoding."/>
+                            <Button x:Name="VerificationOptions" Content="Export options..." Click="VerificationOptions_Click"
+                                    HorizontalAlignment="Left" Padding="8,4" Margin="0,6,0,0"
+                                    AutomationProperties.AutomationId="VerificationOptions"
+                                    ToolTip="Choose compression, size and Quick/Full verification. These options are shown before every video export or Save edited."/>
+                            <TextBlock Text="{Binding VerificationDescription}" FontSize="11" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            <TextBlock Text="{Binding ExportFormatDescription}"
                                        FontSize="11" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,6,0,0"/>
                             <TextBlock Text="{Binding ExportDetails}" FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            <TextBlock x:Name="ExportVerificationWarning" Text="{Binding ExportVerificationIssues}" FontSize="11"
+                                       Foreground="#F6C761" TextWrapping="Wrap" Margin="0,6,0,0"
+                                       Visibility="{Binding HasExportVerificationIssues, Converter={StaticResource BoolVisibility}}"
+                                       AutomationProperties.AutomationId="ExportVerificationWarning"/>
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
@@ -635,7 +814,8 @@
                            FontSize="11" Margin="12,0,0,0" MaxWidth="450" TextTrimming="CharacterEllipsis"
                            ToolTip="{Binding ExportBackend}" AutomationProperties.AutomationId="ExportBackend"/>
                 <TextBlock Grid.Column="2" Text="{Binding ExportElapsed}" VerticalAlignment="Center" Foreground="#9EB2BE"
-                           FontSize="12" Margin="12,0,0,0" AutomationProperties.AutomationId="ExportElapsed"/>
+                           FontSize="12" Margin="12,0,0,0" AutomationProperties.AutomationId="ExportElapsed"
+                           ToolTip="Remaining time is estimated after five seconds in each stage. Encoding estimates exclude finalization and verification."/>
             </Grid>
         </Border>
     </Grid>

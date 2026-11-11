@@ -49,16 +49,25 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private string? sourcePath;
     private bool feet = true;
     private bool showOriginal;
+    private bool linkRgbGains;
+    private bool linkRgbLuminosity;
     private bool busy;
     private bool rendering;
     private bool disposed;
     private bool useDirectXExport = true;
     private bool useHardwareEncoding = true;
+    private VideoVerificationMode verificationMode = VideoVerificationMode.Full;
+    private VideoExportFormat exportFormat = VideoExportFormat.H264;
+    private VideoExportResolution exportResolution = VideoExportResolution.Original;
     private string exportDetails = "";
     private string exportBackend = "";
     private string exportElapsed = "";
+    private string exportVerificationIssues = "";
     private readonly Stopwatch exportClock = new();
     private DispatcherTimer? exportTimer;
+    private VideoExportPhase? exportPhase;
+    private TimeSpan exportPhaseStarted;
+    private double exportFraction;
     private CancellationTokenSource? thumbnailCancellation;
     private string metadata = "";
     private string? folderPath;
@@ -86,11 +95,66 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool CanPrevious => CanOpen && selectedMediaIndex > 0;
     public bool CanNext => CanOpen && selectedMediaIndex < MediaItems.Count - 1;
     public string Metadata => metadata;
+    public string WorkingFolder => sourcePath is null ? folderPath ?? "" : Path.GetDirectoryName(sourcePath) ?? "";
     public bool UseDirectXExport { get => useDirectXExport; set { if (CanOpen) { useDirectXExport = value; Notify(); } } }
     public bool UseHardwareEncoding { get => useHardwareEncoding; set { if (CanOpen) { useHardwareEncoding = value; Notify(); } } }
+    public VideoExportFormat ExportFormat
+    {
+        get => exportFormat;
+        set
+        {
+            if (!Enum.IsDefined(value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            if (!CanOpen)
+                return;
+            exportFormat = value;
+            Notify(); Notify(nameof(ExportFormatDescription)); Notify(nameof(VerificationDescription));
+        }
+    }
+    public string ExportFormatDescription => ExportFormat == VideoExportFormat.Lossless
+        ? "Archival: lossless RGB at selected size + PCM audio. Very large files; limited player compatibility."
+        : "High-quality compressed video + AAC audio. Source frame rate retained; some compression loss.";
+    public VideoExportResolution ExportResolution
+    {
+        get => exportResolution;
+        set
+        {
+            if (!Enum.IsDefined(value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            if (!CanOpen)
+                return;
+            exportResolution = value;
+            Notify();
+        }
+    }
+    public VideoVerificationMode VerificationMode
+    {
+        get => verificationMode;
+        set
+        {
+            if (!Enum.IsDefined(value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            if (!CanOpen)
+                return;
+            verificationMode = value;
+            Notify(); Notify(nameof(VerificationDescription));
+        }
+    }
+    public string VerificationDescription => VerificationMode == VideoVerificationMode.Quick
+        ? "Quick: sampled checks only; unsampled errors can be missed."
+        : ExportFormat == VideoExportFormat.Lossless
+            ? "Full: every decoded pixel and audio sample is checked with CRC-64."
+            : "Full: checks stream details and decodes the entire output; compressed pixels/audio are not exact matches.";
     public string ExportDetails { get => exportDetails; private set { exportDetails = value; Notify(); } }
     public string ExportBackend { get => exportBackend; private set { exportBackend = value; Notify(); } }
     public string ExportElapsed { get => exportElapsed; private set { exportElapsed = value; Notify(); } }
+    public string ExportVerificationIssues
+    {
+        get => exportVerificationIssues;
+        private set { exportVerificationIssues = value; Notify(); Notify(nameof(HasExportVerificationIssues)); }
+    }
+    public bool HasExportVerificationIssues => exportVerificationIssues.Length > 0;
+    private string VerificationNotice => HasExportVerificationIssues ? " Verification issues detected; see VIDEO EXPORT details." : "";
     public bool PreviouslyEditedBySeaClear { get; private set; }
     public int RotationDegrees => rotationDegrees;
     public BitmapSource? Preview => ShowOriginal ? originalBitmap : correctedBitmap ?? originalBitmap;
@@ -170,7 +234,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool CanScrub => IsVideo && !IsBusy;
     public bool CanPlay => CanScrub;
     public bool IsPlaying { get => playing; private set { playing = value; Notify(); Notify(nameof(PlaybackLabel)); Notify(nameof(CanExport)); } }
-    public string PlaybackLabel => IsPlaying ? "Pause" : "Play";
+    public string PlaybackLabel => IsPlaying ? "Stop" : "Play";
     public bool IsSeeking { get => seeking; private set { seeking = value; Notify(); Notify(nameof(IsUpdating)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); } }
     public bool IsExporting { get => exporting; private set { exporting = value; Notify(); } }
     public bool IsUpdating => IsRendering || IsSeeking;
@@ -263,12 +327,14 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public double Contrast { get => settings.Contrast * 100; set => Update(settings with { Contrast = value / 100 }); }
     public double Saturation { get => settings.Saturation * 100; set => Update(settings with { Saturation = value / 100 }); }
     public double Dehaze { get => settings.Dehaze * 100; set => Update(settings with { Dehaze = value / 100 }); }
-    public double RedGain { get => settings.RedGain * 100; set => Update(settings with { RedGain = value / 100 }); }
-    public double GreenGain { get => settings.GreenGain * 100; set => Update(settings with { GreenGain = value / 100 }); }
-    public double BlueGain { get => settings.BlueGain * 100; set => Update(settings with { BlueGain = value / 100 }); }
-    public double RedLuminosity { get => settings.RedLuminosity * 100; set => Update(settings with { RedLuminosity = value / 100 }); }
-    public double GreenLuminosity { get => settings.GreenLuminosity * 100; set => Update(settings with { GreenLuminosity = value / 100 }); }
-    public double BlueLuminosity { get => settings.BlueLuminosity * 100; set => Update(settings with { BlueLuminosity = value / 100 }); }
+    public bool LinkRgbGains { get => linkRgbGains; set { linkRgbGains = value; Notify(); } }
+    public bool LinkRgbLuminosity { get => linkRgbLuminosity; set { linkRgbLuminosity = value; Notify(); } }
+    public double RedGain { get => settings.RedGain * 100; set => UpdateRgbChannel(0, value, luminosity: false); }
+    public double GreenGain { get => settings.GreenGain * 100; set => UpdateRgbChannel(1, value, luminosity: false); }
+    public double BlueGain { get => settings.BlueGain * 100; set => UpdateRgbChannel(2, value, luminosity: false); }
+    public double RedLuminosity { get => settings.RedLuminosity * 100; set => UpdateRgbChannel(0, value, luminosity: true); }
+    public double GreenLuminosity { get => settings.GreenLuminosity * 100; set => UpdateRgbChannel(1, value, luminosity: true); }
+    public double BlueLuminosity { get => settings.BlueLuminosity * 100; set => UpdateRgbChannel(2, value, luminosity: true); }
     public bool ProtectHighlights { get => settings.ProtectHighlights; set => Update(settings with { ProtectHighlights = value }); }
 
     public async Task LoadAsync(string path)
@@ -432,6 +498,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private void NotifyFolder()
     {
         Notify(nameof(SelectedMediaIndex)); Notify(nameof(HasFolder)); Notify(nameof(FolderLabel));
+        Notify(nameof(WorkingFolder));
         Notify(nameof(MediaPositionLabel)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext));
     }
 
@@ -487,7 +554,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             Notify(nameof(RotationDegrees));
             sourcePath = Path.GetFullPath(path);
             Comparison = ComparisonMode.Vertical;
-            Notify(nameof(HasImage)); Notify(nameof(IsEmpty)); Notify(nameof(FileName)); Notify(nameof(ImageInfo)); NotifyFrames();
+            Notify(nameof(HasImage)); Notify(nameof(IsEmpty)); Notify(nameof(FileName)); Notify(nameof(WorkingFolder)); Notify(nameof(ImageInfo)); NotifyFrames();
             Notify(nameof(IsVideo)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(ExportLabel));
             Notify(nameof(VideoDuration)); Notify(nameof(VideoMinimum)); Notify(nameof(VideoMaximum)); Notify(nameof(VideoFrameStep));
             Notify(nameof(VideoSourceDuration)); Notify(nameof(VideoSourceMaximum)); Notify(nameof(VideoTrimEnd));
@@ -525,7 +592,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
-        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding);
+        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution);
         var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
         IsBusy = true;
@@ -544,7 +611,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 await Task.Run(() => VideoService.ExportAsync(sourceVideo, destination, snapshot, token: cancellation.Token,
                     rotationDegrees: rotation, options: exportOptions, stage: stage, statusProgress: progress));
             }
-            Status = $"Saved {Path.GetFileName(destination)}. Original unchanged.";
+            Status = $"Saved {Path.GetFileName(destination)}. Original unchanged.{VerificationNotice}";
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
         {
@@ -552,7 +619,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         catch (Exception ex) when (IsPhotoError(ex))
         {
-            Status = $"Could not export {(sourceVideo is null ? "photo" : "video")}: {ex.Message}";
+            Status = $"Could not export {(sourceVideo is null ? "photo" : "video")}: {ex.Message}{VerificationNotice}";
         }
         finally
         {
@@ -582,6 +649,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         StopExportTracking();
         ExportBackend = "";
         ExportElapsed = "";
+        ExportVerificationIssues = "";
+        exportPhase = null;
+        exportPhaseStarted = TimeSpan.Zero;
+        exportFraction = 0;
         if (!isVideo)
             return;
         ExportBackend = "Detecting HW / SW...";
@@ -594,7 +665,21 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private void UpdateExportElapsed()
     {
         var elapsed = exportClock.Elapsed;
-        ExportElapsed = $"Elapsed {(long)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+        ExportElapsed = FormatExportElapsed(elapsed, elapsed - exportPhaseStarted, exportPhase, exportFraction, exportClock.IsRunning);
+    }
+
+    internal static string FormatExportElapsed(TimeSpan elapsed, TimeSpan phaseElapsed, VideoExportPhase? phase, double fraction, bool running)
+    {
+        static string Clock(TimeSpan time) => $"{(long)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
+        string text = $"Elapsed {Clock(elapsed)}";
+        if (!running || phaseElapsed.TotalSeconds < 5 || !double.IsFinite(fraction) || fraction <= 0 || fraction >= 1
+            || phase is not (VideoExportPhase.Rendering or VideoExportPhase.Verifying))
+            return text;
+        double remaining = Math.Ceiling(phaseElapsed.TotalSeconds * (1 - fraction) / fraction);
+        if (!double.IsFinite(remaining) || remaining >= TimeSpan.MaxValue.TotalSeconds)
+            return text;
+        string stage = phase == VideoExportPhase.Rendering ? "Encoding" : "Verification";
+        return $"{text} | {stage} remaining ~{Clock(TimeSpan.FromSeconds(remaining))}";
     }
 
     private void StopExportTracking()
@@ -611,16 +696,36 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     {
         if (disposed || !ReferenceEquals(exportCancellation, cancellation) || cancellation.IsCancellationRequested)
             return;
+        ApplyExportProgress(value);
+    });
+
+    internal void ApplyExportProgress(VideoExportProgress value)
+    {
         if (value.Backend is not null)
             ExportBackend = value.Backend;
+        if (value.VerificationIssue is { } issue)
+        {
+            ExportVerificationIssues += (HasExportVerificationIssues ? Environment.NewLine : "") + issue;
+            exportFraction = 0;
+            UpdateExportElapsed();
+            Status = "Verification issue detected; see VIDEO EXPORT details.";
+            return;
+        }
+        bool resetTiming = exportPhase != value.Phase || value.Phase == VideoExportPhase.Rendering && value.Fraction <= exportFraction;
+        if (resetTiming)
+            exportPhaseStarted = exportClock.Elapsed;
+        exportPhase = value.Phase;
+        exportFraction = value.Fraction ?? 0;
+        if (resetTiming || exportFraction >= 1)
+            UpdateExportElapsed();
         Status = value.Phase switch
         {
             VideoExportPhase.Rendering => $"Rendering corrected video... {value.Fraction ?? 0:P0}",
             VideoExportPhase.Finalizing => "Finalizing video...",
-            VideoExportPhase.Verifying => "Verifying video...",
+            VideoExportPhase.Verifying => value.Fraction is { } fraction ? $"Verifying video... {fraction:P0}" : "Verifying video...",
             _ => throw new ArgumentOutOfRangeException(nameof(value))
         };
-    });
+    }
 
     public async Task ReviewAsync(ReviewAction action)
     {
@@ -632,7 +737,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
-        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding);
+        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution);
         int index = selectedMediaIndex;
         string? savedPath = null;
         string? movedPath = null;
@@ -709,8 +814,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         catch (Exception ex) when (IsPhotoError(ex))
         {
-            Status = savedPath is null ? $"Could not complete review. Original kept: {ex.Message}"
-                : $"Correction saved to {savedPath}, but original could not be moved to the original folder: {ex.Message}";
+            Status = (savedPath is null ? $"Could not complete review. Original kept: {ex.Message}"
+                : $"Correction saved to {savedPath}, but original could not be moved to the original folder: {ex.Message}") + VerificationNotice;
         }
         finally
         {
@@ -727,6 +832,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             ReviewAction.KeepAsIs => $"Original moved unchanged to {movedPath}.",
             _ => $"Saved {savedPath}. Original moved to {movedPath}."
         };
+        result += VerificationNotice;
         if (MediaItems.Count > 0)
         {
             await SelectMediaAsync(Math.Clamp(index, 0, MediaItems.Count - 1));
@@ -956,7 +1062,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         using var cancellation = new CancellationTokenSource();
         autoRgbCancellation = cancellation;
         IsBusy = true;
-        Status = "Fitting RGB highlights...";
+        Status = "Fitting RGB highlights and shadows...";
         try
         {
             var fitted = await Task.Run(() => ColorProcessor.AutoFitRgb(
@@ -969,12 +1075,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             Notify(nameof(ProtectHighlights));
             if (ShowOriginal)
                 ShowOriginal = false;
-            Status = "Auto RGB aligned the main highlights with every channel peak at or below 95%. Bright outliers and gain limits may lower the target.";
+            Status = "Auto RGB protected shadows (~3%) and highlights (95%). Empty channels stay unchanged; existing clipping cannot be recovered.";
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex) when (IsPhotoError(ex))
         {
-            Status = $"Could not fit RGB highlights: {ex.Message}";
+            Status = $"Could not fit RGB channels: {ex.Message}";
         }
         finally
         {
@@ -1055,6 +1161,49 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         rotationDegrees = (rotationDegrees + degrees + 360) % 360;
         Notify(nameof(RotationDegrees));
         Notify(nameof(ImageInfo));
+    }
+
+    private void UpdateRgbChannel(int channel, double value, bool luminosity, [CallerMemberName] string name = "")
+    {
+        double red = luminosity ? settings.RedLuminosity : settings.RedGain;
+        double green = luminosity ? settings.GreenLuminosity : settings.GreenGain;
+        double blue = luminosity ? settings.BlueLuminosity : settings.BlueGain;
+        double current = channel == 0 ? red : channel == 1 ? green : blue;
+        double minimum = luminosity ? -1 : 0, maximum = luminosity ? 1 : 2;
+        if (!double.IsFinite(value) || value < minimum * 100 || value > maximum * 100)
+            throw new ArgumentOutOfRangeException(nameof(value));
+        if (value == current * 100)
+            return;
+        bool linked = luminosity ? LinkRgbLuminosity : LinkRgbGains;
+        if (linked)
+        {
+            double delta = Math.Clamp(value / 100 - current,
+                minimum - Math.Min(red, Math.Min(green, blue)),
+                maximum - Math.Max(red, Math.Max(green, blue)));
+            red = Math.Clamp(red + delta, minimum, maximum);
+            green = Math.Clamp(green + delta, minimum, maximum);
+            blue = Math.Clamp(blue + delta, minimum, maximum);
+        }
+        else
+        {
+            if (channel == 0) red = value / 100;
+            else if (channel == 1) green = value / 100;
+            else blue = value / 100;
+        }
+        var next = luminosity
+            ? settings with { RedLuminosity = red, GreenLuminosity = green, BlueLuminosity = blue }
+            : settings with { RedGain = red, GreenGain = green, BlueGain = blue };
+        bool unchanged = settings == next;
+        Update(next, name);
+        if (!linked)
+            return;
+        if (unchanged)
+            Notify(name);
+        foreach (string property in luminosity
+            ? new[] { nameof(RedLuminosity), nameof(GreenLuminosity), nameof(BlueLuminosity) }
+            : new[] { nameof(RedGain), nameof(GreenGain), nameof(BlueGain) })
+            if (property != name)
+                Notify(property);
     }
 
     private void Update(CorrectionSettings next, [CallerMemberName] string name = "")

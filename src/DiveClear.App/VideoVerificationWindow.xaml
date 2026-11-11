@@ -1,0 +1,44 @@
+<Window x:Class="DiveClear.App.VideoVerificationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:DiveClear.App"
+        Title="Video export options" Width="540" SizeToContent="Height"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#14232D" Foreground="#E8F0F5" FontSize="13">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24">
+            <TextBlock Text="Choose your video export options" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <CheckBox x:Name="CompressVideo" Content="Compress video (recommended)" Foreground="White" FontWeight="Bold" Margin="0,16,0,8"/>
+            <ComboBox x:Name="CompressionCodec" SelectedValuePath="Tag" IsEnabled="{Binding IsChecked, ElementName=CompressVideo}"
+                      AutomationProperties.Name="Compression codec">
+                <ComboBoxItem Content="H.264 + AAC - high quality, compatible with YouTube" Tag="{x:Static local:VideoExportFormat.H264}"/>
+                <ComboBoxItem Content="HEVC / H.265 + AAC - high quality, smaller files" Tag="{x:Static local:VideoExportFormat.Hevc}"/>
+            </ComboBox>
+            <TextBlock Text="Uncheck compression for lossless RGB + PCM archival (very large files). Resizing still changes source pixels."
+                       TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,6,0,14"/>
+            <TextBlock Text="Export size" Foreground="White" FontWeight="Bold" Margin="0,0,0,8"/>
+            <ComboBox x:Name="ResolutionChoice" SelectedValuePath="Tag" AutomationProperties.Name="Export size">
+                <ComboBoxItem Content="Original size" Tag="{x:Static local:VideoExportResolution.Original}"/>
+                <ComboBoxItem Content="4K UHD - up to 3840 x 2160" Tag="{x:Static local:VideoExportResolution.Uhd4K}"/>
+                <ComboBoxItem Content="1080p - up to 1920 x 1080" Tag="{x:Static local:VideoExportResolution.FullHd1080}"/>
+                <ComboBoxItem Content="720p - up to 1280 x 720" Tag="{x:Static local:VideoExportResolution.Hd720}"/>
+            </ComboBox>
+            <TextBlock Text="Keeps aspect ratio and frame rate; portrait sizes are reversed. Smaller sources are not enlarged."
+                       TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,6,0,18"/>
+            <TextBlock Text="Verification" Foreground="White" FontWeight="Bold" Margin="0,0,0,8"/>
+            <RadioButton x:Name="QuickChoice" Content="Quick - fast sampled checks (recommended)" GroupName="Verification" Foreground="White" FontWeight="Bold"/>
+            <TextBlock Text="Checks stream details and decodes selected frames and audio segments. Lossless archival also compares their CRC-64 checksums with the corrected input. Usually faster for long videos, but can miss unsampled problems."
+                       TextWrapping="Wrap" Foreground="#B7C8D2" Margin="22,6,0,18"/>
+            <RadioButton x:Name="FullChoice" Content="Full - decode the entire output" GroupName="Verification" Foreground="White" FontWeight="Bold"/>
+            <TextBlock Text="Checks stream details and decodes the entire video and audio for errors. Lossless archival also compares CRC-64 checksums and byte counts with the input. Compressed video/audio are not pixel/sample-exact. These checks are not authentication."
+                       TextWrapping="Wrap" Foreground="#B7C8D2" Margin="22,6,0,18"/>
+            <TextBlock Text="These options appear before every video Export and Save edited. Your previous verification choice is preselected."
+                       TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,0,0,18"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Cancel" IsCancel="True" Padding="14,7" Margin="0,0,10,0"/>
+                <Button x:Name="ConfirmChoice" Content="Use export options" IsDefault="True" Click="Confirm_Click" Padding="14,7"/>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

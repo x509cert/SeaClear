@@ -9,6 +9,7 @@ public partial class FullscreenWindow : Window
         nameof(ShowOriginal), typeof(bool), typeof(FullscreenWindow), new PropertyMetadata(false));
 
     private readonly EditorViewModel editor;
+    internal PixelInspector PixelInspector { get; }
 
     public bool ShowOriginal
     {
@@ -22,6 +23,8 @@ public partial class FullscreenWindow : Window
         InitializeComponent();
         DataContext = editor;
         ShowOriginal = editor.ShowOriginal;
+        PixelInspector = new PixelInspector(this, editor);
+        PixelInspector.Attach(FullscreenImage, () => ShowOriginal);
     }
 
     private void Playback_Click(object sender, RoutedEventArgs e) => editor.TogglePlayback();
