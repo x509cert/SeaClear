@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using Microsoft.Win32;
 
 namespace DiveClear.App;
@@ -37,10 +38,12 @@ public partial class MainWindow : Window
         PixelInspector.Attach(OriginalPreviewImage, () => true);
         PixelInspector.Attach(EditedPreviewImage, () => !Editor.IsSplit && Editor.ShowOriginal);
         Editor.PropertyChanged += Editor_TimelineChanged;
+        Editor.AutoRgbApplied += Editor_AutoRgbApplied;
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         Closed += (_, _) =>
         {
             Editor.PropertyChanged -= Editor_TimelineChanged;
+            Editor.AutoRgbApplied -= Editor_AutoRgbApplied;
             Editor.Dispose();
         };
     }
@@ -243,8 +246,13 @@ public partial class MainWindow : Window
 
     internal async Task ExportWithCompletionAsync(string destination)
     {
-        var saved = await Editor.ExportVersionedAsync(destination);
-        if (saved is not null && IsLoaded && new ExportCompletedWindow(saved.Path) { Owner = this }.ShowDialog() == true)
+        if (!Editor.CanEdit || !IsLoaded)
+            return;
+        var dialog = new ExportNameWindow(destination) { Owner = this };
+        if (dialog.ShowDialog() != true)
+            return;
+        var saved = await Editor.ExportVersionedAsync(dialog.Destination);
+        if (saved is not null && dialog.ArchiveAndMoveOn)
             await Editor.ArchiveExportedAsync(saved);
     }
 
@@ -273,6 +281,22 @@ public partial class MainWindow : Window
 
     private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
     private async void AutoRgb_Click(object sender, RoutedEventArgs e) => await Editor.AutoFitRgbAsync();
+    private void Editor_AutoRgbApplied(object? sender, EventArgs e)
+    {
+        var glow = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
+        { AutoReverse = true, FillBehavior = FillBehavior.Stop };
+        AutoRgbGlow.BeginAnimation(OpacityProperty, glow);
+        var press = new DoubleAnimation(1, 0.94, TimeSpan.FromMilliseconds(80))
+        { AutoReverse = true, FillBehavior = FillBehavior.Stop };
+        AutoRgbPressScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, press);
+        AutoRgbPressScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, press);
+    }
+    private void Rgb_NeutralReset(object? sender, EventArgs e)
+    {
+        if (sender is AdjustmentControl control
+            && System.Windows.Data.BindingOperations.GetBinding(control, AdjustmentControl.ValueProperty)?.Path.Path is { } property)
+            Editor.ResetRgbChannel(property);
+    }
     private void CancelExport_Click(object sender, RoutedEventArgs e) => Editor.CancelExport();
     private void HorizontalSplit_Click(object sender, RoutedEventArgs e)
     {
@@ -396,9 +420,7 @@ public partial class MainWindow : Window
                 : Path.GetExtension(Editor.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
             string destination = Path.Combine(Editor.WorkingFolder, "color_corrected",
                 Path.GetFileNameWithoutExtension(Editor.FileName) + extension);
-            var dialog = new ExportNameWindow(destination) { Owner = this };
-            if (dialog.ShowDialog() == true)
-                await ExportWithCompletionAsync(dialog.Destination);
+            await ExportWithCompletionAsync(destination);
         }
     }
 

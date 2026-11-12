@@ -22,6 +22,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+Write-Host "Build started: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
+
 if (-not [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
     [System.Runtime.InteropServices.OSPlatform]::Windows)) {
     throw 'SeaClear requires Windows desktop support.'

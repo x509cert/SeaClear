@@ -46,6 +46,9 @@
                     <Setter Property="Text" Value="{Binding ValueText, ElementName=Root}"/>
                     <Setter Property="Margin" Value="12,0,0,0"/>
                     <Style.Triggers>
+                        <DataTrigger Binding="{Binding FineControl, ElementName=Root}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding ValueText, ElementName=Root}" Value="{x:Null}">
                             <Setter Property="Text" Value="{Binding Value, ElementName=Root, StringFormat={}{0:0.#}}"/>
                         </DataTrigger>
@@ -59,11 +62,50 @@
                 </Style>
             </TextBlock.Style>
         </TextBlock>
-        <Slider Minimum="{Binding Minimum, ElementName=Root}" Maximum="{Binding Maximum, ElementName=Root}"
+        <TextBox x:Name="NumericValue" Grid.Column="2" FontWeight="Bold" VerticalContentAlignment="Center"
+                 TextAlignment="Right" Foreground="White"
+                 PreviewLostKeyboardFocus="NumericValue_PreviewLostKeyboardFocus"
+                 AutomationProperties.Name="{Binding Label, ElementName=Root}" PreviewKeyDown="NumericValue_PreviewKeyDown">
+            <TextBox.Style>
+                <Style TargetType="TextBox">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Setter Property="Text" Value="{Binding ValueText, ElementName=Root, Mode=OneWay}"/>
+                    <Setter Property="Width" Value="142"/>
+                    <Setter Property="FontSize" Value="10"/>
+                    <Setter Property="Padding" Value="0"/>
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="BorderBrush" Value="Transparent"/>
+                    <Setter Property="ToolTip" Value="Original -> corrected frame averages (0-255), including all edits. Click or Tab here to edit the channel gain (%); press Enter or leave the field to apply."/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding FineControl, ElementName=Root}" Value="True">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding ValueText, ElementName=Root}" Value="{x:Null}">
+                            <Setter Property="Text" Value="{Binding Value, ElementName=Root, Mode=OneWay, StringFormat={}{0:0.###}}"/>
+                            <Setter Property="Width" Value="62"/>
+                            <Setter Property="FontSize" Value="11"/>
+                            <Setter Property="Padding" Value="2,1"/>
+                            <Setter Property="Background" Value="#14232D"/>
+                            <Setter Property="BorderBrush" Value="#344A57"/>
+                            <Setter Property="ToolTip" Value="Current applied percentage. Type an exact value and press Enter to apply. Drag normally or hold Shift for fine movement and Up/Down steps."/>
+                        </DataTrigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter Property="Text" Value="{Binding Value, ElementName=Root, Mode=OneWay, StringFormat={}{0:0.###}}"/>
+                            <Setter Property="Padding" Value="2,1"/>
+                            <Setter Property="Background" Value="#14232D"/>
+                            <Setter Property="BorderBrush" Value="#344A57"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBox.Style>
+        </TextBox>
+        <Slider x:Name="ValueSlider" Minimum="{Binding Minimum, ElementName=Root}" Maximum="{Binding Maximum, ElementName=Root}"
                 Value="{Binding Value, ElementName=Root, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                 SmallChange="{Binding Step, ElementName=Root}" LargeChange="{Binding Step, ElementName=Root}"
                 AutomationProperties.Name="{Binding Label, ElementName=Root}"
-                IsMoveToPointEnabled="True">
+                IsMoveToPointEnabled="True" PreviewMouseLeftButtonDown="Slider_PreviewMouseLeftButtonDown"
+                PreviewMouseLeftButtonUp="Slider_PreviewMouseLeftButtonUp" PreviewMouseMove="Slider_PreviewMouseMove"
+                LostMouseCapture="Slider_LostMouseCapture" PreviewKeyDown="Slider_PreviewKeyDown">
             <Slider.Style>
                 <Style TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
                     <Setter Property="Grid.Row" Value="1"/>

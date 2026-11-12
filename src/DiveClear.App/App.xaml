@@ -77,7 +77,7 @@
                                 </Track.DecreaseRepeatButton>
                                 <Track.Thumb>
                                     <Thumb Width="14" Height="14" PreviewMouseDoubleClick="SliderThumb_PreviewMouseDoubleClick"
-                                           ToolTip="Double-click to set to 0">
+                                           ToolTip="Double-click to reset (RGB gain: 100%; luminosity: 0)">
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
                                                 <Ellipse Fill="#DBFFF8" Stroke="#4DDCC3" StrokeThickness="2"/>

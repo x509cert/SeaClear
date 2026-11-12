@@ -6,6 +6,7 @@ public partial class ExportNameWindow : Window
 {
     private readonly string requestedPath;
     internal string Destination { get; private set; }
+    internal bool ArchiveAndMoveOn => ArchiveAndNext.IsChecked == true;
 
     internal ExportNameWindow(string requestedPath)
     {

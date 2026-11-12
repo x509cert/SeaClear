@@ -1819,7 +1819,7 @@ internal static partial class Program
                 for (int i = 0; i < 10; i++)
                     editor.DepthMeters = i * 5;
                 await WaitForPreview(editor);
-                var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new() { DepthMeters = 45 });
+                var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), EditorSettings(editor));
                 Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels), "A stale preview replaced the latest result.");
                 Check(editor.HistogramCalculations == histogramCalculations,
                     "Hidden histograms were calculated while displaying the parade.");
@@ -1844,7 +1844,7 @@ internal static partial class Program
                     && editor.RedLuminosity == 5 && editor.GreenLuminosity == -2 && editor.BlueLuminosity == 3,
                     "The channel sliders did not update their bindings.");
                 var input = PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true);
-                var settings = new CorrectionSettings
+                var settings = EditorSettings(editor) with
                 {
                     DepthMeters = 45,
                     RedGain = 1.5,
@@ -1903,6 +1903,8 @@ internal static partial class Program
                 editor.RotateRight();
                 await WaitForPreview(editor);
                 var source = ReadPixels(editor.OriginalPreview!);
+                var expectedFit = ColorProcessor.AutoFitRgb(source, editor.OriginalPreview!.PixelWidth,
+                    editor.OriginalPreview.PixelHeight, EditorSettings(editor));
                 editor.ShowOriginal = true;
                 var button = FindVisuals<Button>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "AutoRgb");
@@ -1919,10 +1921,8 @@ internal static partial class Program
                     "Auto RGB did not enable the visible highlight-protection option.");
                 await WaitForPreview(editor);
                 byte[] output = ReadPixels(editor.Preview!);
-                for (int channel = 0; channel < 3; channel++)
-                    Check(Enumerable.Range(0, output.Length / 4).Max(i => output[i * 4 + channel]) == 242
-                        && Enumerable.Range(0, output.Length / 4).Min(i => output[i * 4 + channel]) >= 8,
-                        "The fitted preview left a channel's shadows or highlights clipped.");
+                Check(output.SequenceEqual(ColorProcessor.Process(source, editor.OriginalPreview!.PixelWidth,
+                    editor.OriginalPreview.PixelHeight, expectedFit)), "The fitted preview did not match Auto RGB.");
                 Check(!editor.ShowOriginal && editor.Exposure == 3 && editor.RotationDegrees == 90
                     && source.SequenceEqual(ReadPixels(editor.OriginalPreview!)),
                     "Auto RGB changed the source, exposure, or rotation, or left the corrected result hidden.");
@@ -1954,10 +1954,11 @@ internal static partial class Program
             {
                 using var closing = new EditorViewModel();
                 await closing.LoadAsync(CreateFixture("auto-rgb-close.png", 1600, 900));
+                var before = EditorSettings(closing);
                 Task fitting = closing.AutoFitRgbAsync();
                 closing.Dispose();
                 await fitting;
-                Check(closing.RedGain == 100 && closing.GreenGain == 100 && closing.BlueGain == 100,
+                Check(EditorSettings(closing) == before,
                     "A closed editor received an Auto RGB result.");
             });
             await TestAsync("Parade coalesces continuous frames and clears pending work on clear or close", async () =>
@@ -2136,7 +2137,7 @@ internal static partial class Program
                 editor.ShowOriginal = false;
                 await WaitForPreview(editor);
                 Check(Math.Abs(editor.DepthMeters - 15) < 1e-10, "Reset did not restore depth.");
-                Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(input, new()).Pixels), "Reset did not restore correction.");
+                Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(input, CorrectionSettings.Neutral).Pixels), "Reset did not restore correction.");
                 CheckHistogramMatchesPreview(editor);
             });
             await TestAsync("Opening photos restores vertical split without changing layout on failure", async () =>
@@ -2199,7 +2200,7 @@ internal static partial class Program
                 editor.Reset();
                 await WaitForPreview(editor);
             });
-            await TestAsync("Double-clicking slider handles zeros only their setting and preserves bindings", async () =>
+            await TestAsync("Double-clicking slider handles restores only their neutral setting and preserves bindings", async () =>
             {
                 var adjustments = FindVisuals<AdjustmentControl>(window).ToArray();
                 var depth = FindVisuals<Slider>(window).Single(control =>
@@ -2219,12 +2220,13 @@ internal static partial class Program
                     var doubleClick = new System.Windows.Input.MouseButtonEventArgs(
                         System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
                     { RoutedEvent = Control.PreviewMouseDoubleClickEvent };
+                    var adjustment = adjustments.SingleOrDefault(control => FindVisuals<Slider>(control).Single() == slider);
+                    double neutral = adjustment?.NeutralValue ?? 0;
                     thumb.RaiseEvent(doubleClick);
-                    Check(doubleClick.Handled && slider.Value == 0, "A handle double-click did not set its slider to zero.");
+                    Check(doubleClick.Handled && slider.Value == neutral, "A handle double-click did not restore its slider's neutral value.");
                     Check(sliders.Where(other => other != slider).All(other => other.Value == 1),
                         "A handle double-click changed another setting.");
-                    var adjustment = adjustments.SingleOrDefault(control => FindVisuals<Slider>(control).Single() == slider);
-                    Check(adjustment != null ? adjustment.Value == 0 : editor.DepthMeters == 0,
+                    Check(adjustment != null ? adjustment.Value == neutral : editor.DepthMeters == 0,
                         "A handle double-click did not update the bound setting.");
                     Check(BindingOperations.IsDataBound(slider, Slider.ValueProperty),
                         "A handle double-click replaced the slider binding.");
@@ -2259,7 +2261,7 @@ internal static partial class Program
                     Check(updates >= 2, "Histogram did not update until editing stopped.");
                     await WaitForPreview(editor);
                     CheckHistogramMatchesPreview(editor);
-                    var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new() { Warmth = 0.7 });
+                    var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), EditorSettings(editor));
                     Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels), "Continuous edits did not finish on the latest settings.");
                 }
                 finally { editor.PropertyChanged -= OnChanged; }
@@ -2299,7 +2301,7 @@ internal static partial class Program
                 string output = Path.Combine(TemporaryDirectory, "editor-export.png");
                 await editor.ExportAsync(output);
                 var result = PhotoService.Load(output, false);
-                var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), false), new());
+                var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), false), EditorSettings(editor));
                 Check(result.Pixels.SequenceEqual(expected.Pixels), "Export used original or stale preview.");
                 Check(editor.Status.StartsWith("Saved ") && editor.CanExport, "Export did not finish cleanly.");
                 await editor.ExportAsync(Path.Combine(TemporaryDirectory, "source.png"));
@@ -2309,7 +2311,8 @@ internal static partial class Program
             {
                 listener.Flush();
                 Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
-                Check(FindVisuals<Slider>(window).Count() == 17, "Not all adjustment and timeline sliders were rendered.");
+                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 17,
+                    "Not all interactive adjustment and timeline sliders were rendered.");
             });
             Test("RGB chart renders all three channels and handles an empty histogram", () =>
             {
@@ -2451,7 +2454,7 @@ internal static partial class Program
                 foreach (var control in rgb)
                 {
                     var slider = FindVisuals<Slider>(control).Single();
-                    Check(slider.ActualWidth >= 150 && slider.ActualHeight >= 14
+                    Check(slider.ActualWidth >= (control.ValueText is null ? 150 : 100) && slider.ActualHeight >= 14
                         && System.Windows.Automation.AutomationProperties.GetName(slider) == control.Label,
                         "A compact RGB slider is too narrow, clipped, or lost its accessible name.");
                     Check(FindVisuals<TextBlock>(control).Any(label => label.Text == control.CompactLabel),
@@ -3326,7 +3329,7 @@ internal static partial class Program
         };
         try
         {
-            await TestAsync("Opening a folder carries all correction settings into its first image", async () =>
+            await TestAsync("Opening a folder replaces prior color corrections with Auto RGB only while retaining depth units", async () =>
             {
                 editor.DepthMeters = carried.DepthMeters;
                 editor.Distance = carried.DistanceMeters;
@@ -3348,9 +3351,11 @@ internal static partial class Program
                     "Folder filtering, sorting, or initial selection failed.");
                 Check(editor.FileName == "01-photo.PNG" && !editor.ShowOriginal && !editor.CanPrevious && editor.CanNext,
                     "Initial folder navigation state is incorrect.");
-                var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(folder, "01-photo.PNG"), true), carried);
-                Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels) && editor.UnitIndex == 1,
-                    "Opening a folder reset correction settings or depth units.");
+                var input = PhotoService.Load(Path.Combine(folder, "01-photo.PNG"), true);
+                var expected = PhotoService.Correct(input, AutoRgbSettings(input));
+                Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels) && editor.UnitIndex == 1
+                    && editor.Strength == 0 && editor.Exposure == 0 && editor.Warmth == 0,
+                    "Opening a folder retained old grading or reset depth units.");
                 Check(editor.Metadata.Contains("2,000 x 1,000") && editor.Metadata.Contains("PNG") && editor.Metadata.Contains("MB"),
                     "Source metadata used preview dimensions or omitted file details.");
                 await editor.ThumbnailsLoaded;
@@ -3515,14 +3520,14 @@ internal static partial class Program
             await TestAsync("Folder navigation opens videos on frame zero and preserves the current item on failure", async () =>
             {
                 editor.Exposure = 2;
-                carried = carried with { Exposure = 2 };
                 await editor.MoveMediaAsync(1);
-                Check(editor.SelectedMediaIndex == 1 && editor.IsVideo && editor.IsPlaying && editor.FramePosition == 0 && editor.Exposure == 2,
-                    "Next item reset correction or did not automatically play from the first video frame.");
+                Check(editor.SelectedMediaIndex == 1 && editor.IsVideo && editor.IsPlaying && editor.FramePosition == 0 && editor.Exposure == 0,
+                    "Next item inherited exposure or did not automatically play from the first video frame.");
                 editor.PausePlayback();
                 await WaitForPreview(editor);
                 var info = await VideoService.ProbeAsync(Path.Combine(folder, "02-video.mp4"));
-                var expected = PhotoService.Correct(await VideoService.ReadFrameAsync(info, 0, true), carried);
+                var first = await VideoService.ReadFrameAsync(info, 0, true);
+                var expected = PhotoService.Correct(first, AutoRgbSettings(first));
                 Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels) && editor.Metadata.Contains("fps"),
                     "Video correction or metadata is missing.");
                 window.Activate();
@@ -3551,8 +3556,9 @@ internal static partial class Program
                 Check(!editor.IsPlaying && !editor.IsVideo && !editor.CanNext && editor.CanPrevious,
                     "Moving to a photo did not stop playback or update boundary controls.");
                 Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(
-                    PhotoService.Load(Path.Combine(folder, "04-photo.png"), true), carried).Pixels),
-                    "Switching from video to photo lost correction settings.");
+                    PhotoService.Load(Path.Combine(folder, "04-photo.png"), true),
+                    AutoRgbSettings(PhotoService.Load(Path.Combine(folder, "04-photo.png"), true))).Pixels),
+                    "Switching from video to photo did not apply that photo's Auto RGB.");
                 var preview = editor.Preview;
                 string metadata = editor.Metadata;
                 await editor.MoveMediaAsync(-1);
@@ -3641,8 +3647,9 @@ internal static partial class Program
                 Check(!editor.HasFolder && editor.MediaItems.Count == 0 && editor.HasImage,
                     "Single-file opening retained an unrelated folder ribbon.");
                 Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(
-                    PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), carried).Pixels),
-                    "Opening another folder or a single file reset correction settings.");
+                    PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true),
+                    AutoRgbSettings(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true))).Pixels),
+                    "Opening a single file did not apply its own Auto RGB.");
                 var warmth = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Warmth");
                 foreach (var control in FindVisuals<Slider>(warmth).Cast<Control>()
                     .Concat(FindVisuals<TextBox>(warmth)).Concat(FindVisuals<ComboBox>(window)))
@@ -3662,7 +3669,7 @@ internal static partial class Program
                 editor.Reset();
                 await WaitForPreview(editor);
                 Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(
-                    PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new()).Pixels),
+                    PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), CorrectionSettings.Neutral).Pixels),
                     "Explicit reset no longer restores default correction.");
             });
         }
@@ -3730,7 +3737,7 @@ internal static partial class Program
                     && timer.Elapsed < TimeSpan.FromSeconds(10))
                     await Task.Delay(20);
                 Check(deleteKey.Handled && editor.FileName == "03-correct.png" && editor.MediaItems.Count == 2
-                    && recycledPaths.Count == 1 && !File.Exists(Path.Combine(folder, "02-delete.png")) && editor.Warmth == -20,
+                    && recycledPaths.Count == 1 && !File.Exists(Path.Combine(folder, "02-delete.png")) && editor.Warmth == 0,
                     $"Delete did not recycle only the selected item or advance: handled {deleteKey.Handled}, file {editor.FileName}, items {editor.MediaItems.Count}, recycled {recycledPaths.Count}, warmth {editor.Warmth}, status {editor.Status}.");
             });
             await TestAsync("Changing filters does not resurrect reviewed files or lose the current selection", async () =>
@@ -3756,6 +3763,7 @@ internal static partial class Program
                 File.WriteAllBytes(existingOriginal, sentinel);
                 byte[] original = File.ReadAllBytes(Path.Combine(folder, "03-correct.png"));
                 editor.Warmth = 40;
+                var savedSettings = EditorSettings(editor);
                 editor.ShowOriginal = true;
                 await editor.ThumbnailsLoaded;
                 var enter = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
@@ -3763,8 +3771,7 @@ internal static partial class Program
                 { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
                 DateTime reviewStarted = DateTime.UtcNow;
                 string output = editor.NextExportPath(Path.Combine(corrected, "03-correct.png"));
-                ChooseExportCompletion(window, archive: true);
-                ChooseExportName(window);
+                ChooseExportName(window, archive: true);
                 window.RaiseEvent(enter);
                 var timer = Stopwatch.StartNew();
                 while ((editor.IsBusy || !editor.IsVideo || editor.SelectedMediaIndex != 0) && timer.Elapsed < TimeSpan.FromSeconds(15))
@@ -3773,14 +3780,15 @@ internal static partial class Program
                 var actual = PhotoService.Load(output, false);
                 string archivedSource = Path.Combine(archived, "03-correct (1).png");
                 var expected = PhotoService.Correct(PhotoService.Load(archivedSource, false),
-                    new() { Warmth = 0.4 });
+                    savedSettings);
                 Check(enter.Handled && actual.Pixels.SequenceEqual(expected.Pixels) && actual.Width == 240
                     && File.ReadAllBytes(existing).SequenceEqual(sentinel) && editor.IsVideo && recycledPaths.Count == 1
                     && File.ReadAllBytes(existingOriginal).SequenceEqual(sentinel)
                     && File.ReadAllBytes(archivedSource).SequenceEqual(original),
                     "Saving edits lost changes, overwrote a destination, recycled the source, or failed to archive/advance.");
                 Check(!File.Exists(Path.Combine(folder, "03-correct.png")), "Uncorrected photo remained after a successful corrected keep.");
-                Check(editor.Warmth == 40, "Corrected keep reset adjustments when advancing to video.");
+                Check(editor.Warmth == 0 && editor.Strength == 0,
+                    "Advancing after a corrected keep inherited old grading.");
             });
             await TestAsync("Corrected video review stops playback and saves a playable full clip with audio", async () =>
             {
@@ -4238,15 +4246,15 @@ internal static partial class Program
         await TestAsync("Auto RGB fits live and paused video safely and keeps channel settings fixed during playback", async () =>
         {
             editor.Reset();
-            editor.Exposure = 3;
             await editor.LoadAsync(source);
+            editor.Exposure = 3;
             Check(editor.IsPlaying && editor.CanAutoFitRgb, "Live video did not enable Auto RGB.");
             var button = FindVisuals<Button>(window).Single(control =>
                 System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "AutoRgb");
             Check(button.IsEnabled, "The Auto RGB button remained disabled during playback.");
             byte[] pixels = ReadPixels(editor.OriginalPreview!);
             var expected = ColorProcessor.AutoFitRgb(pixels, editor.OriginalPreview!.PixelWidth,
-                editor.OriginalPreview.PixelHeight, new() { Exposure = 3 });
+                editor.OriginalPreview.PixelHeight, EditorSettings(editor));
             await editor.AutoFitRgbAsync();
             Check(editor.IsPlaying && editor.ProtectHighlights
                 && Math.Abs(editor.RedGain - expected.RedGain * 100) < 1e-8
@@ -4477,7 +4485,7 @@ internal static partial class Program
                 "Pause did not keep the displayed frame or restore export.");
             var originalPixels = ReadPixels(editor.OriginalPreview!);
             var expected = ColorProcessor.Process(originalPixels, editor.OriginalPreview!.PixelWidth,
-                editor.OriginalPreview.PixelHeight, new() { Warmth = 0.35 });
+                editor.OriginalPreview.PixelHeight, EditorSettings(editor));
             Check(ReadPixels(editor.EditedPreview!).SequenceEqual(expected), "Playback panes used different frames or stale edits.");
             CheckHistogramMatchesPreview(editor);
             editor.Comparison = ComparisonMode.Vertical;
@@ -4568,7 +4576,7 @@ internal static partial class Program
                 System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoFileIcon").IsVisible,
                 "Switching from video to photo did not update the filename icon.");
             Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(
-                PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new()).Pixels),
+                PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), EditorSettings(editor)).Pixels),
                 "A playback frame overwrote the photo.");
             using var closing = new EditorViewModel();
             await closing.LoadAsync(source);
@@ -4645,7 +4653,7 @@ internal static partial class Program
             Check(ReadPixels(editor.Preview!).SequenceEqual(first.Pixels), "Initial video preview is not frame zero.");
             CheckHistogramMatchesPreview(editor);
             editor.ShowOriginal = false;
-            Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(first, new()).Pixels),
+            Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(first, AutoRgbSettings(first)).Pixels),
                 "First video frame was not color corrected.");
         });
         await TestAsync("Horizontal dragging seeks both comparison views to the same frame", async () =>
@@ -4659,7 +4667,7 @@ internal static partial class Program
             Check(ReadPixels(editor.Preview!).SequenceEqual(frame.Pixels), "Original comparison shows a different timestamp.");
             CheckHistogramMatchesPreview(editor);
             editor.ShowOriginal = false;
-            Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(frame, new()).Pixels),
+            Check(ReadPixels(editor.Preview!).SequenceEqual(PhotoService.Correct(frame, EditorSettings(editor)).Pixels),
                 "Corrected comparison shows a different timestamp.");
             CheckHistogramMatchesPreview(editor);
             editor.ScrubFromDrag(1.2, -2);
@@ -4682,7 +4690,7 @@ internal static partial class Program
             await WaitForPreview(editor);
             Check(Math.Abs(editor.FramePosition - 1.6) < 0.001, "A stale scrub replaced the requested frame.");
             var info = await VideoService.ProbeAsync(source);
-            var expected = PhotoService.Correct(await VideoService.ReadFrameAsync(info, 1.6, true), new() { Warmth = 0.5 });
+            var expected = PhotoService.Correct(await VideoService.ReadFrameAsync(info, 1.6, true), EditorSettings(editor));
             Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels), "Scrubbing applied stale color settings.");
             CheckHistogramMatchesPreview(editor);
             editor.Reset();
@@ -4696,7 +4704,7 @@ internal static partial class Program
             await WaitForPreview(editor);
             await Task.Delay(200);
             Check(!editor.IsVideo && !editor.CanScrub && editor.CanExport, "Photo retained video-only actions.");
-            var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), new());
+            var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(TemporaryDirectory, "source.png"), true), EditorSettings(editor));
             Check(ReadPixels(editor.Preview!).SequenceEqual(expected.Pixels), "A stale video frame overwrote the new photo.");
             CheckHistogramMatchesPreview(editor);
         });

@@ -15,7 +15,7 @@ public enum ReviewAction { Delete, KeepAsIs, KeepCorrected }
 
 public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 {
-    private CorrectionSettings settings = new();
+    private CorrectionSettings settings = CorrectionSettings.Neutral;
     private PhotoFrame? original;
     private int sourcePixelWidth;
     private int sourcePixelHeight;
@@ -82,6 +82,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public EditorViewModel(Func<string, Task>? recycleFile = null) => this.recycleFile = recycleFile ?? RecycleBinService.MoveAsync;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+    public event EventHandler? AutoRgbApplied;
     public ObservableCollection<MediaItem> MediaItems { get; } = [];
     public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos); }
     public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
@@ -299,6 +300,18 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
     }
     public string Status { get => status; private set { status = value; Notify(); } }
+    private RgbImageChange imageChange = RgbImageChange.Empty;
+    public RgbImageChange ImageChange
+    {
+        get => imageChange;
+        private set
+        {
+            if (imageChange == value)
+                return;
+            imageChange = value;
+            Notify();
+        }
+    }
     public bool IsBusy { get => busy; private set { busy = value; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
     public bool ShowOriginal { get => showOriginal; set { showOriginal = value; Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
@@ -517,10 +530,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         bool loadingVideo = VideoService.IsVideo(path);
         bool loadedSuccessfully = false;
         Status = loadingVideo ? "Loading first video frame..." : "Loading photo...";
-        var snapshot = settings;
         byte[]? correctedPixels = null;
         bool needOriginalHistogram = IsHistogramActive && ShowOriginal;
-        bool needCorrectedHistogram = IsHistogramActive && !ShowOriginal;
+        bool needCorrectedHistogram = IsHistogramActive;
         try
         {
             var loaded = await Task.Run(async () =>
@@ -528,19 +540,23 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 VideoInfo? info = loadingVideo ? await VideoService.ProbeAsync(path, cancellation.Token) : null;
                 var frame = info is null ? PhotoService.Load(path, preview: true)
                     : await VideoService.ReadFrameAsync(info, 0, preview: true, cancellation.Token);
+                var fitted = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height,
+                    CorrectionSettings.Neutral, cancellation.Token);
                 correctedPixels = RentCorrectionBuffer(frame.Pixels.Length);
-                var corrected = PhotoService.CorrectInto(frame, correctedPixels, snapshot, cancellation.Token);
+                var corrected = PhotoService.CorrectInto(frame, correctedPixels, fitted, cancellation.Token);
                 var photoDetails = info is null ? PhotoService.ReadDetails(path) : default;
                 string details = info is null ? photoDetails.Description
                     : $"{info.Width:N0} x {info.Height:N0} | {info.FrameRate:0.##} fps | {TimeLabel(info.DurationSeconds)}";
                 details += $" | {Path.GetExtension(path).TrimStart('.').ToUpperInvariant()} | {new FileInfo(path).Length / 1048576.0:0.##} MB";
                 return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, Video: info,
-                    Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null, Metadata: details,
+                    Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
+                    ImageChange: RgbImageChange.Calculate(frame.Pixels, corrected.Pixels, cancellation.Token), Settings: fitted, Metadata: details,
                     SourceWidth: info?.Width ?? photoDetails.Width, SourceHeight: info?.Height ?? photoDetails.Height,
                     PreviouslyEditedBySeaClear: info?.PreviouslyEditedBySeaClear ?? photoDetails.PreviouslyEditedBySeaClear);
             }, cancellation.Token);
             if (disposed)
                 return false;
+            settings = loaded.Settings;
             original = loaded.Frame;
             sourcePixelWidth = loaded.SourceWidth;
             sourcePixelHeight = loaded.SourceHeight;
@@ -548,6 +564,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             originalHistogram = loaded.Histogram;
             correctedBitmap = loaded.Corrected.UpdateBitmap(correctedBitmap);
             correctedHistogram = loaded.CorrectedHistogram;
+            ImageChange = loaded.ImageChange;
             metadata = loaded.Metadata;
             PreviouslyEditedBySeaClear = loaded.PreviouslyEditedBySeaClear;
             Notify(nameof(Metadata));
@@ -559,16 +576,15 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             Notify(nameof(RotationDegrees));
             sourcePath = Path.GetFullPath(path);
             Comparison = ComparisonMode.Vertical;
+            ShowOriginal = false;
             Notify(nameof(HasImage)); Notify(nameof(IsEmpty)); Notify(nameof(FileName)); Notify(nameof(WorkingFolder)); Notify(nameof(ImageInfo)); NotifyFrames();
             Notify(nameof(IsVideo)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(ExportLabel));
             Notify(nameof(VideoDuration)); Notify(nameof(VideoMinimum)); Notify(nameof(VideoMaximum)); Notify(nameof(VideoFrameStep));
             Notify(nameof(VideoSourceDuration)); Notify(nameof(VideoSourceMaximum)); Notify(nameof(VideoTrimEnd));
             Notify(nameof(IsVideoTrimmed)); Notify(nameof(VideoTrimLabel));
             Notify(nameof(VideoPosition)); Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
-            Status = IsVideo ? "Video loaded. Playing your edits; pause or drag left/right to scrub."
-                : "Photo loaded. Adjust depth to match your dive.";
-            if (settings != snapshot)
-                QueuePreview();
+            Notify(string.Empty);
+            Status = AutoRgbStatus;
             loadedSuccessfully = true;
             return true;
         }
@@ -583,8 +599,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             loadCancellation = null;
             cancellation.Dispose();
             IsBusy = false;
-            if (loadedSuccessfully && CanPlay && !disposed)
-                playbackTask = PlayAsync();
+            if (loadedSuccessfully && !disposed)
+            {
+                AutoRgbApplied?.Invoke(this, EventArgs.Empty);
+                if (CanPlay)
+                    playbackTask = PlayAsync();
+            }
         }
         return false;
     }
@@ -939,6 +959,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private void ClearMedia()
     {
         original = null;
+        ImageChange = RgbImageChange.Empty;
         originalBitmap = correctedBitmap = null;
         originalHistogram = correctedHistogram = null;
         video = null;
@@ -1055,6 +1076,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     var editedHistogram = sampleHistogram && !sampleOriginal ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null;
                     return (Corrected: corrected,
                         OriginalHistogram: sourceHistogram, CorrectedHistogram: editedHistogram,
+                        ImageChange: RgbImageChange.Calculate(frame.Pixels, corrected.Pixels, cancellation.Token),
                         StartedAt: workStarted, FinishedAt: Stopwatch.GetTimestamp());
                 }, cancellation.Token);
                 dispatch += PlaybackDiagnostics.Milliseconds(result.FinishedAt, Stopwatch.GetTimestamp());
@@ -1069,6 +1091,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 long presentedAt = Stopwatch.GetTimestamp();
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
+                ImageChange = result.ImageChange;
                 if (sampleHistogram)
                     lastHistogram = Stopwatch.GetTimestamp();
                 videoPosition = framePosition = position;
@@ -1146,12 +1169,13 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             if (disposed)
                 return;
             Update(fitted, nameof(RedGain));
-            Notify(nameof(GreenGain)); Notify(nameof(BlueGain));
+            Notify(nameof(RedGain)); Notify(nameof(GreenGain)); Notify(nameof(BlueGain));
             Notify(nameof(RedLuminosity)); Notify(nameof(GreenLuminosity)); Notify(nameof(BlueLuminosity));
             Notify(nameof(ProtectHighlights));
             if (ShowOriginal)
                 ShowOriginal = false;
-            Status = "Auto RGB protected shadows (~3%) and highlights (95%). Empty channels stay unchanged; existing clipping cannot be recovered.";
+            Status = AutoRgbStatus;
+            AutoRgbApplied?.Invoke(this, EventArgs.Empty);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex) when (IsPhotoError(ex))
@@ -1165,9 +1189,13 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    private string AutoRgbStatus => $"Auto RGB: gain R {RedGain:0.###}%, G {GreenGain:0.###}%, B {BlueGain:0.###}%; "
+        + $"luminosity R {RedLuminosity:0.###}%, G {GreenLuminosity:0.###}%, B {BlueLuminosity:0.###}%. "
+        + "Shadows ~3%, highlights 95%; existing clipping cannot be recovered.";
+
     public void Reset()
     {
-        settings = new();
+        settings = CorrectionSettings.Neutral;
         rotationDegrees = 0;
         RestoreVideoCuts();
         Notify(string.Empty);
@@ -1282,6 +1310,23 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 Notify(property);
     }
 
+    internal void ResetRgbChannel(string property)
+    {
+        if (!CanEdit || disposed)
+            return;
+        var next = property switch
+        {
+            nameof(RedGain) => settings with { RedGain = 1 },
+            nameof(GreenGain) => settings with { GreenGain = 1 },
+            nameof(BlueGain) => settings with { BlueGain = 1 },
+            nameof(RedLuminosity) => settings with { RedLuminosity = 0 },
+            nameof(GreenLuminosity) => settings with { GreenLuminosity = 0 },
+            nameof(BlueLuminosity) => settings with { BlueLuminosity = 0 },
+            _ => throw new ArgumentOutOfRangeException(nameof(property))
+        };
+        Update(next, property);
+    }
+
     private void Update(CorrectionSettings next, [CallerMemberName] string name = "")
     {
         next.Validate();
@@ -1328,12 +1373,14 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 var corrected = await Task.Run(() =>
                 {
                     var result = PhotoService.CorrectInto(frame, destination, snapshot, cancellation.Token);
-                    return (Frame: result, Histogram: needHistogram ? CalculateHistogram(result.Pixels, cancellation.Token) : null);
+                    return (Frame: result, Histogram: needHistogram ? CalculateHistogram(result.Pixels, cancellation.Token) : null,
+                        ImageChange: RgbImageChange.Calculate(frame.Pixels, result.Pixels, cancellation.Token));
                 }, cancellation.Token);
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
                 correctedBitmap = corrected.Frame.UpdateBitmap(correctedBitmap);
                 correctedHistogram = corrected.Histogram;
+                ImageChange = corrected.ImageChange;
                 NotifyFrames();
             }
         }
@@ -1389,7 +1436,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     var corrected = PhotoService.CorrectInto(source, correctedPixels, snapshot, cancellation.Token);
                     return (Source: source, Corrected: corrected,
                         OriginalHistogram: needOriginalHistogram ? CalculateHistogram(source.Pixels, cancellation.Token) : null,
-                        CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null);
+                        CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
+                        ImageChange: RgbImageChange.Calculate(source.Pixels, corrected.Pixels, cancellation.Token));
                 }, cancellation.Token);
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
@@ -1404,6 +1452,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
+                ImageChange = result.ImageChange;
                 framePosition = position;
                 NotifyFrames();
                 Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));

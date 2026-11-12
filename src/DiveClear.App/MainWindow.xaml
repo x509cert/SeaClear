@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:DiveClear.App"
-        Title="SeaClear | Underwater photo &amp; video studio" Icon="Assets/SeaClear.ico" Width="1280" Height="880"
+        Title="SeaClear | Optimized underwater photo and video workflow." Icon="Assets/SeaClear.ico" Width="1280" Height="880"
         MinWidth="980" MinHeight="660" WindowStartupLocation="CenterScreen"
         Background="#0C171F" Foreground="#E8F0F4" FontFamily="Segoe UI" FontSize="14"
         AllowDrop="True" Drop="Window_Drop" DragOver="Window_DragOver"
@@ -27,7 +27,7 @@
                            AutomationProperties.Name="SeaClear" AutomationProperties.AutomationId="AppIcon"/>
                     <StackPanel>
                         <TextBlock FontSize="23" FontWeight="SemiBold"><Run Text="Sea"/><Run Foreground="#4DDCC3" Text="Clear"/></TextBlock>
-                        <TextBlock Text="UNDERWATER PHOTO &amp; VIDEO STUDIO" FontSize="9" Foreground="#9EB2BE"/>
+                        <TextBlock Text="OPTIMIZED UNDERWATER PHOTO AND VIDEO WORKFLOW." FontSize="9" Foreground="#9EB2BE"/>
                     </StackPanel>
                 </StackPanel>
             </Grid>
@@ -608,21 +608,36 @@
                                     <ComboBoxItem Content="Green / coastal water"/>
                                 </ComboBox>
                                 <DockPanel Margin="0,2,0,4">
-                                    <Button DockPanel.Dock="Right" Content="Auto RGB" Click="AutoRgb_Click" IsEnabled="{Binding CanAutoFitRgb}"
-                                            FontSize="10" Padding="6,2" AutomationProperties.Name="Auto fit RGB shadows and highlights"
-                                            AutomationProperties.AutomationId="AutoRgb"
-                                            ToolTip="Fit populated R/G/B highlights with about 3% shadow headroom and a 95% peak ceiling. Lifts crushed channel offsets without forcing healthy shadows down to black or dimming every channel to the weakest channel's gain limit. Empty channels stay unchanged. Enables soft highlight protection. Uses the current photo/video frame; settings stay fixed for playback/export. Reapply after other edits or scene changes. Cannot recover detail already clipped in the source or earlier grading."/>
+                                    <Grid DockPanel.Dock="Right">
+                                        <Border x:Name="AutoRgbGlow" BorderBrush="#4DDCC3" BorderThickness="2" CornerRadius="6"
+                                                Margin="-4" Opacity="0" IsHitTestVisible="False">
+                                            <Border.Effect>
+                                                <DropShadowEffect Color="#4DDCC3" BlurRadius="18" ShadowDepth="0"/>
+                                            </Border.Effect>
+                                        </Border>
+                                        <Button x:Name="AutoRgbButton" Content="Auto RGB" Click="AutoRgb_Click" IsEnabled="{Binding CanAutoFitRgb}"
+                                                RenderTransformOrigin="0.5,0.5"
+                                                FontSize="10" Padding="6,2" AutomationProperties.Name="Auto fit RGB shadows and highlights"
+                                                AutomationProperties.AutomationId="AutoRgb"
+                                                ToolTip="Runs automatically on each new image/video with neutral grading. Fit populated R/G/B highlights with about 3% shadow headroom and a 95% peak ceiling. Enables soft highlight protection. Click to reapply to the current frame and edits; settings stay fixed during playback/export. Cannot recover detail already clipped in the source or earlier grading.">
+                                            <Button.RenderTransform>
+                                                <ScaleTransform x:Name="AutoRgbPressScale"/>
+                                            </Button.RenderTransform>
+                                        </Button>
+                                    </Grid>
                                     <TextBlock Text="RGB CHANNEL GAIN (%)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <local:AdjustmentControl Label="Red (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
-                                    Value="{Binding RedGain}" Maximum="200"
+                                    Value="{Binding RedGain, Mode=TwoWay}" ValueText="{Binding ImageChange.Red.Summary}" Maximum="200" FineControl="True" NeutralValue="100" Step="0.1" NeutralReset="Rgb_NeutralReset"
                                     ToolTip="Red linear-light gain after grading. 100% is unchanged; 0% removes red. With Link RGB, all three channels move together."/>
                                 <local:AdjustmentControl Label="Green (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
-                                    Value="{Binding GreenGain}" Maximum="200"
+                                    Value="{Binding GreenGain, Mode=TwoWay}" ValueText="{Binding ImageChange.Green.Summary}" Maximum="200" FineControl="True" NeutralValue="100" Step="0.1" NeutralReset="Rgb_NeutralReset"
                                     ToolTip="Green linear-light gain after grading. 100% is unchanged; 0% removes green. With Link RGB, all three channels move together."/>
                                 <local:AdjustmentControl Label="Blue (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
-                                    Value="{Binding BlueGain}" Maximum="200"
+                                    Value="{Binding BlueGain, Mode=TwoWay}" ValueText="{Binding ImageChange.Blue.Summary}" Maximum="200" FineControl="True" NeutralValue="100" Step="0.1" NeutralReset="Rgb_NeutralReset"
                                     ToolTip="Blue linear-light gain after grading. 100% is unchanged; 0% removes blue. With Link RGB, all three channels move together."/>
+                                <TextBlock Text="Original -> corrected frame averages (0-255). Click a readout to edit gain (%)."
+                                           FontSize="10" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,3,0,4"/>
                                 <DockPanel Margin="0,2,0,2">
                                     <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbGains}" FontSize="11" Margin="6,0,0,0"
                                               AutomationProperties.Name="Link RGB gains" AutomationProperties.AutomationId="LinkRgbGains"
@@ -638,14 +653,16 @@
                                     <TextBlock Text="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
-                                    Value="{Binding RedLuminosity}" Minimum="-100"
+                                    Value="{Binding RedLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
                                     ToolTip="Lift or lower red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
                                 <local:AdjustmentControl Label="Green luminosity (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
-                                    Value="{Binding GreenLuminosity}" Minimum="-100"
+                                    Value="{Binding GreenLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
                                     ToolTip="Lift or lower green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
                                 <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
-                                    Value="{Binding BlueLuminosity}" Minimum="-100"
+                                    Value="{Binding BlueLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
                                     ToolTip="Lift or lower blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
+                                <TextBlock Text="RGB: drag normally; hold Shift for fine movement or fine Up/Down steps. Numbers show applied values. Double-click to reset."
+                                           FontSize="10" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,3,0,6"/>
                                 <local:AdjustmentControl Label="Color recovery (%)" CompactLabel="Color recovery (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Strength}"
                                     ToolTip="How strongly to compensate for the underwater color cast."/>
                                 <local:AdjustmentControl Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"

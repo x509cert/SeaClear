@@ -19,7 +19,17 @@ public partial class App : Application
 
             if (slider.IsEnabled)
             {
-                slider.SetCurrentValue(Slider.ValueProperty, 0.0);
+                AdjustmentControl? adjustment = null;
+                for (DependencyObject? owner = slider; owner != null; owner = VisualTreeHelper.GetParent(owner))
+                    if (owner is AdjustmentControl control)
+                    {
+                        adjustment = control;
+                        break;
+                    }
+                if (adjustment is not null)
+                    adjustment.ResetToNeutral();
+                else
+                    slider.SetCurrentValue(Slider.ValueProperty, 0.0);
                 e.Handled = true;
             }
             return;
