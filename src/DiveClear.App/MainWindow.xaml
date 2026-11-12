@@ -491,7 +491,7 @@
                                 AutomationProperties.AutomationId="DeleteMedia"/>
                         <Button Content="Save edited (Enter)" Click="KeepCorrected_Click" Margin="0,0,8,0" Padding="12,6"
                                 Background="#4DDCC3" Foreground="#10252B"
-                                ToolTip="Save current color corrections, video cuts, and rotation in color_corrected, then move the source to original and review the next item"
+                                ToolTip="Save a resolution/version-named edit in color_corrected, then choose Archive and move on or Continue editing"
                                 AutomationProperties.AutomationId="KeepCorrected"/>
                         <Button Content="Keep original (Space)" Click="KeepAsIs_Click" Padding="12,6"
                                 ToolTip="Move the unchanged original to color_correction_not_needed without creating an original-folder copy, then review the next item"

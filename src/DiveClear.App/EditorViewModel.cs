@@ -17,6 +17,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 {
     private CorrectionSettings settings = new();
     private PhotoFrame? original;
+    private int sourcePixelWidth;
+    private int sourcePixelHeight;
     private WriteableBitmap? originalBitmap;
     private WriteableBitmap? correctedBitmap;
     private RgbHistogram? originalHistogram;
@@ -534,11 +536,14 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 details += $" | {Path.GetExtension(path).TrimStart('.').ToUpperInvariant()} | {new FileInfo(path).Length / 1048576.0:0.##} MB";
                 return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, Video: info,
                     Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null, Metadata: details,
+                    SourceWidth: info?.Width ?? photoDetails.Width, SourceHeight: info?.Height ?? photoDetails.Height,
                     PreviouslyEditedBySeaClear: info?.PreviouslyEditedBySeaClear ?? photoDetails.PreviouslyEditedBySeaClear);
             }, cancellation.Token);
             if (disposed)
                 return false;
             original = loaded.Frame;
+            sourcePixelWidth = loaded.SourceWidth;
+            sourcePixelHeight = loaded.SourceHeight;
             originalBitmap = loaded.Frame.UpdateBitmap(originalBitmap);
             originalHistogram = loaded.Histogram;
             correctedBitmap = loaded.Corrected.UpdateBitmap(correctedBitmap);
@@ -584,11 +589,35 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         return false;
     }
 
+    internal string ExportResolutionLabel
+    {
+        get
+        {
+            if (video is not null)
+            {
+                var size = VideoService.SizeForExport(video, ExportResolution);
+                return $"{Math.Min(size.Width, size.Height)}p";
+            }
+            return rotationDegrees % 180 == 0 ? $"{sourcePixelWidth}x{sourcePixelHeight}" : $"{sourcePixelHeight}x{sourcePixelWidth}";
+        }
+    }
+
+    internal string NextExportPath(string destination) => ExportFileNames.NextPath(destination, ExportResolutionLabel);
+
     public async Task ExportAsync(string destination)
     {
-        if (!CanExport || sourcePath is null || disposed)
-            return;
+        await ExportCoreAsync(destination, versioned: false);
+    }
+
+    internal Task<SavedExport?> ExportVersionedAsync(string destination) => ExportCoreAsync(destination, versioned: true);
+
+    private async Task<SavedExport?> ExportCoreAsync(string destination, bool versioned)
+    {
+        if (!(versioned ? CanReview : CanExport) || sourcePath is null || disposed)
+            return null;
         string source = sourcePath;
+        string resolution = ExportResolutionLabel;
+        string renderDestination = destination;
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
@@ -602,16 +631,30 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         Status = sourceVideo is null ? "Exporting full-resolution photo..." : "Rendering corrected video... 0%";
         try
         {
+            if (versioned)
+            {
+                PausePlayback();
+                CancelPreview();
+                CancelSeek();
+                await playbackTask;
+                string directory = Path.GetDirectoryName(Path.GetFullPath(destination))!;
+                Directory.CreateDirectory(directory);
+                renderDestination = Path.Combine(directory, Guid.NewGuid().ToString("N") + Path.GetExtension(destination));
+            }
             if (sourceVideo is null)
-                await Task.Run(() => PhotoService.Export(source, destination, snapshot, cancellation.Token, rotation));
+                await Task.Run(() => PhotoService.Export(source, renderDestination, snapshot, cancellation.Token, rotation));
             else
             {
                 var progress = ExportProgress(cancellation);
                 var stage = ExportStage(cancellation);
-                await Task.Run(() => VideoService.ExportAsync(sourceVideo, destination, snapshot, token: cancellation.Token,
+                await Task.Run(() => VideoService.ExportAsync(sourceVideo, renderDestination, snapshot, token: cancellation.Token,
                     rotationDegrees: rotation, options: exportOptions, stage: stage, statusProgress: progress));
             }
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (versioned)
+                destination = ExportFileNames.Publish(renderDestination, destination, resolution);
             Status = $"Saved {Path.GetFileName(destination)}. Original unchanged.{VerificationNotice}";
+            return new SavedExport(source, destination);
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
         {
@@ -628,7 +671,15 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             cancellation.Dispose();
             IsExporting = false;
             IsBusy = false;
+            if (versioned)
+            {
+                if (renderDestination != destination && File.Exists(renderDestination))
+                    File.Delete(renderDestination);
+                if (!disposed)
+                    QueuePreview();
+            }
         }
+        return null;
     }
 
     public void CancelExport()
@@ -727,7 +778,19 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         };
     }
 
-    public async Task ReviewAsync(ReviewAction action)
+    public Task ReviewAsync(ReviewAction action) => ReviewCoreAsync(action, null);
+
+    internal Task ArchiveExportedAsync(SavedExport saved)
+    {
+        if (!string.Equals(sourcePath, saved.Source, StringComparison.OrdinalIgnoreCase) || !File.Exists(saved.Path))
+        {
+            Status = $"Export saved to {saved.Path}. Original not archived: the selected source or exported file has changed.";
+            return Task.CompletedTask;
+        }
+        return ReviewCoreAsync(ReviewAction.KeepCorrected, saved.Path);
+    }
+
+    private async Task ReviewCoreAsync(ReviewAction action, string? existingExport)
     {
         if (!Enum.IsDefined(action))
             throw new ArgumentOutOfRangeException(nameof(action));
@@ -739,7 +802,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         int rotation = rotationDegrees;
         var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution);
         int index = selectedMediaIndex;
-        string? savedPath = null;
+        string? savedPath = existingExport;
         string? movedPath = null;
         bool completed = false;
         using var cancellation = new CancellationTokenSource();
@@ -749,21 +812,25 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         CancelPreview();
         CancelSeek();
         thumbnailCancellation?.Cancel();
-        IsExporting = action == ReviewAction.KeepCorrected;
-        ExportDetails = "";
-        StartExportTracking(action == ReviewAction.KeepCorrected && sourceVideo is not null);
+        IsExporting = action == ReviewAction.KeepCorrected && existingExport is null;
+        if (existingExport is null)
+        {
+            ExportDetails = "";
+            StartExportTracking(action == ReviewAction.KeepCorrected && sourceVideo is not null);
+        }
         Status = action switch
         {
             ReviewAction.Delete => "Moving original to the Recycle Bin...",
             ReviewAction.KeepAsIs => "Moving original to color_correction_not_needed...",
-            _ => sourceVideo is null ? "Saving full-resolution correction..." : "Rendering corrected video... 0%"
+            _ => existingExport is not null ? "Archiving original..."
+                : sourceVideo is null ? "Saving full-resolution correction..." : "Rendering corrected video... 0%"
         };
         try
         {
             await playbackTask;
             await ThumbnailsLoaded;
             cancellation.Token.ThrowIfCancellationRequested();
-            if (action == ReviewAction.KeepCorrected)
+            if (action == ReviewAction.KeepCorrected && existingExport is null)
             {
                 string directory = Path.Combine(Path.GetDirectoryName(source)!, "color_corrected");
                 Directory.CreateDirectory(directory);

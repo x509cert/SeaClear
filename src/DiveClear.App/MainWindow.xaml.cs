@@ -225,17 +225,27 @@ public partial class MainWindow : Window
     {
         if (!Editor.CanExport)
             return;
+        if (!ConfigureVideoVerification())
+            return;
         var dialog = new SaveFileDialog
         {
             Title = Editor.IsVideo ? "Export corrected video" : "Export corrected photo",
-            FileName = Path.GetFileNameWithoutExtension(Editor.FileName) + (Editor.IsVideo ? "-seaclear.mp4" : "-seaclear.jpg"),
+            FileName = Editor.NextExportPath(Path.Combine(Editor.WorkingFolder,
+                Path.GetFileNameWithoutExtension(Editor.FileName) + (Editor.IsVideo ? ".mp4" : ".jpg"))),
             Filter = Editor.IsVideo ? "MP4 video (selected export format)|*.mp4" : "JPEG photo|*.jpg|PNG photo (lossless)|*.png",
             DefaultExt = Editor.IsVideo ? ".mp4" : ".jpg",
             AddExtension = true,
-            OverwritePrompt = true
+            OverwritePrompt = false
         };
-        if (dialog.ShowDialog(this) == true && ConfigureVideoVerification())
-            await Editor.ExportAsync(dialog.FileName);
+        if (dialog.ShowDialog(this) == true)
+            await ExportWithCompletionAsync(dialog.FileName);
+    }
+
+    internal async Task ExportWithCompletionAsync(string destination)
+    {
+        var saved = await Editor.ExportVersionedAsync(destination);
+        if (saved is not null && IsLoaded && new ExportCompletedWindow(saved.Path) { Owner = this }.ShowDialog() == true)
+            await Editor.ArchiveExportedAsync(saved);
     }
 
     internal bool ConfigureVideoVerification(bool force = false)
@@ -381,7 +391,13 @@ public partial class MainWindow : Window
     private async void KeepCorrected_Click(object sender, RoutedEventArgs e)
     {
         if (Editor.CanReview && ConfigureVideoVerification())
-            await Editor.ReviewAsync(ReviewAction.KeepCorrected);
+        {
+            string extension = Editor.IsVideo ? ".mp4"
+                : Path.GetExtension(Editor.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
+            string destination = Path.Combine(Editor.WorkingFolder, "color_corrected",
+                Path.GetFileNameWithoutExtension(Editor.FileName) + extension);
+            await ExportWithCompletionAsync(destination);
+        }
     }
 
     private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

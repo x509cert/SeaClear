@@ -82,6 +82,11 @@ internal static partial class Program
                     await RunCompressedExportTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--versioned-saves-only"))
+                {
+                    await RunVersionedExportTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--attribution-only"))
                 {
                     await RunAttributionTests();
@@ -108,6 +113,7 @@ internal static partial class Program
                     await RunLosslessExportTests();
                     await RunVerificationModeTests();
                     await RunCompressedExportTests();
+                    await RunVersionedExportTests();
                     await RunVideoTests();
                     return;
                 }
@@ -137,6 +143,7 @@ internal static partial class Program
                 await RunLosslessExportTests();
                 await RunVerificationModeTests();
                 await RunCompressedExportTests();
+                await RunVersionedExportTests();
                 await RunDiagnosticsTests();
                 RunPhotoTests();
                 await RunAttributionTests();
@@ -3755,11 +3762,12 @@ internal static partial class Program
                     PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Enter)
                 { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
                 DateTime reviewStarted = DateTime.UtcNow;
+                string output = editor.NextExportPath(Path.Combine(corrected, "03-correct.png"));
+                ChooseExportCompletion(window, archive: true);
                 window.RaiseEvent(enter);
                 var timer = Stopwatch.StartNew();
                 while ((editor.IsBusy || !editor.IsVideo || editor.SelectedMediaIndex != 0) && timer.Elapsed < TimeSpan.FromSeconds(15))
                     await Task.Delay(20);
-                string output = Path.Combine(corrected, "03-correct (1).png");
                 CheckPhotoAttribution(output, reviewStarted);
                 var actual = PhotoService.Load(output, false);
                 string archivedSource = Path.Combine(archived, "03-correct (1).png");

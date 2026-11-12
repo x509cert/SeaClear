@@ -86,7 +86,7 @@ public static class PhotoService
 
     public static string ReadMetadata(string path) => ReadDetails(path).Description;
 
-    internal static (string Description, bool PreviouslyEditedBySeaClear) ReadDetails(string path)
+    internal static (string Description, bool PreviouslyEditedBySeaClear, int Width, int Height) ReadDetails(string path)
     {
         using var stream = File.OpenRead(path);
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
@@ -140,7 +140,7 @@ public static class PhotoService
                 // Optional EXIF fields must not prevent opening an otherwise decodable photo.
             }
         }
-        return (string.Join(" | ", parts), ExportMetadata.ReadPhotoAttribution(metadata));
+        return (string.Join(" | ", parts), ExportMetadata.ReadPhotoAttribution(metadata), width, height);
     }
 
     public static void Export(string sourcePath, string destinationPath, CorrectionSettings settings,
