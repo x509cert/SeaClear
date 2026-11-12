@@ -10,6 +10,29 @@ namespace DiveClear.Tests;
 
 internal static partial class Program
 {
+    private static void ChooseExportName(MainWindow window, string? name = null, bool cancel = false,
+        Action<ExportNameWindow>? inspect = null)
+    {
+        window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var dialog = window.OwnedWindows.OfType<ExportNameWindow>().Single();
+            inspect?.Invoke(dialog);
+            if (name is not null)
+                ((TextBox)dialog.FindName("BaseFileName")).Text = name;
+            if (cancel)
+                dialog.DialogResult = false;
+            else
+                ((Button)dialog.FindName("ConfirmName")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }));
+    }
+
+    private static void CheckSavedFileStatus(EditorViewModel editor, string path)
+    {
+        Check(editor.Status.StartsWith($"Saved {Path.GetFileName(path)} (", StringComparison.Ordinal)
+            && editor.Status.Contains($"{new FileInfo(path).Length:N0} bytes"),
+            $"Saved status did not identify the actual output filename and byte count: {editor.Status}");
+    }
+
     private static void ChooseExportCompletion(MainWindow window, bool archive, Action<string>? inspect = null)
     {
         void Saved(object? sender, PropertyChangedEventArgs args)
@@ -33,6 +56,79 @@ internal static partial class Program
 
     private static async Task RunVersionedExportTests()
     {
+        Test("Base filenames preserve dotted names and reject paths, reserved names, and invalid Windows names", () =>
+        {
+            string requested = Path.Combine(TemporaryDirectory, "dive.day.720p.02.mp4");
+            Check(ExportFileNames.BaseName(requested) == "dive.day", "The base name retained generated suffixes.");
+            Check(ExportFileNames.WithBaseName(requested, "reef.day two")
+                == Path.Combine(TemporaryDirectory, "reef.day two.mp4"), "Editing changed the directory or extension.");
+            foreach (string invalid in new[] { "", " ", ".", "..", "bad.", "bad ", @"..\escape", @"C:\escape", "bad/name",
+                "bad:name", "bad*name", "CON", "nul.mp4", "LPT1", "COM9.name", new string('a', 256) })
+                Throws<ArgumentException>(() => ExportFileNames.WithBaseName(requested, invalid));
+        });
+        await TestAsync("Save edited offers the normal base name, validates edits, supports cancel, and reports the saved file size", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "named-photo-save");
+            Directory.CreateDirectory(folder);
+            string source = Path.Combine(folder, "normal.photo.png");
+            File.Copy(CreateFixture("named-photo-fixture.png", 32, 24), source);
+            byte[] original = File.ReadAllBytes(source);
+            var window = new MainWindow();
+            window.Show();
+            try
+            {
+                var editor = window.Editor;
+                await editor.LoadAsync(source);
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                var review = (WrapPanel)window.FindName("ReviewControls");
+                var transport = (WrapPanel)window.FindName("VideoTransportControls");
+                var parent = (Grid)review.Parent;
+                Check(Grid.GetRow(review) > Grid.GetRow((UIElement)transport.Parent)
+                    && Grid.GetRow(review) < parent.Children.OfType<StackPanel>().Max(Grid.GetRow)
+                    && review.HorizontalAlignment == HorizontalAlignment.Center && review.IsVisible,
+                    "Review controls were not between transport controls and metadata, or disappeared for photos.");
+                var save = review.Children.OfType<Button>().Single(button => button.Content.ToString() == "Save edited (Enter)");
+                var delete = review.Children.OfType<Button>().Single(button => button.Content.ToString() == "Delete (Del)");
+                var keep = review.Children.OfType<Button>().Single(button => button.Content.ToString() == "Keep original (Space)");
+                Check(Equals(save.Background, delete.Background) && Equals(save.Foreground, delete.Foreground)
+                    && Equals(save.Background, keep.Background) && Equals(save.Foreground, keep.Foreground),
+                    "Save edited did not use the same colors as its neighboring review buttons.");
+                var header = ((Grid)window.Content).Children.OfType<Border>().Single(border => Grid.GetRow(border) == 0);
+                Check(!FindVisuals<Button>(header).Any(), "Action buttons remained in the top header.");
+                Check(((Button)window.FindName("CancelExportButton")).Visibility == Visibility.Collapsed,
+                    "Cancel export was shown while no export was running.");
+                ChooseExportName(window, cancel: true, inspect: dialog =>
+                {
+                    Check(((TextBox)dialog.FindName("BaseFileName")).Text == "normal.photo",
+                        "The filename prompt did not default to the normal source name.");
+                    ((TextBox)dialog.FindName("BaseFileName")).Text = @"..\invalid";
+                    ((Button)dialog.FindName("ConfirmName")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(((TextBlock)dialog.FindName("NameError")).Text.Length > 0 && dialog.IsVisible && !editor.IsBusy,
+                        "An invalid filename started a save or closed the prompt.");
+                });
+                save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(File.ReadAllBytes(source).SequenceEqual(original) && !Directory.Exists(Path.Combine(folder, "color_corrected")),
+                    "Canceling the filename prompt created output or changed the source.");
+                string? output = null;
+                ChooseExportName(window, "reef.day two");
+                ChooseExportCompletion(window, false, path => output = path);
+                save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var timeout = System.Diagnostics.Stopwatch.StartNew();
+                while ((output is null || editor.IsBusy) && timeout.Elapsed < TimeSpan.FromSeconds(15))
+                    await Task.Delay(20);
+                Check(output is not null && File.Exists(output)
+                    && Path.GetFileName(output) == "reef.day two.32x24.00.png"
+                    && File.ReadAllBytes(source).SequenceEqual(original), "The custom base filename was not used safely.");
+                CheckSavedFileStatus(editor, output!);
+                await WaitForPreview(editor);
+                CheckSavedFileStatus(editor, output!);
+                string direct = Path.Combine(folder, "direct-export.png");
+                await editor.ExportAsync(direct);
+                CheckSavedFileStatus(editor, direct);
+            }
+            finally { window.Close(); }
+        });
         Test("Versioned names retain dotted stems, replace old resolution suffixes and never replace existing versions", () =>
         {
             string directory = Path.Combine(TemporaryDirectory, "versioned-names");
@@ -69,6 +165,7 @@ internal static partial class Program
             Check(first is not null && Path.GetFileName(first.Path) == "versioned-photo.1024x2048.00.png",
                 $"Photo naming used preview rather than rotated full-resolution dimensions: {first?.Path}");
             byte[] firstBytes = File.ReadAllBytes(first!.Path);
+            CheckSavedFileStatus(editor, first.Path);
             editor.Warmth = 40;
             await WaitForPreview(editor);
             var second = await editor.ExportVersionedAsync(first.Path);
@@ -97,6 +194,7 @@ internal static partial class Program
             var first = await editor.ExportVersionedAsync(Path.Combine(TemporaryDirectory, "dive.mp4"));
             Check(first is not null && Path.GetFileName(first.Path) == "dive.720p.00.mp4", $"Incorrect video filename: {first?.Path}");
             byte[] saved = File.ReadAllBytes(first!.Path);
+            CheckSavedFileStatus(editor, first.Path);
             editor.ExportResolution = VideoExportResolution.FullHd1080;
             var second = await editor.ExportVersionedAsync(first.Path);
             Check(second is not null && Path.GetFileName(second.Path) == "dive.720p.01.mp4"
@@ -105,6 +203,43 @@ internal static partial class Program
             var actual = await VideoService.ProbeAsync(second!.Path);
             Check(actual.Width == 1280 && actual.Height == 720 && editor.ExportDetails.Contains("Quick decode checks verified"),
                 "Versioned export lost the selected size or verification result.");
+        });
+        await TestAsync("Cancel export appears beside review controls and remains enabled during photo and video saves", async () =>
+        {
+            string photo = CreateFixture("cancel-button-photo.png", 2048, 1024);
+            var window = new MainWindow();
+            window.Show();
+            try
+            {
+                var editor = window.Editor;
+                var cancel = (Button)window.FindName("CancelExportButton");
+                var review = (WrapPanel)window.FindName("ReviewControls");
+                foreach (string source in new[] { photo, video })
+                {
+                    await editor.LoadAsync(source);
+                    editor.PausePlayback();
+                    await WaitForPreview(editor);
+                    foreach (bool versioned in new[] { false, true })
+                    {
+                        string output = Path.Combine(TemporaryDirectory, $"cancel-button-{editor.IsVideo}-{versioned}"
+                            + (editor.IsVideo ? ".mp4" : ".png"));
+                        Task exporting = versioned ? window.ExportWithCompletionAsync(output) : editor.ExportAsync(output);
+                        Check(editor.IsExporting && cancel.Visibility == Visibility.Visible && cancel.IsEnabled
+                            && review.Children.Contains(cancel)
+                            && review.Children.OfType<Button>().Where(button => button != cancel).All(button => !button.IsEnabled),
+                            $"Cancel export state was incorrect (video={editor.IsVideo}, versioned={versioned}, exporting={editor.IsExporting}, "
+                            + $"visibility={cancel.Visibility}, enabled={cancel.IsEnabled}, reviews={string.Join(",", review.Children.OfType<Button>().Select(button => $"{button.Content}:{button.IsEnabled}"))}).");
+                        cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await exporting;
+                        Check(!editor.IsExporting && cancel.Visibility == Visibility.Collapsed
+                            && editor.Status.Contains("export canceled") && File.Exists(source) && !File.Exists(output)
+                            && !window.OwnedWindows.OfType<ExportCompletedWindow>().Any(),
+                            "The cancel button did not cancel safely or hide after the export finished.");
+                        await WaitForPreview(editor);
+                    }
+                }
+            }
+            finally { window.Close(); }
         });
         await TestAsync("The completion dialog can retain edits or archive the unchanged source and advance without another export", async () =>
         {
@@ -133,6 +268,7 @@ internal static partial class Program
                     && !Directory.Exists(Path.Combine(folder, "original")),
                     "Continue editing moved the original, advanced, dropped edits or lost the saved copy.");
                 byte[] saved = File.ReadAllBytes(first!);
+                CheckSavedFileStatus(editor, first!);
                 ChooseExportCompletion(window, true, path => second = path);
                 await window.ExportWithCompletionAsync(requested);
                 Check(second is not null && Path.GetFileName(second) == "01-first.24x32.01.png"
@@ -142,8 +278,28 @@ internal static partial class Program
                     && Directory.GetFiles(Path.Combine(folder, "color_corrected")).Length == 2,
                     "Archive/advance failed, changed original bytes, overwrote a version or encoded another copy.");
                 await editor.ThumbnailsLoaded;
+                CheckSavedFileStatus(editor, second!);
             }
             finally { window.Close(); }
+        });
+        await TestAsync("Archiving after a completed preview delay cannot resume against cleared media", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "save-preview-archive");
+            Directory.CreateDirectory(folder);
+            string source = Path.Combine(folder, "source.png");
+            File.Copy(CreateFixture("save-preview-fixture.png", 32, 24), source);
+            using var editor = new EditorViewModel();
+            await editor.LoadAsync(source);
+            await WaitForPreview(editor);
+            var saved = await editor.ExportVersionedAsync(Path.Combine(folder, "color_corrected", "source.png"));
+            Check(saved is not null, "The preview race fixture was not saved.");
+            Thread.Sleep(100);
+            await editor.ArchiveExportedAsync(saved!);
+            await Task.Delay(150);
+            Check(!editor.HasImage && !editor.IsBusy && File.Exists(saved!.Path)
+                && File.Exists(Path.Combine(folder, "original", "source.png")),
+                "Archiving did not cancel the pending preview and retain the saved file.");
+            CheckSavedFileStatus(editor, saved!.Path);
         });
         await TestAsync("Archive failures preserve the saved copy and current source, and stale or missing exports cannot archive another file", async () =>
         {
@@ -194,6 +350,7 @@ internal static partial class Program
                         var options = window.OwnedWindows.OfType<VideoVerificationWindow>().Single();
                         ((ComboBox)options.FindName("ResolutionChoice")).SelectedValue = VideoExportResolution.Hd720;
                         ((Button)options.FindName("ConfirmChoice")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        ChooseExportName(window);
                     }));
                     ChooseExportCompletion(window, version == 1, path =>
                     {

@@ -396,7 +396,9 @@ public partial class MainWindow : Window
                 : Path.GetExtension(Editor.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
             string destination = Path.Combine(Editor.WorkingFolder, "color_corrected",
                 Path.GetFileNameWithoutExtension(Editor.FileName) + extension);
-            await ExportWithCompletionAsync(destination);
+            var dialog = new ExportNameWindow(destination) { Owner = this };
+            if (dialog.ShowDialog() == true)
+                await ExportWithCompletionAsync(dialog.Destination);
         }
     }
 

@@ -3764,6 +3764,7 @@ internal static partial class Program
                 DateTime reviewStarted = DateTime.UtcNow;
                 string output = editor.NextExportPath(Path.Combine(corrected, "03-correct.png"));
                 ChooseExportCompletion(window, archive: true);
+                ChooseExportName(window);
                 window.RaiseEvent(enter);
                 var timer = Stopwatch.StartNew();
                 while ((editor.IsBusy || !editor.IsVideo || editor.SelectedMediaIndex != 0) && timer.Elapsed < TimeSpan.FromSeconds(15))

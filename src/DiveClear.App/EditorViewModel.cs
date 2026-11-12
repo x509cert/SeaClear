@@ -625,7 +625,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
         IsBusy = true;
-        IsExporting = sourceVideo is not null;
+        IsExporting = true;
         ExportDetails = "";
         StartExportTracking(sourceVideo is not null);
         Status = sourceVideo is null ? "Exporting full-resolution photo..." : "Rendering corrected video... 0%";
@@ -653,7 +653,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             cancellation.Token.ThrowIfCancellationRequested();
             if (versioned)
                 destination = ExportFileNames.Publish(renderDestination, destination, resolution);
-            Status = $"Saved {Path.GetFileName(destination)}. Original unchanged.{VerificationNotice}";
+            Status = $"{SavedFileStatus(destination)} Original unchanged.{VerificationNotice}";
             return new SavedExport(source, destination);
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
@@ -687,6 +687,15 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         exportCancellation?.Cancel();
         if (IsExporting)
             Status = "Canceling export...";
+    }
+
+    private static string SavedFileStatus(string path)
+    {
+        long bytes = new FileInfo(path).Length;
+        string size = bytes >= 1_073_741_824 ? $"{bytes / 1_073_741_824.0:0.##} GB"
+            : bytes >= 1_048_576 ? $"{bytes / 1_048_576.0:0.##} MB"
+            : bytes >= 1024 ? $"{bytes / 1024.0:0.##} KB" : $"{bytes} bytes";
+        return $"Saved {Path.GetFileName(path)} ({size}; {bytes:N0} bytes).";
     }
 
     private IProgress<string> ExportStage(CancellationTokenSource cancellation) => new Progress<string>(value =>
@@ -897,7 +906,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         {
             ReviewAction.Delete => "Original moved to the Recycle Bin.",
             ReviewAction.KeepAsIs => $"Original moved unchanged to {movedPath}.",
-            _ => $"Saved {savedPath}. Original moved to {movedPath}."
+            _ => $"{SavedFileStatus(savedPath!)} Original moved to {movedPath}."
         };
         result += VerificationNotice;
         if (MediaItems.Count > 0)
@@ -1308,6 +1317,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 // Coalesce rapid edits, but let in-flight frames finish so a continuous
                 // slider drag still produces updates instead of repeatedly canceling work.
                 await Task.Delay(50, cancellation.Token);
+                if (cancellation.IsCancellationRequested || disposed || original is null)
+                    return;
                 previewPending = false;
                 var frame = original;
                 var snapshot = settings;
