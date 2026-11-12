@@ -20,6 +20,9 @@ public partial class MainWindow : Window
     private bool navigatingMedia;
     private double navigationStartX;
     private double videoCutPosition;
+    private readonly SemaphoreSlim photoHoverDecoder = new(1, 1);
+    private CancellationTokenSource? photoHoverCancellation;
+    private MediaItem? hoveredPhoto;
     public EditorViewModel Editor { get; }
     internal PixelInspector PixelInspector { get; }
     internal Window? FloatingAdjustmentsWindow => adjustmentsWindow;
@@ -39,9 +42,11 @@ public partial class MainWindow : Window
         PixelInspector.Attach(EditedPreviewImage, () => !Editor.IsSplit && Editor.ShowOriginal);
         Editor.PropertyChanged += Editor_TimelineChanged;
         Editor.AutoRgbApplied += Editor_AutoRgbApplied;
+        Deactivated += (_, _) => HidePhotoHover();
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         Closed += (_, _) =>
         {
+            HidePhotoHover();
             Editor.PropertyChanged -= Editor_TimelineChanged;
             Editor.AutoRgbApplied -= Editor_AutoRgbApplied;
             Editor.Dispose();
@@ -50,6 +55,7 @@ public partial class MainWindow : Window
 
     private void ToggleMediaRibbon_Click(object sender, RoutedEventArgs e)
     {
+        HidePhotoHover();
         bool show = MediaRibbon.Visibility != Visibility.Visible;
         MediaRibbon.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         ToggleMediaRibbonButton.Content = show ? "-" : "+";
@@ -224,6 +230,89 @@ public partial class MainWindow : Window
             MediaRibbon.ScrollIntoView(Editor.MediaItems[Editor.SelectedMediaIndex]);
     }
 
+    private async void MediaPhoto_MouseEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is not ListBoxItem { DataContext: MediaItem item } tile || ReferenceEquals(hoveredPhoto, item))
+            return;
+        HidePhotoHover();
+        if (item.IsVideo || tile.IsSelected || !Editor.HasImage || !Editor.CanOpen || !IsVisible)
+            return;
+        hoveredPhoto = item;
+        var cancellation = new CancellationTokenSource();
+        photoHoverCancellation = cancellation;
+        try
+        {
+            await Task.Delay(180, cancellation.Token);
+            await photoHoverDecoder.WaitAsync(cancellation.Token);
+            try
+            {
+                var bitmap = await Task.Run(() => PhotoService.Load(item.Path, preview: true).ToBitmap(), cancellation.Token);
+                if (cancellation.IsCancellationRequested || !IsVisible
+                    || !ReferenceEquals(hoveredPhoto, item) || !ReferenceEquals(tile.DataContext, item))
+                    return;
+                PhotoHoverImage.Source = bitmap;
+                PhotoHoverFileName.Text = item.FileName;
+                PhotoHoverCard.Visibility = Visibility.Visible;
+                UpdatePhotoHoverPlacement();
+            }
+            finally { photoHoverDecoder.Release(); }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException
+            or System.Runtime.InteropServices.COMException or ArgumentException or InvalidOperationException
+            or FormatException or OverflowException or System.Security.SecurityException)
+        {
+            // A missing or unreadable strip photo must not disturb the current edit.
+        }
+        finally
+        {
+            if (ReferenceEquals(photoHoverCancellation, cancellation))
+                photoHoverCancellation = null;
+            cancellation.Dispose();
+        }
+    }
+
+    private void MediaPhoto_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (sender is ListBoxItem tile && ReferenceEquals(tile.DataContext, hoveredPhoto))
+            HidePhotoHover();
+    }
+
+    private void MediaRibbon_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.HorizontalChange != 0 || e.ExtentWidthChange != 0)
+            HidePhotoHover();
+    }
+
+    private void HidePhotoHover()
+    {
+        photoHoverCancellation?.Cancel();
+        photoHoverCancellation = null;
+        hoveredPhoto = null;
+        PhotoHoverCard.Visibility = Visibility.Collapsed;
+        PhotoHoverImage.Source = null;
+        PhotoHoverFileName.Text = "";
+        PhotoHoverColumn.Width = new GridLength(0);
+    }
+
+    private void PreviewLayout_SizeChanged(object sender, SizeChangedEventArgs e) => UpdatePhotoHoverPlacement();
+
+    private void UpdatePhotoHoverPlacement()
+    {
+        if (PhotoHoverCard.Visibility != Visibility.Visible || PhotoHoverImage.Source is not { } image)
+            return;
+        bool split = Editor.IsSplit;
+        // Reserve the right half in single view so the hovered photo never obscures the current one.
+        PhotoHoverColumn.Width = split ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        Grid.SetColumn(PhotoHoverCard, split ? 0 : 1);
+        PhotoHoverCard.Margin = Editor.IsVerticalSplit ? new Thickness(PreviewLayout.ActualWidth / 2, 0, 0, 0) : new Thickness(0);
+        double width = Math.Max(1, Math.Min(700, PreviewLayout.ActualWidth * (split && !Editor.IsVerticalSplit ? 0.7 : 0.5) - 24));
+        double height = Math.Max(1, PreviewLayout.ActualHeight - 24);
+        double scale = Math.Min(width / image.Width, height / image.Height);
+        PhotoHoverCard.Width = image.Width * scale;
+        PhotoHoverCard.Height = image.Height * scale;
+    }
+
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
         if (!Editor.CanExport)
@@ -248,7 +337,7 @@ public partial class MainWindow : Window
     {
         if (!Editor.CanEdit || !IsLoaded)
             return;
-        var dialog = new ExportNameWindow(destination) { Owner = this };
+        var dialog = new ExportNameWindow(destination, SaveEditedButton) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
         var saved = await Editor.ExportVersionedAsync(dialog.Destination);
@@ -317,6 +406,11 @@ public partial class MainWindow : Window
     }
     private void Editor_TimelineChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(EditorViewModel.IsBusy)
+            or nameof(EditorViewModel.SelectedMediaIndex) or nameof(EditorViewModel.HasFolder))
+            HidePhotoHover();
+        else if (e.PropertyName == nameof(EditorViewModel.IsSplit))
+            UpdatePhotoHoverPlacement();
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(EditorViewModel.VideoMinimum)
             or nameof(EditorViewModel.VideoTrimEnd) or nameof(EditorViewModel.VideoSourceMaximum)
             or nameof(EditorViewModel.IsVideoTrimmed))

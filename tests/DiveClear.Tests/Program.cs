@@ -67,6 +67,11 @@ internal static partial class Program
                     await RunPixelInspectorTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--photo-hover-only"))
+                {
+                    await RunPhotoHoverTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--linked-rgb-only"))
                 {
                     await RunLinkedRgbTests();
@@ -155,6 +160,7 @@ internal static partial class Program
                 await RunEditorTests();
                 await RunLinkedRgbTests();
                 await RunPixelInspectorTests();
+                await RunPhotoHoverTests();
                 await RunFolderTests();
                 await RunFolderPlaybackTests();
                 await RunReviewTests();

@@ -116,6 +116,56 @@ internal static partial class Program
             }
             finally { window.Close(); }
         });
+        await TestAsync("Save dialog places Save directly above Save edited after moving, resizing and validation, without going off screen", async () =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                await window.Editor.LoadAsync(CreateFixture("save-button-position.png", 32, 24));
+                var anchor = (Button)window.FindName("SaveEditedButton");
+                var work = SystemParameters.WorkArea;
+                foreach (double width in new[] { 1280d, 980d })
+                {
+                    window.Width = width;
+                    window.Height = Math.Min(820, work.Height);
+                    window.Left = work.Left + Math.Max(0, (work.Width - width) / 2);
+                    window.Top = work.Top;
+                    await Task.Delay(40);
+                    window.UpdateLayout();
+                    ChooseExportName(window, cancel: true, inspect: dialog =>
+                    {
+                        var save = (Button)dialog.FindName("ConfirmName");
+                        void CheckAlignment()
+                        {
+                            dialog.UpdateLayout();
+                            Point target = anchor.PointToScreen(new Point(anchor.ActualWidth / 2, 0));
+                            Point actual = save.PointToScreen(new Point(save.ActualWidth / 2, save.ActualHeight));
+                            double gap = 8 * System.Windows.Media.VisualTreeHelper.GetDpi(anchor).DpiScaleY;
+                            Check(Math.Abs(actual.X - target.X) <= 2 && Math.Abs(actual.Y - (target.Y - gap)) <= 2,
+                                $"Save was not directly above Save edited: Save {actual}, anchor {target}.");
+                        }
+                        CheckAlignment();
+                        ((TextBox)dialog.FindName("BaseFileName")).Text = @"..\invalid";
+                        save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        CheckAlignment();
+                    });
+                    await window.ExportWithCompletionAsync(Path.Combine(TemporaryDirectory, "positioned-save.png"));
+                }
+                window.Left = work.Left - 200;
+                await Task.Delay(40);
+                window.UpdateLayout();
+                ChooseExportName(window, cancel: true, inspect: dialog =>
+                {
+                    Check(dialog.Left >= work.Left - 1 && dialog.Top >= work.Top - 1
+                        && dialog.Left + dialog.ActualWidth <= work.Right + 1
+                        && dialog.Top + dialog.ActualHeight <= work.Bottom + 1,
+                        "Button alignment moved the save dialog outside the usable screen.");
+                });
+                await window.ExportWithCompletionAsync(Path.Combine(TemporaryDirectory, "positioned-save.png"));
+            }
+            finally { window.Close(); }
+        });
         Test("Versioned names retain dotted stems, replace old resolution suffixes and never replace existing versions", () =>
         {
             string directory = Path.Combine(TemporaryDirectory, "versioned-names");

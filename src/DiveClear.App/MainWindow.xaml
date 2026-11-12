@@ -164,7 +164,11 @@
                             </Style.Triggers>
                         </Style>
                     </Border.Style>
-                    <Grid>
+                    <Grid x:Name="PreviewLayout" SizeChanged="PreviewLayout_SizeChanged">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition x:Name="PhotoHoverColumn" Width="0"/>
+                        </Grid.ColumnDefinitions>
                         <Grid x:Name="ComparisonSurface">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*"/>
@@ -262,7 +266,7 @@
                             </Border>
                         </Grid>
                         <Viewbox VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="390" Margin="16"
-                                 StretchDirection="DownOnly" Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
+                                 Grid.ColumnSpan="2" StretchDirection="DownOnly" Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
                             <StackPanel Width="390">
                                 <Image Source="Assets/SeaClear.png" Width="200" Height="200" Margin="0,0,0,24"
                                        RenderOptions.BitmapScalingMode="HighQuality"
@@ -277,8 +281,23 @@
                         </Viewbox>
                         <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="23" Padding="10,6"
                                 Background="#E614212A" CornerRadius="4" IsHitTestVisible="False"
+                                Grid.ColumnSpan="2"
                                 Visibility="{Binding IsUpdating, Converter={StaticResource BoolVisibility}}">
                             <TextBlock Text="Updating preview..." FontSize="12" Foreground="#4DDCC3"/>
+                        </Border>
+                        <Border x:Name="PhotoHoverCard" Visibility="Collapsed" IsHitTestVisible="False"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                BorderBrush="#75969F" BorderThickness="1" Background="#101E27" Padding="2"
+                                AutomationProperties.Name="Photo preview from thumbnail strip"
+                                AutomationProperties.AutomationId="PhotoHoverPreview">
+                            <Grid>
+                                <Image x:Name="PhotoHoverImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" Padding="7,4"
+                                        Background="#D914212A" CornerRadius="3" MaxWidth="{Binding ActualWidth, ElementName=PhotoHoverImage}">
+                                    <TextBlock x:Name="PhotoHoverFileName" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                </Border>
+                            </Grid>
                         </Border>
                     </Grid>
                 </Border>
@@ -468,7 +487,7 @@
                             IsEnabled="{Binding CanReview}"
                             ToolTip="Move the original to the Recycle Bin and review the next item"
                             AutomationProperties.AutomationId="DeleteMedia"/>
-                    <Button Content="Save edited (Enter)" Click="KeepCorrected_Click" Margin="0,0,8,0" Padding="12,6"
+                    <Button x:Name="SaveEditedButton" Content="Save edited (Enter)" Click="KeepCorrected_Click" Margin="0,0,8,0" Padding="12,6"
                             IsEnabled="{Binding CanReview}"
                             ToolTip="Choose a base filename and save a resolution/version-named edit in color_corrected, then choose Archive and move on or Continue editing"
                             AutomationProperties.AutomationId="KeepCorrected"/>
@@ -753,7 +772,8 @@
                          ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
                          ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
                          VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.AutomationId="MediaRibbon"
-                         ToolTip="Left/Right or Ctrl+drag left/right on the ribbon or preview selects the previous/next item.">
+                         ScrollViewer.ScrollChanged="MediaRibbon_ScrollChanged"
+                         ToolTip="Hover over another photo to preview it without selecting. Left/Right or Ctrl+drag left/right on the ribbon or preview selects the previous/next item.">
                     <ListBox.Template>
                         <ControlTemplate TargetType="ListBox">
                             <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
@@ -773,6 +793,9 @@
                     </ListBox.ItemsPanel>
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
+                            <EventSetter Event="MouseEnter" Handler="MediaPhoto_MouseEnter"/>
+                            <EventSetter Event="MouseMove" Handler="MediaPhoto_MouseEnter"/>
+                            <EventSetter Event="MouseLeave" Handler="MediaPhoto_MouseLeave"/>
                             <Setter Property="Padding" Value="4"/>
                             <Setter Property="Margin" Value="0,0,6,0"/>
                             <Setter Property="Foreground" Value="#E8F0F4"/>
