@@ -12,6 +12,8 @@ internal static partial class Program
     private static void ChooseExportName(MainWindow window, string? name = null, bool cancel = false,
         Action<ExportNameWindow>? inspect = null, bool archive = false)
     {
+        if (window.VerificationSettingsPath == VideoVerificationPreferences.DefaultPath)
+            window.VerificationSettingsPath = Path.Combine(TemporaryDirectory, "versioned-verification.json");
         window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
             var dialog = window.OwnedWindows.OfType<ExportNameWindow>().Single();
@@ -61,9 +63,8 @@ internal static partial class Program
                 await WaitForPreview(editor);
                 window.UpdateLayout();
                 var review = (WrapPanel)window.FindName("ReviewControls");
-                var transport = (WrapPanel)window.FindName("VideoTransportControls");
                 var parent = (Grid)review.Parent;
-                Check(Grid.GetRow(review) > Grid.GetRow((UIElement)transport.Parent)
+                Check(Grid.GetRow(review) > Grid.GetRow((UIElement)window.FindName("VideoControls"))
                     && Grid.GetRow(review) < parent.Children.OfType<StackPanel>().Max(Grid.GetRow)
                     && review.HorizontalAlignment == HorizontalAlignment.Center && review.IsVisible,
                     "Review controls were not between transport controls and metadata, or disappeared for photos.");
@@ -74,11 +75,11 @@ internal static partial class Program
                     && Equals(save.Background, keep.Background) && Equals(save.Foreground, keep.Foreground),
                     "Save edited did not use the same colors as its neighboring review buttons.");
                 var header = ((Grid)window.Content).Children.OfType<Border>().Single(border => Grid.GetRow(border) == 0);
-                var openFolder = FindVisuals<Button>(header).Single();
+                var openFolder = (Button)window.FindName("OpenFolderButton");
                 Check(openFolder == window.FindName("OpenFolderButton") && openFolder.IsVisible && openFolder.IsEnabled
                     && openFolder.TranslatePoint(new Point(), header).X > header.ActualWidth / 2
                     && openFolder.TranslatePoint(new Point(openFolder.ActualWidth, openFolder.ActualHeight), header).X <= header.ActualWidth,
-                    "The Open folder button was missing from the top right or other header actions returned.");
+                    "The Open folder button was missing from the top right.");
                 Check(((Button)window.FindName("CancelExportButton")).Visibility == Visibility.Collapsed,
                     "Cancel export was shown while no export was running.");
                 ChooseExportName(window, cancel: true, inspect: dialog =>
@@ -91,6 +92,7 @@ internal static partial class Program
                         "The Cancel/Save button group was not centered in the save dialog.");
                     Check(((TextBox)dialog.FindName("BaseFileName")).Text == "normal.photo",
                         "The filename prompt did not default to the normal source name.");
+                    Check(dialog.VideoOptions is null, "A photo save displayed video-only options.");
                     Check(((RadioButton)dialog.FindName("ArchiveAndNext")).IsChecked == true
                         && ((RadioButton)dialog.FindName("ContinueEditing")).IsChecked != true
                         && dialog.ArchiveAndMoveOn, "The combined save dialog did not default to archiving and advancing.");
@@ -245,6 +247,49 @@ internal static partial class Program
             Check(actual.Width == 1280 && actual.Height == 720 && editor.ExportDetails.Contains("Quick decode checks verified"),
                 "Versioned export lost the selected size or verification result.");
         });
+        await TestAsync("Comparison hides for empty or switching videos, restores after failed loads, and remains visible during export", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "comparison-preview");
+            Directory.CreateDirectory(folder);
+            string first = Path.Combine(folder, "first.mp4"), second = Path.Combine(folder, "second.mp4");
+            File.Copy(video, first);
+            File.Copy(video, second);
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                var comparison = (Grid)window.FindName("ComparisonSurface");
+                var editedPane = (Border)window.FindName("EditedPane");
+                void CheckComparison(bool visible)
+                {
+                    window.UpdateLayout();
+                    Check(comparison.IsVisible == visible && editedPane.IsVisible == visible,
+                        $"Comparison divider/labels should be {(visible ? "visible" : "hidden")} for the current preview.");
+                }
+                CheckComparison(false);
+                foreach (string path in new[] { first, second, Path.Combine(folder, "missing.mp4") })
+                {
+                    Task loading = editor.LoadAsync(path);
+                    CheckComparison(false);
+                    await loading;
+                    CheckComparison(true);
+                }
+                Check(editor.FileName == "second.mp4", "A failed load discarded the current video.");
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                editor.UseDirectXExport = editor.UseHardwareEncoding = false;
+                var exporting = editor.ExportVersionedAsync(Path.Combine(folder, "saved.mp4"));
+                CheckComparison(true);
+                var saved = await exporting;
+                Check(saved is not null, $"The preview lifecycle test could not export: {editor.Status}");
+                CheckComparison(true);
+                await editor.ArchiveExportedAsync(saved!);
+                Check(editor.IsEmpty, "Archiving the final video did not empty the editor.");
+                CheckComparison(false);
+            }
+            finally { window.Close(); }
+        });
         await TestAsync("Cancel export appears beside review controls and remains enabled during photo and video saves", async () =>
         {
             string photo = CreateFixture("cancel-button-photo.png", 2048, 1024);
@@ -282,6 +327,42 @@ internal static partial class Program
                         await WaitForPreview(editor);
                     }
                 }
+            }
+            finally { window.Close(); }
+        });
+        await TestAsync("Combined video save keeps Save and Cancel visible when its options need scrolling", async () =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                await window.Editor.LoadAsync(video);
+                window.Editor.PausePlayback();
+                await WaitForPreview(window.Editor);
+                ChooseExportName(window, cancel: true, inspect: dialog =>
+                {
+                    Check(dialog.VideoOptions is not null, "The video save did not include export options.");
+                    dialog.MaxHeight = Math.Min(420, SystemParameters.WorkArea.Height);
+                    dialog.UpdateLayout();
+                    var scroll = FindVisuals<ScrollViewer>(dialog).Single(value => value.Content is StackPanel);
+                    scroll.ScrollToEnd();
+                    dialog.UpdateLayout();
+                    var save = (Button)dialog.FindName("ConfirmName");
+                    var content = (FrameworkElement)dialog.Content;
+                    double footerTop = ((FrameworkElement)save.Parent).TranslatePoint(new Point(), content).Y;
+                    double scrollBottom = scroll.TranslatePoint(new Point(0, scroll.ActualHeight), content).Y;
+                    double saveBottom = save.TranslatePoint(new Point(0, save.ActualHeight), content).Y;
+                    Check(scroll.ScrollableHeight > 0 && scroll.VerticalOffset > 0
+                        && scrollBottom <= footerTop && saveBottom <= content.ActualHeight
+                        && save.IsVisible && save.IsEnabled,
+                        "Scrolling or a small work area hid the combined dialog's action buttons.");
+                    ((TextBox)dialog.FindName("BaseFileName")).Text = @"..\invalid";
+                    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    dialog.UpdateLayout();
+                    Check(dialog.IsVisible && save.TranslatePoint(new Point(0, save.ActualHeight), content).Y <= content.ActualHeight,
+                        "Filename validation moved Save outside the combined dialog.");
+                });
+                await window.ExportWithCompletionAsync(Path.Combine(TemporaryDirectory, "scrolled-video-save.mp4"));
             }
             finally { window.Close(); }
         });
@@ -374,7 +455,7 @@ internal static partial class Program
             Check(File.Exists(source) && File.Exists(other) && !Directory.Exists(Path.Combine(folder, "original")),
                 "A stale export archived the newly selected source.");
         });
-        await TestAsync("Video Save edited chooses its filename and post-save action once before each verified export", async () =>
+        await TestAsync("Video Save edited chooses options, filename and post-save action in one dialog before encoding", async () =>
         {
             string folder = Path.Combine(TemporaryDirectory, "versioned-video-review");
             Directory.CreateDirectory(folder);
@@ -388,22 +469,48 @@ internal static partial class Program
                 var editor = window.Editor;
                 editor.UseDirectXExport = editor.UseHardwareEncoding = false;
                 await editor.LoadAsync(source);
+                ChooseExportName(window, cancel: true, inspect: dialog =>
+                {
+                    var options = dialog.VideoOptions!;
+                    ((CheckBox)options.FindName("CompressVideo")).IsChecked = false;
+                    ((ComboBox)options.FindName("ResolutionChoice")).SelectedValue = VideoExportResolution.Hd720;
+                    ((RadioButton)options.FindName("FullChoice")).IsChecked = true;
+                    ((TextBox)dialog.FindName("BaseFileName")).Text = @"..\invalid";
+                    ((Button)dialog.FindName("ConfirmName")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(dialog.IsVisible && ((TextBlock)dialog.FindName("NameError")).Text.Length > 0
+                        && editor.ExportFormat == VideoExportFormat.H264
+                        && editor.ExportResolution == VideoExportResolution.Original
+                        && editor.VerificationMode == VideoVerificationMode.MetadataOnly
+                        && !editor.IsExporting && !File.Exists(window.VerificationSettingsPath),
+                        "An invalid filename applied video choices, saved preferences, or started encoding.");
+                });
+                ((Button)window.FindName("SaveEditedButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!File.Exists(window.VerificationSettingsPath) && File.ReadAllBytes(source).SequenceEqual(original)
+                    && !Directory.Exists(Path.Combine(folder, "color_corrected")),
+                    "Canceling the combined video dialog changed preferences or files.");
                 for (int version = 0; version < 2; version++)
                 {
                     bool chose = false;
+                    var format = version == 0 ? VideoExportFormat.Hevc : VideoExportFormat.Lossless;
+                    var verification = version == 0 ? VideoVerificationMode.MetadataOnly : VideoVerificationMode.Quick;
                     string output = Path.Combine(folder, "color_corrected", $"dive.720p.{version:D2}.mp4");
-                    _ = window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                    ChooseExportName(window, archive: version == 1, inspect: dialog =>
                     {
-                        var options = window.OwnedWindows.OfType<VideoVerificationWindow>().Single();
+                        var options = dialog.VideoOptions!;
+                        Check(!window.OwnedWindows.OfType<VideoVerificationWindow>().Any(),
+                            "Video Save edited opened a separate export-options dialog.");
+                        Check(options.SelectedMode == VideoVerificationMode.MetadataOnly,
+                            "The combined dialog did not preselect the last saved verification choice.");
+                        ((CheckBox)options.FindName("CompressVideo")).IsChecked = format != VideoExportFormat.Lossless;
+                        if (format != VideoExportFormat.Lossless)
+                            ((ComboBox)options.FindName("CompressionCodec")).SelectedValue = format;
                         ((ComboBox)options.FindName("ResolutionChoice")).SelectedValue = VideoExportResolution.Hd720;
-                        ((Button)options.FindName("ConfirmChoice")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        ChooseExportName(window, archive: version == 1, inspect: _ =>
-                        {
-                            chose = true;
-                            Check(!File.Exists(output) && !editor.IsExporting,
-                                "The action choice was not shown before encoding.");
-                        });
-                    }));
+                        Check(options.SelectedMode == verification, "Compression did not select the correct verification default.");
+                        chose = true;
+                        Check(!File.Exists(output) && !editor.IsExporting,
+                            "The combined choices were not shown before encoding.");
+                    });
+                    ((Border)window.FindName("PreviewSurface")).Focus();
                     var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), Environment.TickCount, Key.Enter)
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                     window.RaiseEvent(enter);
@@ -412,8 +519,16 @@ internal static partial class Program
                         && timeout.Elapsed < TimeSpan.FromSeconds(15))
                         await Task.Delay(20);
                     Check(chose && File.Exists(output) && !editor.IsBusy && enter.Handled
-                        && !window.OwnedWindows.OfType<ExportNameWindow>().Any(),
+                        && !window.OwnedWindows.OfType<ExportNameWindow>().Any()
+                        && editor.ExportFormat == format
+                        && editor.ExportResolution == VideoExportResolution.Hd720
+                        && editor.VerificationMode == verification
+                        && VideoVerificationPreferences.Load(window.VerificationSettingsPath) == verification,
                         "Save edited did not finish its combined-dialog workflow.");
+                    string codec = await RunVideoToolAsync("ffprobe", ["-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=codec_name", "-of", "csv=p=0", output]);
+                    Check(codec.Trim() == (format == VideoExportFormat.Hevc ? "hevc" : "h264"),
+                        "The combined dialog's codec did not reach the encoded output.");
                     if (version == 0)
                         Check(File.Exists(source) && editor.FileName == "dive.mp4" && editor.CanEdit,
                             "Continue editing moved or closed the video.");

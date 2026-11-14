@@ -17,6 +17,8 @@ public partial class MainWindow : Window
     private DiagnosticsWindow? diagnosticsWindow;
     private FullscreenWindow? fullscreenWindow;
     private Window? adjustmentsWindow;
+    private Window? mediaRibbonWindow;
+    private bool isClosing;
     private bool scrubbing;
     private double scrubStartX;
     private double scrubStartSeconds;
@@ -29,6 +31,7 @@ public partial class MainWindow : Window
     public EditorViewModel Editor { get; }
     internal PixelInspector PixelInspector { get; }
     internal Window? FloatingAdjustmentsWindow => adjustmentsWindow;
+    internal Window? FloatingMediaRibbonWindow => mediaRibbonWindow;
     internal string VerificationSettingsPath { get; set; } = VideoVerificationPreferences.DefaultPath;
     private bool verificationConfigured;
 
@@ -40,6 +43,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         NameScope.SetNameScope(AdjustmentsPanel, NameScope.GetNameScope(this));
         DataContext = Editor;
+        // Keep selection bindings intact while the ribbon moves between windows.
+        MediaRibbonPanel.DataContext = Editor;
         PixelInspector = new PixelInspector(this, Editor);
         PixelInspector.Attach(OriginalPreviewImage, () => true);
         PixelInspector.Attach(EditedPreviewImage, () => !Editor.IsSplit && Editor.ShowOriginal);
@@ -49,6 +54,7 @@ public partial class MainWindow : Window
         Deactivated += (_, _) => HidePhotoHover();
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         BindRestoreCorrection(this);
+        Closing += (_, _) => isClosing = true;
         Closed += (_, _) =>
         {
             HidePhotoHover();
@@ -62,12 +68,90 @@ public partial class MainWindow : Window
     private void ToggleMediaRibbon_Click(object sender, RoutedEventArgs e)
     {
         HidePhotoHover();
-        bool show = MediaRibbon.Visibility != Visibility.Visible;
-        MediaRibbon.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        ToggleMediaRibbonButton.Content = show ? "-" : "+";
-        ToggleMediaRibbonButton.ToolTip = show ? "Minimize the thumbnail strip" : "Restore the thumbnail strip";
+        if (mediaRibbonWindow is not null)
+        {
+            if (mediaRibbonWindow.IsVisible && mediaRibbonWindow.WindowState != WindowState.Minimized)
+                mediaRibbonWindow.Hide();
+            else
+            {
+                mediaRibbonWindow.Show();
+                mediaRibbonWindow.WindowState = WindowState.Normal;
+                mediaRibbonWindow.Activate();
+            }
+        }
+        else
+            MediaRibbonHost.Visibility = MediaRibbonHost.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        UpdateMediaRibbonToggle();
+    }
+
+    private void UpdateMediaRibbonToggle()
+    {
+        bool visible = mediaRibbonWindow is not null
+            ? mediaRibbonWindow.IsVisible && mediaRibbonWindow.WindowState != WindowState.Minimized
+            : MediaRibbonHost.Visibility == Visibility.Visible;
+        ToggleMediaRibbonButton.Content = visible ? "-" : "+";
+        ToggleMediaRibbonButton.ToolTip = visible ? "Hide the file ribbon" : "Show the file ribbon";
         System.Windows.Automation.AutomationProperties.SetName(ToggleMediaRibbonButton,
-            show ? "Minimize thumbnail strip" : "Restore thumbnail strip");
+            visible ? "Hide file ribbon" : "Show file ribbon");
+    }
+
+    private void FloatMediaRibbon_Click(object sender, RoutedEventArgs e)
+    {
+        HidePhotoHover();
+        if (mediaRibbonWindow is not null)
+        {
+            mediaRibbonWindow.Close();
+            return;
+        }
+        MediaRibbonHost.Child = null;
+        MediaRibbonHost.Visibility = Visibility.Collapsed;
+        FloatMediaRibbonButton.Content = "Dock";
+        FloatMediaRibbonButton.ToolTip = "Return the file ribbon to the main window";
+        DockMediaRibbonButton.Visibility = Visibility.Visible;
+        mediaRibbonWindow = new Window
+        {
+            Title = "SeaClear | Files",
+            Icon = Icon,
+            Owner = this,
+            Width = Math.Min(1000, SystemParameters.WorkArea.Width),
+            MinWidth = 560,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+            Background = Background,
+            Foreground = Foreground,
+            FontFamily = FontFamily,
+            FontSize = FontSize,
+            DataContext = Editor,
+            Content = MediaRibbonPanel,
+            AllowDrop = true
+        };
+        BindRestoreCorrection(mediaRibbonWindow);
+        mediaRibbonWindow.PreviewKeyDown += Window_PreviewKeyDown;
+        mediaRibbonWindow.PreviewMouseLeftButtonDown += Window_PreviewMouseLeftButtonDown;
+        mediaRibbonWindow.PreviewMouseMove += Window_PreviewMouseMove;
+        mediaRibbonWindow.PreviewMouseLeftButtonUp += Window_PreviewMouseLeftButtonUp;
+        mediaRibbonWindow.LostMouseCapture += Window_LostMouseCapture;
+        mediaRibbonWindow.DragOver += Window_DragOver;
+        mediaRibbonWindow.Drop += Window_Drop;
+        mediaRibbonWindow.Deactivated += (_, _) => HidePhotoHover();
+        mediaRibbonWindow.IsVisibleChanged += (_, _) => UpdateMediaRibbonToggle();
+        mediaRibbonWindow.StateChanged += (_, _) => UpdateMediaRibbonToggle();
+        mediaRibbonWindow.Closed += (_, _) =>
+        {
+            HidePhotoHover();
+            mediaRibbonWindow.Content = null;
+            mediaRibbonWindow = null;
+            if (isClosing)
+                return;
+            MediaRibbonHost.Child = MediaRibbonPanel;
+            MediaRibbonHost.Visibility = Visibility.Visible;
+            DockMediaRibbonButton.Visibility = Visibility.Collapsed;
+            FloatMediaRibbonButton.Content = "Float";
+            FloatMediaRibbonButton.ToolTip = "Move the file ribbon into a separate window";
+            UpdateMediaRibbonToggle();
+        };
+        mediaRibbonWindow.Show();
     }
 
     private void SetAdjustmentsDockVisible(bool visible)
@@ -324,8 +408,6 @@ public partial class MainWindow : Window
     {
         if (!Editor.CanExport)
             return;
-        if (!ConfigureVideoVerification())
-            return;
         var dialog = new SaveFileDialog
         {
             Title = Editor.IsVideo ? "Export corrected video" : "Export corrected photo",
@@ -344,9 +426,13 @@ public partial class MainWindow : Window
     {
         if (!Editor.CanEdit || !IsLoaded)
             return;
-        var dialog = new ExportNameWindow(destination, SaveEditedButton) { Owner = this };
+        var dialog = new ExportNameWindow(destination, SaveEditedButton,
+            Editor.IsVideo ? Editor.ExportFormat : null, Editor.IsVideo ? RememberedVideoVerification : null,
+            Editor.ExportResolution) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
+        if (dialog.VideoOptions is { } options)
+            ApplyVideoExportOptions(options);
         var saved = await Editor.ExportVersionedAsync(dialog.Destination);
         if (saved is not null && dialog.ArchiveAndMoveOn)
             await Editor.ArchiveExportedAsync(saved);
@@ -356,21 +442,28 @@ public partial class MainWindow : Window
     {
         if (!force && !Editor.IsVideo)
             return true;
-        var saved = verificationConfigured ? Editor.VerificationMode : VideoVerificationPreferences.Load(VerificationSettingsPath);
-        var dialog = new VideoVerificationWindow(saved, Editor.ExportFormat, Editor.ExportResolution) { Owner = this };
+        var dialog = new VideoVerificationWindow(RememberedVideoVerification, Editor.ExportFormat, Editor.ExportResolution) { Owner = this };
         if (dialog.ShowDialog() != true)
             return false;
-        Editor.ExportFormat = dialog.SelectedFormat;
-        Editor.VerificationMode = dialog.SelectedMode;
-        Editor.ExportResolution = dialog.SelectedResolution;
+        ApplyVideoExportOptions(dialog.Options);
+        return true;
+    }
+
+    private VideoVerificationMode? RememberedVideoVerification
+        => verificationConfigured ? Editor.VerificationMode : VideoVerificationPreferences.Load(VerificationSettingsPath);
+
+    private void ApplyVideoExportOptions(VideoExportOptionsControl options)
+    {
+        Editor.ExportFormat = options.SelectedFormat;
+        Editor.VerificationMode = options.SelectedMode;
+        Editor.ExportResolution = options.SelectedResolution;
         verificationConfigured = true;
-        try { VideoVerificationPreferences.Save(VerificationSettingsPath, dialog.SelectedMode); }
+        try { VideoVerificationPreferences.Save(VerificationSettingsPath, options.SelectedMode); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             MessageBox.Show(this, $"Your choice applies for this session, but could not be saved for next time.\n\n{ex.Message}",
                 "Video verification preference", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-        return true;
     }
 
     private void VerificationOptions_Click(object sender, RoutedEventArgs e) => ConfigureVideoVerification(force: true);
@@ -447,6 +540,8 @@ public partial class MainWindow : Window
     }
     private void Editor_TimelineChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if ((string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.HasFolder)) && !Editor.HasFolder)
+            mediaRibbonWindow?.Close();
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(EditorViewModel.IsBusy)
             or nameof(EditorViewModel.SelectedMediaIndex) or nameof(EditorViewModel.HasFolder))
             HidePhotoHover();
@@ -595,7 +690,7 @@ public partial class MainWindow : Window
     private async void KeepAsIs_Click(object sender, RoutedEventArgs e) => await Editor.ReviewAsync(ReviewAction.KeepAsIs);
     private async void KeepCorrected_Click(object sender, RoutedEventArgs e)
     {
-        if (Editor.CanReview && ConfigureVideoVerification())
+        if (Editor.CanReview)
         {
             string extension = Editor.IsVideo ? ".mp4"
                 : Path.GetExtension(Editor.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
@@ -610,8 +705,9 @@ public partial class MainWindow : Window
         if (Keyboard.Modifiers != ModifierKeys.Control || !Editor.HasFolder || !Editor.CanOpen
             || !(PreviewSurface.IsMouseOver || MediaRibbon.IsMouseOver))
             return;
-        navigationStartX = e.GetPosition(this).X;
-        navigatingMedia = CaptureMouse();
+        var owner = (Window)sender;
+        navigationStartX = e.GetPosition(owner).X;
+        navigatingMedia = owner.CaptureMouse();
         if (navigatingMedia)
             e.Handled = true;
     }
@@ -626,16 +722,17 @@ public partial class MainWindow : Window
     {
         if (!navigatingMedia)
             return;
-        double distance = e.GetPosition(this).X - navigationStartX;
+        var owner = (Window)sender;
+        double distance = e.GetPosition(owner).X - navigationStartX;
         navigatingMedia = false;
-        ReleaseMouseCapture();
+        owner.ReleaseMouseCapture();
         e.Handled = true;
         await Editor.MoveMediaFromDragAsync(distance);
     }
 
     private void Window_LostMouseCapture(object sender, MouseEventArgs e)
     {
-        if (ReferenceEquals(e.OriginalSource, this))
+        if (ReferenceEquals(e.OriginalSource, sender))
             navigatingMedia = false;
     }
 

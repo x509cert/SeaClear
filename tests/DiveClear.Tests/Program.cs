@@ -62,6 +62,11 @@ internal static partial class Program
                     await RunVideoTrimTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--media-layout-only"))
+                {
+                    await RunMediaLayoutTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--pixel-inspector-only"))
                 {
                     await RunPixelInspectorTests();
@@ -168,6 +173,7 @@ internal static partial class Program
                 await RunAttributionTests();
                 await RunVideoTests();
                 await RunVideoTrimTests();
+                await RunMediaLayoutTests();
                 await RunPlaybackStallTests();
                 await RunPresentationTests();
                 await RunPanelTests();
@@ -3483,7 +3489,7 @@ internal static partial class Program
                 filtered.Dispose();
                 await filtered.ThumbnailsLoaded;
             });
-            await TestAsync("The thumbnail strip collapses while preserving navigation, selection, and restoration", async () =>
+            await TestAsync("The file ribbon hides while preserving navigation, selection, and restoration", async () =>
             {
                 var ribbon = (ListBox)window.FindName("MediaRibbon");
                 var panel = (Border)window.FindName("MediaRibbonPanel");
@@ -3494,12 +3500,11 @@ internal static partial class Program
                 var first = ribbon.Items[0];
                 toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.UpdateLayout();
-                Check(!ribbon.IsVisible && panel.ActualHeight < height - 100
+                Check(!ribbon.IsVisible && !panel.IsVisible
                     && surface.ActualHeight >= previewHeight + 100,
-                    "Minimizing thumbnails did not release vertical preview space.");
-                Check(FindVisuals<Button>(panel).Any(button =>
-                    System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "NextMedia" && button.IsVisible),
-                    "Minimizing thumbnails hid media navigation.");
+                    "Hiding the file ribbon did not release vertical preview space.");
+                Check(toggle.IsVisible && Equals(toggle.Content, "+"),
+                    "Hiding the ribbon also hid its restore control.");
                 await editor.MoveMediaAsync(1);
                 editor.PausePlayback();
                 await WaitForPreview(editor);

@@ -245,6 +245,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     }
     public RgbHistogram? VisibleHistogram => IsHistogramActive ? Histogram : null;
     public bool HasImage => original is not null;
+    public bool IsPreviewVisible => HasImage && loadCancellation is null;
     public bool IsEmpty => !HasImage;
     public bool CanEdit => HasImage && !IsBusy;
     public bool CanReview => CanEdit && sourcePath is not null;
@@ -546,6 +547,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         PausePlayback();
         var cancellation = new CancellationTokenSource();
         loadCancellation = cancellation;
+        Notify(nameof(IsPreviewVisible));
         IsBusy = true;
         CancelPreview();
         CancelSeek();
@@ -622,6 +624,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             ReturnCorrectionBuffer(correctedPixels);
             loadCancellation = null;
             cancellation.Dispose();
+            Notify(nameof(IsPreviewVisible));
             IsBusy = false;
             if (loadedSuccessfully && !disposed)
             {

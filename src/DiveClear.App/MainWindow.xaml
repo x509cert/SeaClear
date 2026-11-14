@@ -44,10 +44,20 @@
                         <TextBlock Text="OPTIMIZED UNDERWATER PHOTO AND VIDEO WORKFLOW." FontSize="9" Foreground="#9EB2BE"/>
                     </StackPanel>
                 </StackPanel>
-                <Button x:Name="OpenFolderButton" Grid.Column="1" Content="Open folder" Click="OpenFolder_Click"
-                        HorizontalAlignment="Right" VerticalAlignment="Center" IsEnabled="{Binding CanOpen}"
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,0"
+                                Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}">
+                        <TextBlock Text="Files" VerticalAlignment="Center" Foreground="#9EB2BE" FontSize="12" Margin="0,0,8,0"/>
+                        <Button x:Name="FloatMediaRibbonButton" Content="Float" Click="FloatMediaRibbon_Click" Padding="8,5" FontSize="11"
+                                ToolTip="Move the file ribbon into a separate window" AutomationProperties.AutomationId="FloatMediaRibbon"/>
+                        <Button x:Name="ToggleMediaRibbonButton" Content="-" Click="ToggleMediaRibbon_Click" Padding="10,5" Margin="4,0,0,0"
+                                ToolTip="Hide the file ribbon" AutomationProperties.Name="Hide file ribbon"
+                                AutomationProperties.AutomationId="ToggleMediaRibbon"/>
+                    </StackPanel>
+                    <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}"
                         ToolTip="Open a folder of photos and videos (Ctrl+Shift+O)"
                         AutomationProperties.Name="Open folder" AutomationProperties.AutomationId="OpenFolder"/>
+                </StackPanel>
             </Grid>
         </Border>
         <Grid Grid.Row="1">
@@ -151,6 +161,14 @@
                         <TextBlock x:Name="LoadedWorkingFolder" Text="{Binding WorkingFolder}" FontSize="12"
                                    Foreground="#9EB2BE" TextWrapping="Wrap" ToolTip="{Binding WorkingFolder}"
                                    AutomationProperties.AutomationId="LoadedWorkingFolder"/>
+                        <Border x:Name="SeaClearEditIndicator" Background="#243E36" BorderBrush="#4DDCC3" BorderThickness="1"
+                                CornerRadius="3" Padding="7,3" Margin="0,4,0,4" HorizontalAlignment="Left"
+                                Visibility="{Binding PreviouslyEditedBySeaClear, Converter={StaticResource BoolVisibility}}"
+                                ToolTip="Detected from this file's SeaClear export metadata. Attribution metadata can be removed or changed by other tools."
+                                AutomationProperties.Name="Previously edited by SeaClear"
+                                AutomationProperties.AutomationId="SeaClearEditIndicator">
+                            <TextBlock Text="Previously edited by SeaClear" Foreground="#4DDCC3" FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
                         <Border x:Name="MissingRedNotice" Margin="0,6,0,0" Padding="8,6" Background="#332C2436"
                                 BorderBrush="#C0A7FF" BorderThickness="1" CornerRadius="4"
                                 Visibility="{Binding HasMissingRed, Converter={StaticResource BoolVisibility}}"
@@ -192,7 +210,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition x:Name="PhotoHoverColumn" Width="0"/>
                         </Grid.ColumnDefinitions>
-                        <Grid x:Name="ComparisonSurface">
+                        <Grid x:Name="ComparisonSurface" Visibility="{Binding IsPreviewVisible, Converter={StaticResource BoolVisibility}}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition>
@@ -304,11 +322,13 @@
                         </Border>
                     </Grid>
                 </Border>
-                <StackPanel Grid.Row="2" Margin="0,14,0,0"
+                <StackPanel x:Name="VideoControls" Grid.Row="2" Margin="0,8,0,0"
                             Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}">
                     <DockPanel>
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding VideoTimeLabel}" Foreground="#4DDCC3" FontSize="12"/>
-                        <TextBlock Text="DRAG TO SCRUB | RIGHT-CLICK TIMELINE TO CUT EDITED VIDEO" Foreground="#9EB2BE" FontSize="10"/>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding VideoTimeLabel}" Foreground="#4DDCC3" FontSize="12" Margin="12,0,0,0"/>
+                        <TextBlock x:Name="VideoMetadata" Text="{Binding Metadata}" Foreground="#B6C9D4" FontSize="11"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Metadata}"
+                                   AutomationProperties.AutomationId="VideoMetadata"/>
                     </DockPanel>
                     <Grid SizeChanged="VideoTimeline_SizeChanged">
                         <Slider x:Name="VideoTimeline" Minimum="0" Maximum="{Binding VideoSourceMaximum}" Value="{Binding VideoPosition, Mode=TwoWay}"
@@ -415,99 +435,112 @@
                     <TextBlock Text="{Binding VideoTrimLabel}" Foreground="#4DDCC3" FontSize="11" Margin="0,3,0,0"
                                Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}"
                                AutomationProperties.AutomationId="VideoTrimRange"/>
-                    <WrapPanel HorizontalAlignment="Center" Margin="0,5,0,0">
-                        <Button x:Name="SetCorrectionKeyframe" Content="Set keyframe" Click="SetCorrectionKeyframe_Click"
-                                IsEnabled="{Binding CanSetCorrectionKeyframe}" Margin="3,0"
-                                AutomationProperties.AutomationId="SetCorrectionKeyframe"
-                                ToolTip="Pause, adjust color or use Auto RGB, then set or update a keyframe at the displayed frame. Corrections blend smoothly between keyframes."/>
-                        <ComboBox x:Name="CorrectionKeyframeChoice" ItemsSource="{Binding CorrectionKeyframes}"
-                                  SelectionChanged="CorrectionKeyframeChoice_SelectionChanged"
-                                  DropDownOpened="CorrectionKeyframeChoice_DropDownOpened" MinWidth="120" Margin="3,0"
-                                  IsEnabled="{Binding CanScrub}" AutomationProperties.AutomationId="CorrectionKeyframeChoice"
-                                  ToolTip="Jump to a correction keyframe (source time in seconds). Keyframes remain at source times when trimming.">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Seconds, StringFormat={}{0:0.000} s}"/>
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <Button x:Name="RemoveCorrectionKeyframe" Content="Remove keyframe" Click="RemoveCorrectionKeyframe_Click" Margin="3,0"
-                                IsEnabled="{Binding CanRemoveCorrectionKeyframe}" AutomationProperties.AutomationId="RemoveCorrectionKeyframe"
-                                ToolTip="Remove the keyframe at the displayed frame. Ctrl+Z restores the loaded correction and clears all keyframes."/>
-                    </WrapPanel>
-                    <WrapPanel x:Name="VideoTransportControls" HorizontalAlignment="Center" Margin="0,8,0,0"
-                               IsEnabled="{Binding CanPlay}" AutomationProperties.AutomationId="VideoTransportControls">
-                        <WrapPanel.Resources>
-                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                <Setter Property="Padding" Value="9,6"/>
-                                <Setter Property="Margin" Value="3,0,3,4"/>
-                                <Setter Property="MinHeight" Value="32"/>
-                                <Setter Property="FontSize" Value="12"/>
-                            </Style>
-                            <Style TargetType="Path">
-                                <Setter Property="Width" Value="12"/>
-                                <Setter Property="Height" Value="12"/>
-                                <Setter Property="Stretch" Value="Uniform"/>
-                                <Setter Property="Margin" Value="0,0,6,0"/>
-                                <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                            </Style>
-                        </WrapPanel.Resources>
-                        <Button Click="VideoStart_Click" ToolTip="Go to the start of the playable clip"
-                                AutomationProperties.Name="Start" AutomationProperties.AutomationId="VideoStart">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Data="M 0,0 L 2,0 2,12 0,12 Z M 12,0 L 3,6 12,12 Z"/>
-                                <TextBlock Text="Start"/>
-                            </StackPanel>
-                        </Button>
-                        <Button Click="VideoSkip_Click" Tag="-10" ToolTip="Skip back 10 seconds"
-                                AutomationProperties.Name="Back 10 seconds" AutomationProperties.AutomationId="VideoBack10">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
-                                <TextBlock Text="-10s"/>
-                            </StackPanel>
-                        </Button>
-                        <Button Click="VideoSkip_Click" Tag="-5" ToolTip="Skip back 5 seconds"
-                                AutomationProperties.Name="Back 5 seconds" AutomationProperties.AutomationId="VideoBack5">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
-                                <TextBlock Text="-5s"/>
-                            </StackPanel>
-                        </Button>
-                        <Button Click="VideoPlayback_Click" ToolTip="Play / stop (P). Stop keeps the current frame. Preview audio is muted."
-                                AutomationProperties.Name="{Binding PlaybackLabel}" AutomationProperties.AutomationId="VideoPlaybackToggle">
-                            <StackPanel Orientation="Horizontal">
-                                <Path>
-                                    <Path.Style>
-                                        <Style TargetType="Path" BasedOn="{StaticResource {x:Type Path}}">
-                                            <Setter Property="Data" Value="M 1,0 L 11,6 1,12 Z"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                    <Setter Property="Data" Value="M 0,0 L 12,0 12,12 0,12 Z"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Path.Style>
-                                </Path>
-                                <TextBlock Text="{Binding PlaybackLabel}"/>
-                            </StackPanel>
-                        </Button>
-                        <Button Click="VideoSkip_Click" Tag="5" ToolTip="Skip forward 5 seconds"
-                                AutomationProperties.Name="Forward 5 seconds" AutomationProperties.AutomationId="VideoForward5">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
-                                <TextBlock Text="+5s"/>
-                            </StackPanel>
-                        </Button>
-                        <Button Click="VideoSkip_Click" Tag="10" ToolTip="Skip forward 10 seconds"
-                                AutomationProperties.Name="Forward 10 seconds" AutomationProperties.AutomationId="VideoForward10">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
-                                <TextBlock Text="+10s"/>
-                            </StackPanel>
-                        </Button>
+                    <WrapPanel x:Name="VideoControlRow" HorizontalAlignment="Center" Margin="0,2,0,0">
+                        <WrapPanel x:Name="VideoTransportControls"
+                                   IsEnabled="{Binding CanPlay}" AutomationProperties.AutomationId="VideoTransportControls">
+                            <WrapPanel.Resources>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Setter Property="Padding" Value="9,6"/>
+                                    <Setter Property="Margin" Value="3,0"/>
+                                    <Setter Property="MinHeight" Value="32"/>
+                                    <Setter Property="FontSize" Value="12"/>
+                                </Style>
+                                <Style TargetType="Path">
+                                    <Setter Property="Width" Value="12"/>
+                                    <Setter Property="Height" Value="12"/>
+                                    <Setter Property="Stretch" Value="Uniform"/>
+                                    <Setter Property="Margin" Value="0,0,6,0"/>
+                                    <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                </Style>
+                            </WrapPanel.Resources>
+                            <Button Click="VideoStart_Click" ToolTip="Go to the start of the playable clip"
+                                    AutomationProperties.Name="Start" AutomationProperties.AutomationId="VideoStart">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M 0,0 L 2,0 2,12 0,12 Z M 12,0 L 3,6 12,12 Z"/>
+                                    <TextBlock Text="Start"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Click="VideoSkip_Click" Tag="-10" ToolTip="Skip back 10 seconds"
+                                    AutomationProperties.Name="Back 10 seconds" AutomationProperties.AutomationId="VideoBack10">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
+                                    <TextBlock Text="-10s"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Click="VideoSkip_Click" Tag="-5" ToolTip="Skip back 5 seconds"
+                                    AutomationProperties.Name="Back 5 seconds" AutomationProperties.AutomationId="VideoBack5">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
+                                    <TextBlock Text="-5s"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Click="VideoPlayback_Click" ToolTip="Play / stop (P). Stop keeps the current frame. Preview audio is muted."
+                                    AutomationProperties.Name="{Binding PlaybackLabel}" AutomationProperties.AutomationId="VideoPlaybackToggle">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path>
+                                        <Path.Style>
+                                            <Style TargetType="Path" BasedOn="{StaticResource {x:Type Path}}">
+                                                <Setter Property="Data" Value="M 1,0 L 11,6 1,12 Z"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                        <Setter Property="Data" Value="M 0,0 L 12,0 12,12 0,12 Z"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                    <TextBlock Text="{Binding PlaybackLabel}"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Click="VideoSkip_Click" Tag="5" ToolTip="Skip forward 5 seconds"
+                                    AutomationProperties.Name="Forward 5 seconds" AutomationProperties.AutomationId="VideoForward5">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
+                                    <TextBlock Text="+5s"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Click="VideoSkip_Click" Tag="10" ToolTip="Skip forward 10 seconds"
+                                    AutomationProperties.Name="Forward 10 seconds" AutomationProperties.AutomationId="VideoForward10">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
+                                    <TextBlock Text="+10s"/>
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+                        <Border x:Name="VideoKeyframeControls" BorderBrush="#344A57" BorderThickness="1,0,0,0"
+                                Padding="14,0,0,0" Margin="14,0,0,0">
+                            <WrapPanel>
+                                <WrapPanel.Resources>
+                                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                        <Setter Property="Padding" Value="8,5"/>
+                                        <Setter Property="Margin" Value="3,0"/>
+                                        <Setter Property="MinHeight" Value="32"/>
+                                        <Setter Property="FontSize" Value="11"/>
+                                    </Style>
+                                </WrapPanel.Resources>
+                                <Button x:Name="SetCorrectionKeyframe" Content="Set keyframe" Click="SetCorrectionKeyframe_Click"
+                                        IsEnabled="{Binding CanSetCorrectionKeyframe}"
+                                        AutomationProperties.AutomationId="SetCorrectionKeyframe"
+                                        ToolTip="Pause, adjust color or use Auto RGB, then set or update a keyframe at the displayed frame. Corrections blend smoothly between keyframes."/>
+                                <ComboBox x:Name="CorrectionKeyframeChoice" ItemsSource="{Binding CorrectionKeyframes}"
+                                          SelectionChanged="CorrectionKeyframeChoice_SelectionChanged"
+                                          DropDownOpened="CorrectionKeyframeChoice_DropDownOpened" Width="110" Height="32" FontSize="11" Margin="3,0"
+                                          IsEnabled="{Binding CanScrub}" AutomationProperties.AutomationId="CorrectionKeyframeChoice"
+                                          ToolTip="Jump to a correction keyframe (source time in seconds). Keyframes remain at source times when trimming.">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Seconds, StringFormat={}{0:0.000} s}"/>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <Button x:Name="RemoveCorrectionKeyframe" Content="Remove keyframe" Click="RemoveCorrectionKeyframe_Click"
+                                        IsEnabled="{Binding CanRemoveCorrectionKeyframe}" AutomationProperties.AutomationId="RemoveCorrectionKeyframe"
+                                        ToolTip="Remove the keyframe at the displayed frame. Ctrl+Z restores the loaded correction and clears all keyframes."/>
+                            </WrapPanel>
+                        </Border>
                     </WrapPanel>
                 </StackPanel>
-                <WrapPanel x:Name="ReviewControls" Grid.Row="3" HorizontalAlignment="Center" Margin="0,10,0,0"
+                <WrapPanel x:Name="ReviewControls" Grid.Row="3" HorizontalAlignment="Center" Margin="0,6,0,0"
                            AutomationProperties.AutomationId="ReviewControls">
                     <Button Content="Delete (Del)" Click="Delete_Click" Margin="0,0,8,0" Padding="12,6"
                             IsEnabled="{Binding CanReview}"
@@ -526,15 +559,16 @@
                             ToolTip="Cancel the current export without replacing the original or an existing destination file"
                             AutomationProperties.AutomationId="CancelExport"/>
                 </WrapPanel>
-                <StackPanel Grid.Row="4" Margin="0,10,0,0">
-                    <Border x:Name="SeaClearEditIndicator" Background="#243E36" BorderBrush="#4DDCC3" BorderThickness="1"
-                            CornerRadius="3" Padding="7,3" Margin="0,0,0,5" HorizontalAlignment="Left"
-                            Visibility="{Binding PreviouslyEditedBySeaClear, Converter={StaticResource BoolVisibility}}"
-                            ToolTip="Detected from this file's SeaClear export metadata. Attribution metadata can be removed or changed by other tools."
-                            AutomationProperties.Name="Previously edited by SeaClear"
-                            AutomationProperties.AutomationId="SeaClearEditIndicator">
-                        <TextBlock Text="Previously edited by SeaClear" Foreground="#4DDCC3" FontSize="11" FontWeight="SemiBold"/>
-                    </Border>
+                <StackPanel x:Name="PhotoMetadata" Grid.Row="4" Margin="0,10,0,0">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsVideo}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
                     <TextBlock Text="{Binding Metadata}" Foreground="#B6C9D4" FontSize="12" TextWrapping="Wrap"
                                AutomationProperties.AutomationId="MediaMetadata"/>
                     <TextBlock Text="{Binding ImageInfo}" Foreground="#9EB2BE" FontSize="11" Margin="0,4,0,0"/>
@@ -788,99 +822,104 @@
                 </DockPanel>
             </Border>
         </Grid>
-        <Border x:Name="MediaRibbonPanel" Grid.Row="2" Background="#101E27" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="24,8"
-                Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}">
-            <DockPanel>
-                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <CheckBox Content="Photos" IsChecked="{Binding ShowPhotos}" IsEnabled="{Binding CanOpen}"
-                                  FontSize="12" Margin="0,0,12,0" ToolTip="Show photos in the file list and media navigation"
-                                  AutomationProperties.AutomationId="FilterPhotos"/>
-                        <CheckBox Content="Videos" IsChecked="{Binding ShowVideos}" IsEnabled="{Binding CanOpen}"
-                                  FontSize="12" Margin="0,0,16,0" ToolTip="Show videos in the file list and media navigation"
-                                  AutomationProperties.AutomationId="FilterVideos"/>
-                        <Button Content="&lt;" Click="Previous_Click" IsEnabled="{Binding CanPrevious}" Padding="12,4"
-                                AutomationProperties.Name="Previous media" AutomationProperties.AutomationId="PreviousMedia"/>
-                        <TextBlock Text="{Binding MediaPositionLabel}" VerticalAlignment="Center" Margin="12,0"/>
-                        <Button Content="&gt;" Click="Next_Click" IsEnabled="{Binding CanNext}" Padding="12,4"
-                                AutomationProperties.Name="Next media" AutomationProperties.AutomationId="NextMedia"/>
-                        <Button x:Name="ToggleMediaRibbonButton" Content="-" Click="ToggleMediaRibbon_Click" Padding="10,4" Margin="12,0,0,0"
-                                ToolTip="Minimize the thumbnail strip"
-                                AutomationProperties.Name="Minimize thumbnail strip" AutomationProperties.AutomationId="ToggleMediaRibbon"/>
-                    </StackPanel>
-                    <TextBlock Text="{Binding FolderLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                               Foreground="#9EB2BE" FontSize="12" ToolTip="{Binding FolderLabel}" Margin="0,0,12,0"/>
-                </DockPanel>
-                <ListBox x:Name="MediaRibbon" ItemsSource="{Binding MediaItems}" IsEnabled="{Binding CanOpen}"
-                         SelectedIndex="{Binding SelectedMediaIndex, Mode=OneWay}" SelectionChanged="MediaRibbon_SelectionChanged"
-                         Height="122" Background="#101E27" BorderThickness="0"
-                         ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                         ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
-                         VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.AutomationId="MediaRibbon"
-                         ScrollViewer.ScrollChanged="MediaRibbon_ScrollChanged"
-                         ToolTip="Hover over another photo to preview it without selecting. Left/Right or Ctrl+drag left/right on the ribbon or preview selects the previous/next item.">
-                    <ListBox.Template>
-                        <ControlTemplate TargetType="ListBox">
-                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
-                                <ScrollViewer x:Name="PART_ScrollViewer" Focusable="False"
-                                              Background="{TemplateBinding Background}"
-                                              CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
-                                              HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
-                                              VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
-                                    <ItemsPresenter/>
-                                </ScrollViewer>
-                            </Border>
-                        </ControlTemplate>
-                    </ListBox.Template>
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                    <ListBox.ItemContainerStyle>
-                        <Style TargetType="ListBoxItem">
-                            <EventSetter Event="MouseEnter" Handler="MediaPhoto_MouseEnter"/>
-                            <EventSetter Event="MouseMove" Handler="MediaPhoto_MouseEnter"/>
-                            <EventSetter Event="MouseLeave" Handler="MediaPhoto_MouseLeave"/>
-                            <Setter Property="Padding" Value="4"/>
-                            <Setter Property="Margin" Value="0,0,6,0"/>
-                            <Setter Property="Foreground" Value="#E8F0F4"/>
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="ListBoxItem">
-                                        <Border x:Name="Tile" BorderBrush="#293C48" BorderThickness="2" CornerRadius="5"
-                                                Background="#14212A" Padding="{TemplateBinding Padding}">
-                                            <ContentPresenter/>
+        <Border x:Name="MediaRibbonHost" Grid.Row="2">
+            <Border x:Name="MediaRibbonPanel" Background="#101E27" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="24,8"
+                    Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <CheckBox Content="Photos" IsChecked="{Binding ShowPhotos}" IsEnabled="{Binding CanOpen}"
+                                      FontSize="12" Margin="0,0,12,0" ToolTip="Show photos in the file list and media navigation"
+                                      AutomationProperties.AutomationId="FilterPhotos"/>
+                            <CheckBox Content="Videos" IsChecked="{Binding ShowVideos}" IsEnabled="{Binding CanOpen}"
+                                      FontSize="12" Margin="0,0,16,0" ToolTip="Show videos in the file list and media navigation"
+                                      AutomationProperties.AutomationId="FilterVideos"/>
+                            <Button Content="&lt;" Click="Previous_Click" IsEnabled="{Binding CanPrevious}" Padding="12,4"
+                                    AutomationProperties.Name="Previous media" AutomationProperties.AutomationId="PreviousMedia"/>
+                            <TextBlock Text="{Binding MediaPositionLabel}" VerticalAlignment="Center" Margin="12,0"/>
+                            <Button Content="&gt;" Click="Next_Click" IsEnabled="{Binding CanNext}" Padding="12,4"
+                                    AutomationProperties.Name="Next media" AutomationProperties.AutomationId="NextMedia"/>
+                            <Button x:Name="DockMediaRibbonButton" Content="Dock" Click="FloatMediaRibbon_Click" Padding="8,4" FontSize="11"
+                                    Margin="12,0,0,0" Visibility="Collapsed" ToolTip="Return the file ribbon to the main window"
+                                    AutomationProperties.AutomationId="DockMediaRibbon"/>
+                            <Button Content="-" Click="ToggleMediaRibbon_Click" Padding="10,4" Margin="4,0,0,0"
+                                    ToolTip="Hide the file ribbon; use + beside Files in the main header to restore"
+                                    AutomationProperties.Name="Hide file ribbon" AutomationProperties.AutomationId="HideMediaRibbon"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding FolderLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   Foreground="#9EB2BE" FontSize="12" ToolTip="{Binding FolderLabel}" Margin="0,0,12,0"/>
+                    </DockPanel>
+                    <ListBox x:Name="MediaRibbon" ItemsSource="{Binding MediaItems}" IsEnabled="{Binding CanOpen}"
+                             SelectedIndex="{Binding SelectedMediaIndex, Mode=OneWay}" SelectionChanged="MediaRibbon_SelectionChanged"
+                             Height="122" Background="#101E27" BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                             ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.AutomationId="MediaRibbon"
+                             ScrollViewer.ScrollChanged="MediaRibbon_ScrollChanged"
+                             ToolTip="Hover over another photo to preview it without selecting. Left/Right or Ctrl+drag left/right on the ribbon or preview selects the previous/next item.">
+                        <ListBox.Template>
+                            <ControlTemplate TargetType="ListBox">
+                                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                                    <ScrollViewer x:Name="PART_ScrollViewer" Focusable="False"
+                                                  Background="{TemplateBinding Background}"
+                                                  CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                                                  HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                                  VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                                        <ItemsPresenter/>
+                                    </ScrollViewer>
+                                </Border>
+                            </ControlTemplate>
+                        </ListBox.Template>
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <EventSetter Event="MouseEnter" Handler="MediaPhoto_MouseEnter"/>
+                                <EventSetter Event="MouseMove" Handler="MediaPhoto_MouseEnter"/>
+                                <EventSetter Event="MouseLeave" Handler="MediaPhoto_MouseLeave"/>
+                                <Setter Property="Padding" Value="4"/>
+                                <Setter Property="Margin" Value="0,0,6,0"/>
+                                <Setter Property="Foreground" Value="#E8F0F4"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Tile" BorderBrush="#293C48" BorderThickness="2" CornerRadius="5"
+                                                    Background="#14212A" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Tile" Property="BorderBrush" Value="#4DDCC3"/>
+                                                </Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Tile" Property="Background" Value="#25404C"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Width="128" ToolTip="{Binding Path}">
+                                    <Grid Height="70">
+                                        <TextBlock Text="{Binding Kind}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Foreground="#9EB2BE" FontSize="11"/>
+                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
+                                        <Border Background="#DD14212A" HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="4,2">
+                                            <TextBlock Text="{Binding Kind}" FontSize="9" Foreground="#4DDCC3"/>
                                         </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsSelected" Value="True">
-                                                <Setter TargetName="Tile" Property="BorderBrush" Value="#4DDCC3"/>
-                                            </Trigger>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Tile" Property="Background" Value="#25404C"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </ListBox.ItemContainerStyle>
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel Width="128" ToolTip="{Binding Path}">
-                                <Grid Height="70">
-                                    <TextBlock Text="{Binding Kind}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               Foreground="#9EB2BE" FontSize="11"/>
-                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
-                                    <Border Background="#DD14212A" HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="4,2">
-                                        <TextBlock Text="{Binding Kind}" FontSize="9" Foreground="#4DDCC3"/>
-                                    </Border>
-                                </Grid>
-                                <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </DockPanel>
+                                    </Grid>
+                                    <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
         </Border>
         <Border Grid.Row="3" Background="#14212A" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="26,0">
             <Grid>

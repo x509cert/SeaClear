@@ -238,12 +238,12 @@ internal static partial class Program
                 try
                 {
                     Check(dialog.SelectedMode == expected, "A fresh export dialog did not use its format's default.");
-                    var compress = (CheckBox)dialog.FindName("CompressVideo");
+                    var compress = (CheckBox)dialog.Options.FindName("CompressVideo");
                     compress.IsChecked = false;
                     Check(dialog.SelectedMode == VideoVerificationMode.Quick, "Lossless checkbox did not default to Quick.");
                     compress.IsChecked = true;
                     Check(dialog.SelectedMode == VideoVerificationMode.MetadataOnly, "Lossy checkbox did not default to metadata-only.");
-                    ((RadioButton)dialog.FindName("FullChoice")).IsChecked = true;
+                    ((RadioButton)dialog.Options.FindName("FullChoice")).IsChecked = true;
                     Check(dialog.SelectedMode == VideoVerificationMode.Full, "The dialog rejected an explicit Full choice.");
                 }
                 finally { dialog.Close(); }
@@ -257,11 +257,11 @@ internal static partial class Program
             {
                 foreach (string selected in new[] { "MetadataChoice", "QuickChoice", "FullChoice" })
                 {
-                    ((RadioButton)dialog.FindName(selected)).IsChecked = true;
+                    ((RadioButton)dialog.Options.FindName(selected)).IsChecked = true;
                     dialog.UpdateLayout();
                     foreach (string name in new[] { "MetadataChoice", "QuickChoice", "FullChoice" })
                     {
-                        var choice = (RadioButton)dialog.FindName(name);
+                        var choice = (RadioButton)dialog.Options.FindName(name);
                         var label = FindVisuals<TextBlock>(choice).Single(text => text.Text == choice.Content.ToString());
                         Check(label.Foreground is SolidColorBrush brush && brush.Color == Colors.White
                             && label.FontWeight == FontWeights.Bold, $"{name} does not render a bold white label.");
@@ -278,12 +278,12 @@ internal static partial class Program
                 dialog.Show();
                 try
                 {
-                    var metadata = (RadioButton)dialog.FindName("MetadataChoice");
+                    var metadata = (RadioButton)dialog.Options.FindName("MetadataChoice");
                     Check(metadata.IsEnabled == (format != VideoExportFormat.Lossless)
                         && dialog.SelectedMode == (format == VideoExportFormat.Lossless
                             ? VideoVerificationMode.Quick : VideoVerificationMode.MetadataOnly),
                         "The metadata-only choice was unavailable for compression or accepted for lossless archival.");
-                    ((CheckBox)dialog.FindName("CompressVideo")).IsChecked = false;
+                    ((CheckBox)dialog.Options.FindName("CompressVideo")).IsChecked = false;
                     Check(dialog.SelectedMode == VideoVerificationMode.Quick && !metadata.IsEnabled,
                         "Switching to lossless retained metadata-only verification.");
                 }
@@ -339,32 +339,40 @@ internal static partial class Program
                             "The dialog did not restore the expected verification, compression and size choices.");
                         if (mode is null)
                         {
-                            ((CheckBox)dialog.FindName("CompressVideo")).IsChecked = false;
-                            ((ComboBox)dialog.FindName("ResolutionChoice")).SelectedValue = VideoExportResolution.Hd720;
+                            ((CheckBox)dialog.Options.FindName("CompressVideo")).IsChecked = false;
+                            ((ComboBox)dialog.Options.FindName("ResolutionChoice")).SelectedValue = VideoExportResolution.Hd720;
                             dialog.DialogResult = false;
                         }
                         else
                         {
                             if (format is { } selected)
                             {
-                                ((CheckBox)dialog.FindName("CompressVideo")).IsChecked = selected != VideoExportFormat.Lossless;
+                                ((CheckBox)dialog.Options.FindName("CompressVideo")).IsChecked = selected != VideoExportFormat.Lossless;
                                 if (selected != VideoExportFormat.Lossless)
-                                    ((ComboBox)dialog.FindName("CompressionCodec")).SelectedValue = selected;
+                                    ((ComboBox)dialog.Options.FindName("CompressionCodec")).SelectedValue = selected;
                             }
-                            ((RadioButton)dialog.FindName(mode switch
+                            ((RadioButton)dialog.Options.FindName(mode switch
                             {
                                 VideoVerificationMode.MetadataOnly => "MetadataChoice",
                                 VideoVerificationMode.Quick => "QuickChoice",
                                 _ => "FullChoice"
                             })).IsChecked = true;
                             if (resolution.HasValue)
-                                ((ComboBox)dialog.FindName("ResolutionChoice")).SelectedValue = resolution.Value;
+                                ((ComboBox)dialog.Options.FindName("ResolutionChoice")).SelectedValue = resolution.Value;
                             ((Button)dialog.FindName("ConfirmChoice")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         }
                     }));
                 }
                 ((Border)window.FindName("PreviewSurface")).Focus();
-                Choose(window, null, VideoVerificationMode.MetadataOnly);
+                ChooseExportName(window, cancel: true, inspect: dialog =>
+                {
+                    var options = dialog.VideoOptions!;
+                    Check(options.SelectedMode == VideoVerificationMode.MetadataOnly
+                        && !window.OwnedWindows.OfType<VideoVerificationWindow>().Any(),
+                        "Save edited did not show video options in its single filename dialog.");
+                    ((CheckBox)options.FindName("CompressVideo")).IsChecked = false;
+                    ((ComboBox)options.FindName("ResolutionChoice")).SelectedValue = VideoExportResolution.Hd720;
+                });
                 var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), Environment.TickCount, Key.Enter)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 window.RaiseEvent(enter);
@@ -408,7 +416,7 @@ internal static partial class Program
                 {
                     var dialog = Application.Current.Windows.OfType<VideoVerificationWindow>().Single();
                     Check(dialog.SelectedMode == VideoVerificationMode.Quick, "A saved preference was not preselected.");
-                    ((RadioButton)dialog.FindName("FullChoice")).IsChecked = true;
+                    ((RadioButton)dialog.Options.FindName("FullChoice")).IsChecked = true;
                     ((Button)dialog.FindName("ConfirmChoice")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }));
                 Check(reopened.ConfigureVideoVerification() && reopened.Editor.VerificationMode == VideoVerificationMode.Full,

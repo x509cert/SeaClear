@@ -11,12 +11,20 @@ public partial class ExportNameWindow : Window
     private readonly FrameworkElement? saveAnchor;
     internal string Destination { get; private set; }
     internal bool ArchiveAndMoveOn => ArchiveAndNext.IsChecked == true;
+    internal VideoExportOptionsControl? VideoOptions => VideoSettings.Visibility == Visibility.Visible ? VideoSettings : null;
 
-    internal ExportNameWindow(string requestedPath, FrameworkElement? saveAnchor = null)
+    internal ExportNameWindow(string requestedPath, FrameworkElement? saveAnchor = null, VideoExportFormat? videoFormat = null,
+        VideoVerificationMode? verification = null, VideoExportResolution resolution = VideoExportResolution.Original)
     {
         InitializeComponent();
         this.requestedPath = Destination = requestedPath;
         this.saveAnchor = saveAnchor;
+        if (videoFormat.HasValue)
+        {
+            Width = 680;
+            VideoSettings.Configure(verification, videoFormat.Value, resolution);
+            VideoSettings.Visibility = Visibility.Visible;
+        }
         if (saveAnchor is not null)
             WindowStartupLocation = WindowStartupLocation.Manual;
         BaseFileName.Text = ExportFileNames.BaseName(requestedPath);
