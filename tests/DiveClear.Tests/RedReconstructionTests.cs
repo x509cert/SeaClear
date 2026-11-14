@@ -97,6 +97,20 @@ internal static partial class Program
                 var editor = window.Editor;
                 var notice = (Border)window.FindName("MissingRedNotice");
                 Check(notice.Visibility == Visibility.Collapsed, "The empty editor warned about missing red.");
+                await editor.LoadAsync(Source("toolbar-normal-red", [160, 100, 40, 255]));
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                var toolbar = (StackPanel)((Button)window.FindName("ToggleAdjustmentsButton")).Parent;
+                var buttons = toolbar.Children.OfType<Button>().ToArray();
+                var buttonSizes = buttons.Select(button => new Size(button.ActualWidth, button.ActualHeight)).ToArray();
+                void CheckToolbarSizes()
+                {
+                    window.UpdateLayout();
+                    Check(buttons.Select((button, index) =>
+                        Math.Abs(button.ActualWidth - buttonSizes[index].Width) < 0.01
+                        && Math.Abs(button.ActualHeight - buttonSizes[index].Height) < 0.01).All(value => value),
+                        "Showing or wrapping the missing-red notice resized the right-hand toolbar buttons.");
+                }
                 await editor.LoadAsync(Source("missing-red", [160, 100, 0, 255, 160, 100, 0, 255, 0, 0, 255, 0]));
                 await WaitForPreview(editor);
                 Check(editor.HasMissingRed && notice.Visibility == Visibility.Visible,
@@ -104,6 +118,10 @@ internal static partial class Program
                 window.UpdateLayout();
                 var icon = (Grid)window.FindName("MissingRedIcon");
                 var message = (TextBlock)window.FindName("MissingRedMessage");
+                CheckToolbarSizes();
+                window.Width = window.MinWidth;
+                CheckToolbarSizes();
+                Check(message.ActualHeight > message.FontSize * 1.5, "The narrow-window test did not wrap the missing-red notice.");
                 var color = ((System.Windows.Media.SolidColorBrush)FindVisuals<System.Windows.Shapes.Path>(icon).Single().Stroke).Color;
                 Check(icon.IsVisible && color.R > 200 && color.G < 120 && color.B < 120
                     && icon.TranslatePoint(new Point(icon.ActualWidth, 0), notice).X <= message.TranslatePoint(new Point(), notice).X
@@ -129,6 +147,7 @@ internal static partial class Program
                     await editor.LoadAsync(Source(name, pixels));
                     Check(!editor.HasMissingRed && notice.Visibility == Visibility.Collapsed,
                         $"Missing-red notice was stale or incorrectly shown for {name}.");
+                    CheckToolbarSizes();
                 }
                 editor.RedGain = 0;
                 editor.RedLuminosity = -100;
@@ -149,6 +168,48 @@ internal static partial class Program
                 await editor.LoadAsync(source);
                 await WaitForPreview(editor);
                 Check(editor.RedReconstruction == 0, "New photos enabled Apply Red Filter by default.");
+                window.UpdateLayout();
+                var waterLabel = FindVisuals<TextBlock>(window).Single(value => value.Text == "Water type");
+                var waterChoice = FindVisuals<ComboBox>(window).Single(value =>
+                    System.Windows.Automation.AutomationProperties.GetName(value) == "Water type");
+                var labelCenter = waterLabel.TranslatePoint(new Point(waterLabel.ActualWidth, waterLabel.ActualHeight / 2), window);
+                var choiceCenter = waterChoice.TranslatePoint(new Point(0, waterChoice.ActualHeight / 2), window);
+                Check(labelCenter.X < choiceCenter.X && Math.Abs(labelCenter.Y - choiceCenter.Y) < 1
+                    && waterChoice.ActualWidth > 120,
+                    "Water type and its dropdown do not share a usable single row.");
+                var depthUnit = FindVisuals<ComboBox>(window).Single(value =>
+                    System.Windows.Automation.AutomationProperties.GetName(value) == "Depth unit");
+                Check(Math.Abs(waterChoice.ActualHeight - depthUnit.ActualHeight) < 0.5
+                    && waterChoice.FontSize == depthUnit.FontSize && waterChoice.Padding == depthUnit.Padding,
+                    "Water type did not use the same compact height and text spacing as the Depth dropdown.");
+                var panel = (FrameworkElement)window.FindName("AdjustmentsPanel");
+                Check(!FindVisuals<TextBlock>(panel).Any(value => value.TextWrapping == TextWrapping.Wrap
+                    && value.Foreground is System.Windows.Media.SolidColorBrush brush
+                    && brush.Color == System.Windows.Media.Color.FromRgb(0x9E, 0xB2, 0xBE)),
+                    "The adjustment pane retained light gray support paragraphs.");
+                Check(!FindVisuals<TextBlock>(window).Any(value => value.Text is "APPLY RED FILTER" or "COLOR BALANCE" or "LIGHT & DETAIL"),
+                    "The compact adjustment controls retained a removed section heading.");
+                var groups = new[] { "DiveConditionsGroup", "RgbGainGroup", "RgbLuminosityGroup", "ColorCorrectionGroup", "VideoExportGroup" }
+                    .Select(name => (Border)window.FindName(name)).ToArray();
+                Check(groups.All(group => group.BorderThickness.Left > 0 && group.Background is not null)
+                    && ((StackPanel)groups[0].Parent).Children.Cast<UIElement>().SequenceEqual(groups),
+                    "Related settings were not presented as five separate, ordered visual groups.");
+                Check(FindVisuals<ComboBox>(groups[0]).Contains(waterChoice)
+                    && FindVisuals<ComboBox>(groups[0]).Contains(depthUnit)
+                    && FindVisuals<AdjustmentControl>(groups[1]).Select(value => value.Label)
+                        .SequenceEqual(new[] { "Red (%)", "Green (%)", "Blue (%)" })
+                    && FindVisuals<AdjustmentControl>(groups[2]).Select(value => value.Label)
+                        .SequenceEqual(new[] { "Red luminosity (%)", "Green luminosity (%)", "Blue luminosity (%)" })
+                    && FindVisuals<AdjustmentControl>(groups[3]).Select(value => value.Label)
+                        .SequenceEqual(new[] { "Color recovery (%)", editor.DistanceLabel, "Dive light / strobe (%)",
+                            "Apply Red Filter (%)", "Warmth", "Tint", "Saturation", "Exposure (EV)", "Contrast", "Haze reduction (%)" })
+                    && FindVisuals<ComboBox>(groups[4]).Contains((ComboBox)window.FindName("VideoExportFormat"))
+                    && FindVisuals<Button>(groups[4]).Contains((Button)window.FindName("VerificationOptions")),
+                    "The adjustment groups separated related settings or included unrelated controls.");
+                ((Button)window.FindName("FloatAdjustmentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(groups.All(group => ReferenceEquals(Window.GetWindow(group), window.FloatingAdjustmentsWindow)),
+                    "Floating adjustments did not preserve all five groups.");
+                window.FloatingAdjustmentsWindow!.Close();
                 var control = FindVisuals<AdjustmentControl>(window).Single(value => value.Label == "Apply Red Filter (%)");
                 var slider = FindVisuals<Slider>(control).Single();
                 slider.SetCurrentValue(Slider.ValueProperty, 70d);

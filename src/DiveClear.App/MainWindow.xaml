@@ -12,6 +12,16 @@
     <Window.InputBindings>
         <KeyBinding Key="D" Modifiers="Alt" Command="{x:Static local:MainWindow.DiagnosticsCommand}"/>
     </Window.InputBindings>
+    <Window.Resources>
+        <Style x:Key="AdjustmentGroup" TargetType="Border">
+            <Setter Property="Background" Value="#14212A"/>
+            <Setter Property="BorderBrush" Value="#344A57"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="9,9,9,8"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+    </Window.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="82"/>
@@ -54,7 +64,7 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
                         <Button Click="RotateLeft_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding CanEdit}"
                                 ToolTip="Rotate 90 degrees left" AutomationProperties.Name="Rotate left"
                                 AutomationProperties.AutomationId="RotateLeft">
@@ -569,8 +579,6 @@
                             <local:RgbParadeControl x:Name="ParadeChart" Source="{Binding Preview}" FrameVersion="{Binding PreviewVersion}" RotationDegrees="{Binding RotationDegrees}"
                                 Height="180" AutomationProperties.Name="RGB parade" AutomationProperties.AutomationId="RgbParade"
                                 ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. Brighter traces mean more pixels. Fully transparent pixels are excluded."/>
-                            <TextBlock Text="LEVEL 0-100%  |  IMAGE LEFT TO RIGHT PER CHANNEL"
-                                       Foreground="#9EB2BE" FontSize="9" Margin="0,5,0,0" TextWrapping="Wrap"/>
                         </StackPanel>
                         <StackPanel>
                             <StackPanel.Style>
@@ -608,159 +616,173 @@
                             </DockPanel>
                         </StackPanel>
                     </StackPanel>
-                    <Border DockPanel.Dock="Bottom" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="22,14">
-                        <TextBlock Text="Depth is a starting point, not an exact recovery. Tune by eye; completely lost color cannot be recreated accurately."
-                                   Foreground="#9EB2BE" FontSize="11" TextWrapping="Wrap" LineHeight="17"/>
-                    </Border>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="22,0,22,16">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12,0,12,16">
                         <StackPanel IsEnabled="{Binding CanEdit}">
-                            <StackPanel>
-                                <TextBlock Text="DIVE CONDITIONS" Style="{StaticResource SectionTitle}"/>
-                                <Grid Margin="0,0,0,2">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Depth" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                    <Slider Grid.Column="1" Minimum="0" Maximum="60" Value="{Binding DepthMeters, Mode=TwoWay}"
-                                            SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True"
-                                            Height="20" Margin="0,0,8,0"
-                                            AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
-                                            ToolTip="Estimated shooting depth. Switching units preserves the same physical depth."/>
-                                    <TextBlock Grid.Column="2" Text="{Binding DepthLabel}" FontSize="11" Foreground="#4DDCC3"
-                                               VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                    <ComboBox Grid.Column="3" Width="50" MinHeight="20" Height="20" Padding="2,0"
-                                              FontSize="11" SelectedIndex="{Binding UnitIndex}"
-                                              AutomationProperties.Name="Depth unit">
-                                        <ComboBoxItem Content="ft"/>
-                                        <ComboBoxItem Content="m"/>
-                                    </ComboBox>
-                                </Grid>
-                                <TextBlock Text="Water type" FontSize="13" Margin="0,0,0,7"/>
-                                <ComboBox SelectedIndex="{Binding WaterIndex}" Margin="0,0,0,6" AutomationProperties.Name="Water type">
-                                    <ComboBoxItem Content="Blue / open ocean"/>
-                                    <ComboBoxItem Content="Green / coastal water"/>
-                                </ComboBox>
-                                <DockPanel Margin="0,2,0,4">
-                                    <Grid DockPanel.Dock="Right">
-                                        <Border x:Name="AutoRgbGlow" BorderBrush="#4DDCC3" BorderThickness="2" CornerRadius="6"
-                                                Margin="-4" Opacity="0" IsHitTestVisible="False">
-                                            <Border.Effect>
-                                                <DropShadowEffect Color="#4DDCC3" BlurRadius="18" ShadowDepth="0"/>
-                                            </Border.Effect>
-                                        </Border>
-                                        <Button x:Name="AutoRgbButton" Content="Auto RGB" Click="AutoRgb_Click" IsEnabled="{Binding CanAutoFitRgb}"
-                                                RenderTransformOrigin="0.5,0.5"
-                                                FontSize="10" Padding="6,2" AutomationProperties.Name="Auto fit RGB shadows and highlights"
-                                                AutomationProperties.AutomationId="AutoRgb"
-                                                ToolTip="Runs automatically on each new image/video with neutral grading. Fit populated R/G/B highlights with about 3% shadow headroom and a 95% peak ceiling. Enables soft highlight protection. Click to reapply to the current frame and edits; settings stay fixed during playback/export. Cannot recover detail already clipped in the source or earlier grading.">
-                                            <Button.RenderTransform>
-                                                <ScaleTransform x:Name="AutoRgbPressScale"/>
-                                            </Button.RenderTransform>
-                                        </Button>
+                            <Border x:Name="DiveConditionsGroup" Style="{StaticResource AdjustmentGroup}"
+                                    AutomationProperties.Name="Dive conditions" AutomationProperties.AutomationId="DiveConditionsGroup">
+                                <StackPanel>
+                                    <TextBlock Text="DIVE CONDITIONS" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                                    <Grid Margin="0,0,0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Depth" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <Slider Grid.Column="1" Minimum="0" Maximum="60" Value="{Binding DepthMeters, Mode=TwoWay}"
+                                                SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True"
+                                                Height="20" Margin="0,0,8,0"
+                                                AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
+                                                ToolTip="Estimated shooting depth. Switching units preserves the same physical depth."/>
+                                        <TextBlock Grid.Column="2" Text="{Binding DepthLabel}" FontSize="11" Foreground="#4DDCC3"
+                                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <ComboBox Grid.Column="3" Width="50" MinHeight="20" Height="20" Padding="2,0"
+                                                  FontSize="11" SelectedIndex="{Binding UnitIndex}"
+                                                  AutomationProperties.Name="Depth unit">
+                                            <ComboBoxItem Content="ft"/>
+                                            <ComboBoxItem Content="m"/>
+                                        </ComboBox>
                                     </Grid>
-                                    <TextBlock Text="RGB CHANNEL GAIN (%)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
-                                </DockPanel>
-                                <local:AdjustmentControl Label="Red (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
-                                    Value="{Binding RedGain, Mode=TwoWay}" ValueText="{Binding ImageChange.Red.Summary}" Maximum="200" FineControl="True" NeutralValue="100" Step="0.1" NeutralReset="Rgb_NeutralReset"
-                                    ToolTip="Red linear-light gain after grading. 100% is unchanged; 0% removes red. With Link RGB, all three channels move together."/>
-                                <local:AdjustmentControl Label="Green (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
-                                    Value="{Binding GreenGain, Mode=TwoWay}" ValueText="{Binding ImageChange.Green.Summary}" Maximum="200" FineControl="True" NeutralValue="100" Step="0.1" NeutralReset="Rgb_NeutralReset"
-                                    ToolTip="Green linear-light gain after grading. 100% is unchanged; 0% removes green. With Link RGB, all three channels move together."/>
-                                <local:AdjustmentControl Label="Blue (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
-                                    Value="{Binding BlueGain, Mode=TwoWay}" ValueText="{Binding ImageChange.Blue.Summary}" Maximum="200" FineControl="True" NeutralValue="100" Step="0.1" NeutralReset="Rgb_NeutralReset"
-                                    ToolTip="Blue linear-light gain after grading. 100% is unchanged; 0% removes blue. With Link RGB, all three channels move together."/>
-                                <TextBlock Text="Original -> corrected frame averages (0-255). Click a readout to edit gain (%)."
-                                           FontSize="10" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,3,0,4"/>
-                                <DockPanel Margin="0,2,0,2">
-                                    <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbGains}" FontSize="11" Margin="6,0,0,0"
-                                              AutomationProperties.Name="Link RGB gains" AutomationProperties.AutomationId="LinkRgbGains"
-                                              ToolTip="Move all three gain sliders by the same amount, preserving their offsets. The group stops when any channel reaches 0% or 200%. Auto RGB still fits each channel independently."/>
-                                    <CheckBox Content="Protect highlights" IsChecked="{Binding ProtectHighlights}" FontSize="11" VerticalAlignment="Center"
-                                              AutomationProperties.AutomationId="ProtectHighlights"
-                                              ToolTip="Gently compress bright highlights instead of clipping them flat. Auto RGB enables this; it also protects later video frames. Disable to return to the original hard-clipping behavior."/>
-                                </DockPanel>
-                                <DockPanel Margin="0,8,0,4">
-                                    <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbLuminosity}" FontSize="10" Margin="6,0,0,0"
-                                              AutomationProperties.Name="Link RGB luminosity" AutomationProperties.AutomationId="LinkRgbLuminosity"
-                                              ToolTip="Move all three luminosity sliders by the same amount, preserving their offsets. The group stops when any channel reaches -100% or +100%."/>
-                                    <TextBlock Text="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
-                                </DockPanel>
-                                <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
-                                    Value="{Binding RedLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
-                                    ToolTip="Lift or lower red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
-                                <local:AdjustmentControl Label="Green luminosity (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
-                                    Value="{Binding GreenLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
-                                    ToolTip="Lift or lower green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
-                                <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
-                                    Value="{Binding BlueLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
-                                    ToolTip="Lift or lower blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
-                                <TextBlock Text="RGB: drag normally; hold Shift for fine movement or fine Up/Down steps. Numbers show applied values. Double-click to reset."
-                                           FontSize="10" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,3,0,6"/>
-                                <local:AdjustmentControl Label="Color recovery (%)" CompactLabel="Color recovery (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Strength}"
-                                    ToolTip="How strongly to compensate for the underwater color cast."/>
-                                <local:AdjustmentControl Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
-                                    Value="{Binding Distance}" ValueText="{Binding DistanceValueText}" Maximum="15" Step="{Binding DistanceStep}"
-                                    ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance."/>
-                                <local:AdjustmentControl Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
-                                    ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation."/>
-                                <TextBlock Text="APPLY RED FILTER" Style="{StaticResource SectionTitle}"/>
-                                <local:AdjustmentControl Label="Apply Red Filter (%)" CompactLabel="Apply Red Filter (%)" IsCompact="True" CompactLabelWidth="124"
-                                    Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
-                                    ToolTip="0% is off. Estimate missing red from green/blue detail using Depth, Water type, subject distance and Dive light. Stronger at depth; reduced by artificial light. Only fills red deficits. Estimated color, not recovered original color."/>
-                                <TextBlock Text="Optional estimated color, not recovered detail. Set depth and water type, then increase strength by eye. Use keyframes when depth or lighting changes."
-                                           FontSize="10" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,3,0,6"/>
-                            </StackPanel>
-                            <TextBlock Text="COLOR BALANCE" Style="{StaticResource SectionTitle}"/>
-                            <local:AdjustmentControl Label="Warmth" CompactLabel="Warmth" IsCompact="True" CompactLabelWidth="124" Value="{Binding Warmth}" Minimum="-100"
-                                ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
-                            <local:AdjustmentControl Label="Tint" CompactLabel="Tint" IsCompact="True" CompactLabelWidth="124" Value="{Binding Tint}" Minimum="-100"
-                                ToolTip="Left: green. Right: magenta."/>
-                            <local:AdjustmentControl Label="Saturation" CompactLabel="Saturation" IsCompact="True" CompactLabelWidth="124" Value="{Binding Saturation}" Minimum="-100"
-                                ToolTip="Overall color intensity. -100 creates a grayscale image."/>
-                            <TextBlock Text="LIGHT &amp; DETAIL" Style="{StaticResource SectionTitle}"/>
-                            <local:AdjustmentControl Label="Exposure (EV)" CompactLabel="Exposure (EV)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
-                                ToolTip="Brighten or darken in exposure stops."/>
-                            <local:AdjustmentControl Label="Contrast" CompactLabel="Contrast" IsCompact="True" CompactLabelWidth="124" Value="{Binding Contrast}" Minimum="-100"
-                                ToolTip="Adjust tonal separation around the midtones."/>
-                            <local:AdjustmentControl Label="Haze reduction (%)" CompactLabel="Haze reduction (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Dehaze}" Maximum="50"
-                                ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
-                            <TextBlock Text="VIDEO EXPORT" Style="{StaticResource SectionTitle}"/>
-                            <ComboBox x:Name="VideoExportFormat" SelectedValue="{Binding ExportFormat}" SelectedValuePath="Tag"
-                                      AutomationProperties.Name="Video export format" AutomationProperties.AutomationId="VideoExportFormat"
-                                      ToolTip="H.264 is the compatible, high-quality default. HEVC can produce smaller files. Lossless archival preserves corrected pixels but creates very large files.">
-                                <ComboBoxItem Content="H.264 - high quality (default)" Tag="{x:Static local:VideoExportFormat.H264}"/>
-                                <ComboBoxItem Content="HEVC / H.265 - high quality" Tag="{x:Static local:VideoExportFormat.Hevc}"/>
-                                <ComboBoxItem Content="Lossless RGB + PCM - archival" Tag="{x:Static local:VideoExportFormat.Lossless}"/>
-                            </ComboBox>
-                            <ComboBox x:Name="VideoExportResolution" SelectedValue="{Binding ExportResolution}" SelectedValuePath="Tag" Margin="0,6,0,0"
-                                      AutomationProperties.Name="Video export size" AutomationProperties.AutomationId="VideoExportResolution"
-                                      ToolTip="Fit the selected size without cropping or enlarging smaller sources. Portrait orientation and frame rate are preserved.">
-                                <ComboBoxItem Content="Original size" Tag="{x:Static local:VideoExportResolution.Original}"/>
-                                <ComboBoxItem Content="4K UHD - up to 3840 x 2160" Tag="{x:Static local:VideoExportResolution.Uhd4K}"/>
-                                <ComboBoxItem Content="1080p - up to 1920 x 1080" Tag="{x:Static local:VideoExportResolution.FullHd1080}"/>
-                                <ComboBoxItem Content="720p - up to 1280 x 720" Tag="{x:Static local:VideoExportResolution.Hd720}"/>
-                            </ComboBox>
-                            <CheckBox Content="DirectX FP64 correction" IsChecked="{Binding UseDirectXExport}" FontSize="11" Margin="0,2"
-                                      AutomationProperties.AutomationId="DirectXExport"
-                                      ToolTip="Use a compatible GPU for large video frames. Strict double precision; first frame checked against CPU. Falls back to CPU without changing pixels. Preview and photo export remain CPU-based."/>
-                            <CheckBox Content="NVIDIA encoding (when available)" IsChecked="{Binding UseHardwareEncoding}" FontSize="11" Margin="0,2"
-                                      AutomationProperties.AutomationId="HardwareExport"
-                                      ToolTip="Prefer NVIDIA NVENC for the selected format. Unavailable or failed hardware retries software in the same format. Archival mode never falls back to lossy encoding."/>
-                            <Button x:Name="VerificationOptions" Content="Export options..." Click="VerificationOptions_Click"
-                                    HorizontalAlignment="Left" Padding="8,4" Margin="0,6,0,0"
-                                    AutomationProperties.AutomationId="VerificationOptions"
-                                    ToolTip="Choose compression, size and Metadata only/Quick/Full verification. Metadata only is available for lossy compression. These options are shown before every video export or Save edited."/>
-                            <TextBlock Text="{Binding VerificationDescription}" FontSize="11" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            <TextBlock Text="{Binding ExportFormatDescription}"
-                                       FontSize="11" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            <TextBlock Text="{Binding ExportDetails}" FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            <TextBlock x:Name="ExportVerificationWarning" Text="{Binding ExportVerificationIssues}" FontSize="11"
-                                       Foreground="#F6C761" TextWrapping="Wrap" Margin="0,6,0,0"
-                                       Visibility="{Binding HasExportVerificationIssues, Converter={StaticResource BoolVisibility}}"
-                                       AutomationProperties.AutomationId="ExportVerificationWarning"/>
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Water type" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <ComboBox Grid.Column="1" MinHeight="20" Height="20" Padding="2,0" FontSize="11"
+                                                  SelectedIndex="{Binding WaterIndex}" AutomationProperties.Name="Water type">
+                                            <ComboBoxItem Content="Blue / open ocean"/>
+                                            <ComboBoxItem Content="Green / coastal water"/>
+                                        </ComboBox>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="RgbGainGroup" Style="{StaticResource AdjustmentGroup}"
+                                    AutomationProperties.Name="RGB channel gain" AutomationProperties.AutomationId="RgbGainGroup">
+                                <StackPanel>
+                                    <DockPanel Margin="0,2,0,4">
+                                        <Grid DockPanel.Dock="Right">
+                                            <Border x:Name="AutoRgbGlow" BorderBrush="#4DDCC3" BorderThickness="2" CornerRadius="6"
+                                                    Margin="-4" Opacity="0" IsHitTestVisible="False">
+                                                <Border.Effect>
+                                                    <DropShadowEffect Color="#4DDCC3" BlurRadius="18" ShadowDepth="0"/>
+                                                </Border.Effect>
+                                            </Border>
+                                            <Button x:Name="AutoRgbButton" Content="Auto RGB" Click="AutoRgb_Click" IsEnabled="{Binding CanAutoFitRgb}"
+                                                    RenderTransformOrigin="0.5,0.5"
+                                                    FontSize="10" Padding="6,2" AutomationProperties.Name="Auto fit RGB shadows and highlights"
+                                                    AutomationProperties.AutomationId="AutoRgb"
+                                                    ToolTip="Runs automatically on each new image/video with neutral grading. Fit populated R/G/B highlights with about 3% shadow headroom and a 95% peak ceiling. Enables soft highlight protection. Click to reapply to the current frame and edits; settings stay fixed during playback/export. Cannot recover detail already clipped in the source or earlier grading.">
+                                                <Button.RenderTransform>
+                                                    <ScaleTransform x:Name="AutoRgbPressScale"/>
+                                                </Button.RenderTransform>
+                                            </Button>
+                                        </Grid>
+                                        <TextBlock Text="RGB CHANNEL GAIN (%)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <local:AdjustmentControl Label="Red (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
+                                        Value="{Binding RedGain, Mode=TwoWay}" ValueText="{Binding ImageChange.Red.Summary}" Maximum="200" FineControl="True" NeutralValue="100" Step="0.1" NeutralReset="Rgb_NeutralReset"
+                                        ToolTip="Red linear-light gain after grading. 100% is unchanged; 0% removes red. With Link RGB, all three channels move together."/>
+                                    <local:AdjustmentControl Label="Green (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
+                                        Value="{Binding GreenGain, Mode=TwoWay}" ValueText="{Binding ImageChange.Green.Summary}" Maximum="200" FineControl="True" NeutralValue="100" Step="0.1" NeutralReset="Rgb_NeutralReset"
+                                        ToolTip="Green linear-light gain after grading. 100% is unchanged; 0% removes green. With Link RGB, all three channels move together."/>
+                                    <local:AdjustmentControl Label="Blue (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
+                                        Value="{Binding BlueGain, Mode=TwoWay}" ValueText="{Binding ImageChange.Blue.Summary}" Maximum="200" FineControl="True" NeutralValue="100" Step="0.1" NeutralReset="Rgb_NeutralReset"
+                                        ToolTip="Blue linear-light gain after grading. 100% is unchanged; 0% removes blue. With Link RGB, all three channels move together."/>
+                                    <DockPanel Margin="0,2,0,2">
+                                        <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbGains}" FontSize="11" Margin="6,0,0,0"
+                                                  AutomationProperties.Name="Link RGB gains" AutomationProperties.AutomationId="LinkRgbGains"
+                                                  ToolTip="Move all three gain sliders by the same amount, preserving their offsets. The group stops when any channel reaches 0% or 200%. Auto RGB still fits each channel independently."/>
+                                        <CheckBox Content="Protect highlights" IsChecked="{Binding ProtectHighlights}" FontSize="11" VerticalAlignment="Center"
+                                                  AutomationProperties.AutomationId="ProtectHighlights"
+                                                  ToolTip="Gently compress bright highlights instead of clipping them flat. Auto RGB enables this; it also protects later video frames. Disable to return to the original hard-clipping behavior."/>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="RgbLuminosityGroup" Style="{StaticResource AdjustmentGroup}"
+                                    AutomationProperties.Name="RGB channel luminosity" AutomationProperties.AutomationId="RgbLuminosityGroup">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,4">
+                                        <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbLuminosity}" FontSize="10" Margin="6,0,0,0"
+                                                  AutomationProperties.Name="Link RGB luminosity" AutomationProperties.AutomationId="LinkRgbLuminosity"
+                                                  ToolTip="Move all three luminosity sliders by the same amount, preserving their offsets. The group stops when any channel reaches -100% or +100%."/>
+                                        <TextBlock Text="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
+                                        Value="{Binding RedLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
+                                        ToolTip="Lift or lower red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
+                                    <local:AdjustmentControl Label="Green luminosity (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
+                                        Value="{Binding GreenLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
+                                        ToolTip="Lift or lower green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
+                                    <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
+                                        Value="{Binding BlueLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
+                                        ToolTip="Lift or lower blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="ColorCorrectionGroup" Style="{StaticResource AdjustmentGroup}"
+                                    AutomationProperties.Name="Color and detail corrections" AutomationProperties.AutomationId="ColorCorrectionGroup">
+                                <StackPanel>
+                                    <local:AdjustmentControl Label="Color recovery (%)" CompactLabel="Color recovery (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Strength}"
+                                        ToolTip="How strongly to compensate for the underwater color cast."/>
+                                    <local:AdjustmentControl Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
+                                        Value="{Binding Distance}" ValueText="{Binding DistanceValueText}" Maximum="15" Step="{Binding DistanceStep}"
+                                        ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance."/>
+                                    <local:AdjustmentControl Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
+                                        ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation."/>
+                                    <local:AdjustmentControl Label="Apply Red Filter (%)" CompactLabel="Apply Red Filter (%)" IsCompact="True" CompactLabelWidth="124"
+                                        Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
+                                        ToolTip="0% is off. Estimate missing red from green/blue detail using Depth, Water type, subject distance and Dive light. Stronger at depth; reduced by artificial light. Only fills red deficits. Estimated color, not recovered original color."/>
+                                    <local:AdjustmentControl Label="Warmth" CompactLabel="Warmth" IsCompact="True" CompactLabelWidth="124" Value="{Binding Warmth}" Minimum="-100"
+                                        ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
+                                    <local:AdjustmentControl Label="Tint" CompactLabel="Tint" IsCompact="True" CompactLabelWidth="124" Value="{Binding Tint}" Minimum="-100"
+                                        ToolTip="Left: green. Right: magenta."/>
+                                    <local:AdjustmentControl Label="Saturation" CompactLabel="Saturation" IsCompact="True" CompactLabelWidth="124" Value="{Binding Saturation}" Minimum="-100"
+                                        ToolTip="Overall color intensity. -100 creates a grayscale image."/>
+                                    <local:AdjustmentControl Label="Exposure (EV)" CompactLabel="Exposure (EV)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
+                                        ToolTip="Brighten or darken in exposure stops."/>
+                                    <local:AdjustmentControl Label="Contrast" CompactLabel="Contrast" IsCompact="True" CompactLabelWidth="124" Value="{Binding Contrast}" Minimum="-100"
+                                        ToolTip="Adjust tonal separation around the midtones."/>
+                                    <local:AdjustmentControl Label="Haze reduction (%)" CompactLabel="Haze reduction (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Dehaze}" Maximum="50"
+                                        ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="VideoExportGroup" Style="{StaticResource AdjustmentGroup}"
+                                    AutomationProperties.Name="Video export" AutomationProperties.AutomationId="VideoExportGroup">
+                                <StackPanel>
+                                    <TextBlock Text="VIDEO EXPORT" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                                    <ComboBox x:Name="VideoExportFormat" SelectedValue="{Binding ExportFormat}" SelectedValuePath="Tag"
+                                              AutomationProperties.Name="Video export format" AutomationProperties.AutomationId="VideoExportFormat"
+                                              ToolTip="H.264 is the compatible, high-quality default. HEVC can produce smaller files. Lossless archival preserves corrected pixels but creates very large files.">
+                                        <ComboBoxItem Content="H.264 - high quality (default)" Tag="{x:Static local:VideoExportFormat.H264}"/>
+                                        <ComboBoxItem Content="HEVC / H.265 - high quality" Tag="{x:Static local:VideoExportFormat.Hevc}"/>
+                                        <ComboBoxItem Content="Lossless RGB + PCM - archival" Tag="{x:Static local:VideoExportFormat.Lossless}"/>
+                                    </ComboBox>
+                                    <ComboBox x:Name="VideoExportResolution" SelectedValue="{Binding ExportResolution}" SelectedValuePath="Tag" Margin="0,6,0,0"
+                                              AutomationProperties.Name="Video export size" AutomationProperties.AutomationId="VideoExportResolution"
+                                              ToolTip="Fit the selected size without cropping or enlarging smaller sources. Portrait orientation and frame rate are preserved.">
+                                        <ComboBoxItem Content="Original size" Tag="{x:Static local:VideoExportResolution.Original}"/>
+                                        <ComboBoxItem Content="4K UHD - up to 3840 x 2160" Tag="{x:Static local:VideoExportResolution.Uhd4K}"/>
+                                        <ComboBoxItem Content="1080p - up to 1920 x 1080" Tag="{x:Static local:VideoExportResolution.FullHd1080}"/>
+                                        <ComboBoxItem Content="720p - up to 1280 x 720" Tag="{x:Static local:VideoExportResolution.Hd720}"/>
+                                    </ComboBox>
+                                    <CheckBox Content="DirectX FP64 correction" IsChecked="{Binding UseDirectXExport}" FontSize="11" Margin="0,2"
+                                              AutomationProperties.AutomationId="DirectXExport"
+                                              ToolTip="Use a compatible GPU for large video frames. Strict double precision; first frame checked against CPU. Falls back to CPU without changing pixels. Preview and photo export remain CPU-based."/>
+                                    <CheckBox Content="NVIDIA encoding (when available)" IsChecked="{Binding UseHardwareEncoding}" FontSize="11" Margin="0,2"
+                                              AutomationProperties.AutomationId="HardwareExport"
+                                              ToolTip="Prefer NVIDIA NVENC for the selected format. Unavailable or failed hardware retries software in the same format. Archival mode never falls back to lossy encoding."/>
+                                    <Button x:Name="VerificationOptions" Content="Export options..." Click="VerificationOptions_Click"
+                                            HorizontalAlignment="Left" Padding="8,4" Margin="0,6,0,0"
+                                            AutomationProperties.AutomationId="VerificationOptions"
+                                            ToolTip="Choose compression, size and Metadata only/Quick/Full verification. Metadata only is available for lossy compression. These options are shown before every video export or Save edited."/>
+                                    <TextBlock Text="{Binding ExportDetails}" FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                    <TextBlock x:Name="ExportVerificationWarning" Text="{Binding ExportVerificationIssues}" FontSize="11"
+                                               Foreground="#F6C761" TextWrapping="Wrap" Margin="0,6,0,0"
+                                               Visibility="{Binding HasExportVerificationIssues, Converter={StaticResource BoolVisibility}}"
+                                               AutomationProperties.AutomationId="ExportVerificationWarning"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
