@@ -68,7 +68,7 @@ internal static partial class Program
         {
             byte[] source = new byte[33 * 4], destination = new byte[source.Length];
             new Random(702).NextBytes(source);
-            var settings = new CorrectionSettings { ProtectHighlights = true, RedLuminosity = 0.03 };
+            var settings = new CorrectionSettings { ProtectHighlights = true, RedLuminosity = 0.03, RedReconstruction = 0.8 };
             byte[] expected = ColorProcessor.Process(source, 33, 1, settings);
             foreach (bool failure in new[] { false, true })
             {
@@ -181,6 +181,7 @@ internal static partial class Program
                         DistanceMeters = random.NextDouble() * 15,
                         Water = (WaterType)(i % 2),
                         Strength = random.NextDouble(),
+                        RedReconstruction = random.NextDouble(),
                         ArtificialLight = random.NextDouble(),
                         Warmth = random.NextDouble() * 2 - 1,
                         Tint = random.NextDouble() * 2 - 1,

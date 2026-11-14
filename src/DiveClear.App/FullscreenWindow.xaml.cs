@@ -33,7 +33,13 @@ public partial class FullscreenWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key is Key.Escape or Key.F12)
+        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (!e.IsRepeat)
+                editor.RestoreLoadedCorrection();
+            e.Handled = true;
+        }
+        else if (e.Key is Key.Escape or Key.F12)
         {
             if (!e.IsRepeat)
                 Close();

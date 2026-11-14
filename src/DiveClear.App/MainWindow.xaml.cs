@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Collections.Specialized;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,6 +12,8 @@ namespace DiveClear.App;
 public partial class MainWindow : Window
 {
     public static RoutedUICommand DiagnosticsCommand { get; } = new("Diagnostics", nameof(DiagnosticsCommand), typeof(MainWindow));
+    public static RoutedUICommand RestoreCorrectionCommand { get; } = new("Restore loaded correction", nameof(RestoreCorrectionCommand),
+        typeof(MainWindow), new InputGestureCollection { new KeyGesture(Key.Z, ModifierKeys.Control) });
     private DiagnosticsWindow? diagnosticsWindow;
     private FullscreenWindow? fullscreenWindow;
     private Window? adjustmentsWindow;
@@ -41,13 +44,16 @@ public partial class MainWindow : Window
         PixelInspector.Attach(OriginalPreviewImage, () => true);
         PixelInspector.Attach(EditedPreviewImage, () => !Editor.IsSplit && Editor.ShowOriginal);
         Editor.PropertyChanged += Editor_TimelineChanged;
+        ((INotifyCollectionChanged)Editor.CorrectionKeyframes).CollectionChanged += Editor_CorrectionKeyframesChanged;
         Editor.AutoRgbApplied += Editor_AutoRgbApplied;
         Deactivated += (_, _) => HidePhotoHover();
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
+        BindRestoreCorrection(this);
         Closed += (_, _) =>
         {
             HidePhotoHover();
             Editor.PropertyChanged -= Editor_TimelineChanged;
+            ((INotifyCollectionChanged)Editor.CorrectionKeyframes).CollectionChanged -= Editor_CorrectionKeyframesChanged;
             Editor.AutoRgbApplied -= Editor_AutoRgbApplied;
             Editor.Dispose();
         };
@@ -142,6 +148,7 @@ public partial class MainWindow : Window
             Content = AdjustmentsPanel
         };
         adjustmentsWindow.CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
+        BindRestoreCorrection(adjustmentsWindow);
         adjustmentsWindow.InputBindings.Add(new KeyBinding(DiagnosticsCommand, Key.D, ModifierKeys.Alt));
         adjustmentsWindow.IsVisibleChanged += (_, _) => UpdateAdjustmentsToggle();
         adjustmentsWindow.StateChanged += (_, _) => UpdateAdjustmentsToggle();
@@ -369,6 +376,44 @@ public partial class MainWindow : Window
     private void VerificationOptions_Click(object sender, RoutedEventArgs e) => ConfigureVideoVerification(force: true);
 
     private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
+    private void SetCorrectionKeyframe_Click(object sender, RoutedEventArgs e) => Editor.SetCorrectionKeyframe();
+    private void RemoveCorrectionKeyframe_Click(object sender, RoutedEventArgs e) => Editor.RemoveCorrectionKeyframe();
+    private void CorrectionKeyframeChoice_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.AddedItems.Count > 0 && e.AddedItems[0] is DiveClear.Core.CorrectionKeyframe keyframe)
+            Editor.GoToCorrectionKeyframe(keyframe);
+    }
+    private void CorrectionKeyframeChoice_DropDownOpened(object sender, EventArgs e)
+        => CorrectionKeyframeChoice.SelectedItem = null;
+
+    private void BindRestoreCorrection(Window window)
+    {
+        window.CommandBindings.Add(new CommandBinding(RestoreCorrectionCommand,
+            (_, _) => RestoreLoadedCorrection(), (_, e) => e.CanExecute = Editor.CanEdit));
+        window.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                if (!e.IsRepeat)
+                    RestoreLoadedCorrection();
+                e.Handled = true;
+            }
+        };
+    }
+
+    private void RestoreLoadedCorrection()
+    {
+        if (!Editor.CanEdit)
+            return;
+        Editor.RestoreLoadedCorrection();
+        if (Keyboard.FocusedElement is TextBox text)
+            for (DependencyObject? parent = text; parent is not null; parent = System.Windows.Media.VisualTreeHelper.GetParent(parent))
+                if (parent is AdjustmentControl adjustment)
+                {
+                    adjustment.CancelNumericEdit();
+                    break;
+                }
+    }
     private async void AutoRgb_Click(object sender, RoutedEventArgs e) => await Editor.AutoFitRgbAsync();
     private void Editor_AutoRgbApplied(object? sender, EventArgs e)
     {
@@ -410,10 +455,56 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(EditorViewModel.VideoMinimum)
             or nameof(EditorViewModel.VideoTrimEnd) or nameof(EditorViewModel.VideoSourceMaximum)
             or nameof(EditorViewModel.IsVideoTrimmed))
+        {
             UpdateVideoTrimMarkers();
+            UpdateVideoKeyframeMarkers();
+        }
     }
 
-    private void VideoTimeline_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateVideoTrimMarkers();
+    private void Editor_CorrectionKeyframesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        => UpdateVideoKeyframeMarkers();
+
+    private void VideoTimeline_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateVideoTrimMarkers();
+        UpdateVideoKeyframeMarkers();
+    }
+
+    private void UpdateVideoKeyframeMarkers()
+    {
+        if (!Editor.IsVideo || Editor.CorrectionKeyframes.Count == 0)
+        {
+            VideoKeyframeMarkers.Children.Clear();
+            return;
+        }
+        if (VideoTimeline.Template?.FindName("PART_Track", VideoTimeline) is not System.Windows.Controls.Primitives.Track track)
+            return;
+        double halfThumb = track.Thumb.ActualWidth / 2;
+        double width = Math.Max(0, track.ActualWidth - 2 * halfThumb);
+        double center = track.TranslatePoint(new Point(0, track.ActualHeight / 2), VideoKeyframeMarkers).Y;
+        while (VideoKeyframeMarkers.Children.Count > Editor.CorrectionKeyframes.Count)
+            VideoKeyframeMarkers.Children.RemoveAt(VideoKeyframeMarkers.Children.Count - 1);
+        for (int i = 0; i < Editor.CorrectionKeyframes.Count; i++)
+        {
+            if (VideoKeyframeMarkers.Children.Count <= i)
+                VideoKeyframeMarkers.Children.Add(new System.Windows.Shapes.Polygon
+                {
+                    Points = System.Windows.Media.PointCollection.Parse("5,0 10,5 6,9 6,14 4,14 4,9 0,5"),
+                    Fill = System.Windows.Media.Brushes.MediumPurple
+                });
+            var marker = (System.Windows.Shapes.Polygon)VideoKeyframeMarkers.Children[i];
+            var keyframe = Editor.CorrectionKeyframes[i];
+            marker.Tag = keyframe;
+            marker.Opacity = keyframe.Seconds < Editor.VideoMinimum || keyframe.Seconds > Editor.VideoMaximum ? 0.4 : 1;
+            System.Windows.Automation.AutomationProperties.SetName(marker, $"Correction keyframe at {keyframe.Seconds:0.000} s");
+            double fraction = Editor.VideoSourceMaximum > 0 ? Math.Clamp(keyframe.Seconds / Editor.VideoSourceMaximum, 0, 1) : 0;
+            if (track.IsDirectionReversed)
+                fraction = 1 - fraction;
+            double x = track.TranslatePoint(new Point(halfThumb + fraction * width, 0), VideoKeyframeMarkers).X;
+            Canvas.SetLeft(marker, x - 5);
+            Canvas.SetTop(marker, center - 12);
+        }
+    }
 
     private void UpdateVideoTrimMarkers()
     {

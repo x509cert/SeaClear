@@ -363,6 +363,7 @@ internal static partial class Program
                         }
                     }));
                 }
+                ((Border)window.FindName("PreviewSurface")).Focus();
                 Choose(window, null, VideoVerificationMode.MetadataOnly);
                 var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), Environment.TickCount, Key.Enter)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };

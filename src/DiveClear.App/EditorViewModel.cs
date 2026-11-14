@@ -16,6 +16,10 @@ public enum ReviewAction { Delete, KeepAsIs, KeepCorrected }
 public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 {
     private CorrectionSettings settings = CorrectionSettings.Neutral;
+    private CorrectionSettings loadedCorrection = CorrectionSettings.Neutral;
+    private readonly ObservableCollection<CorrectionKeyframe> correctionKeyframes = [];
+    private CorrectionTimeline? correctionTimeline;
+    private bool updatingCorrectionKeyframes;
     private PhotoFrame? original;
     private int sourcePixelWidth;
     private int sourcePixelHeight;
@@ -79,11 +83,18 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private int selectedMediaIndex = -1;
     private string status = "Open a photo or video to begin. Your original stays untouched.";
 
-    public EditorViewModel(Func<string, Task>? recycleFile = null) => this.recycleFile = recycleFile ?? RecycleBinService.MoveAsync;
+    public EditorViewModel(Func<string, Task>? recycleFile = null)
+    {
+        this.recycleFile = recycleFile ?? RecycleBinService.MoveAsync;
+        CorrectionKeyframes = new(correctionKeyframes);
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? AutoRgbApplied;
     public ObservableCollection<MediaItem> MediaItems { get; } = [];
+    public ReadOnlyObservableCollection<CorrectionKeyframe> CorrectionKeyframes { get; }
+    public bool CanSetCorrectionKeyframe => CanEdit && IsVideo && !IsPlaying && !IsSeeking;
+    public bool CanRemoveCorrectionKeyframe => CanSetCorrectionKeyframe && KeyframeAtCurrentPosition() >= 0;
     public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos); }
     public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
     internal bool IsRefreshingMediaItems { get; private set; }
@@ -243,9 +254,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool IsVideo => video is not null;
     public bool CanScrub => IsVideo && !IsBusy;
     public bool CanPlay => CanScrub;
-    public bool IsPlaying { get => playing; private set { playing = value; Notify(); Notify(nameof(PlaybackLabel)); Notify(nameof(CanExport)); } }
+    public bool IsPlaying { get => playing; private set { playing = value; Notify(); Notify(nameof(PlaybackLabel)); Notify(nameof(CanExport)); NotifyKeyframeControls(); } }
     public string PlaybackLabel => IsPlaying ? "Stop" : "Play";
-    public bool IsSeeking { get => seeking; private set { seeking = value; Notify(); Notify(nameof(IsUpdating)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); } }
+    public bool IsSeeking { get => seeking; private set { seeking = value; Notify(); Notify(nameof(IsUpdating)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); NotifyKeyframeControls(); } }
     public bool IsExporting { get => exporting; private set { exporting = value; Notify(); } }
     public bool IsUpdating => IsRendering || IsSeeking;
     public double VideoDuration => video?.EditedDurationSeconds ?? 0;
@@ -317,9 +328,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 return;
             imageChange = value;
             Notify();
+            Notify(nameof(HasMissingRed));
         }
     }
-    public bool IsBusy { get => busy; private set { busy = value; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); } }
+    public bool HasMissingRed => ImageChange.Red.Original <= 1
+        && Math.Max(ImageChange.Green.Original, ImageChange.Blue.Original) >= 10;
+    public bool IsBusy { get => busy; private set { busy = value; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); NotifyKeyframeControls(); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
     public bool ShowOriginal { get => showOriginal; set { showOriginal = value; Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
@@ -338,6 +352,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public string DepthLabel => $"{Depth:F1} {(feet ? "ft" : "m")}  /  {(feet ? settings.DepthMeters : DepthUnits.ToFeet(settings.DepthMeters)):F1} {(feet ? "m" : "ft")}";
     public int WaterIndex { get => (int)settings.Water; set => Update(settings with { Water = (WaterType)value }); }
     public double Strength { get => settings.Strength * 100; set => Update(settings with { Strength = value / 100 }); }
+    public double RedReconstruction { get => settings.RedReconstruction * 100; set => Update(settings with { RedReconstruction = value / 100 }); }
     public double Distance { get => settings.DistanceMeters; set => Update(settings with { DistanceMeters = value }); }
     public string DistanceLabel => $"Subject distance ({(feet ? "ft" : "m")})";
     public string DistanceValueText => $"{(feet ? DepthUnits.ToFeet(settings.DistanceMeters) : settings.DistanceMeters):0.#}";
@@ -564,6 +579,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             if (disposed)
                 return false;
             settings = loaded.Settings;
+            loadedCorrection = loaded.Settings;
+            ClearCorrectionKeyframes();
             original = loaded.Frame;
             sourcePixelWidth = loaded.SourceWidth;
             sourcePixelHeight = loaded.SourceHeight;
@@ -648,7 +665,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
-        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution);
+        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution)
+        {
+            Corrections = correctionTimeline
+        };
         var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
         IsBusy = true;
@@ -836,7 +856,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
-        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution);
+        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution)
+        {
+            Corrections = correctionTimeline
+        };
         int index = selectedMediaIndex;
         string? savedPath = existingExport;
         string? movedPath = null;
@@ -965,6 +988,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 
     private void ClearMedia()
     {
+        ClearCorrectionKeyframes();
+        loadedCorrection = CorrectionSettings.Neutral;
         original = null;
         ImageChange = RgbImageChange.Empty;
         originalBitmap = correctedBitmap = null;
@@ -1070,7 +1095,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     dispatch += PlaybackDiagnostics.Milliseconds(delayReady, Stopwatch.GetTimestamp());
                     timerOverrun = Math.Max(0, PlaybackDiagnostics.Milliseconds(delayStarted, delayReady) - delay * 1000);
                 }
-                var snapshot = settings;
+                var timelineSnapshot = correctionTimeline;
+                var snapshot = timelineSnapshot?.Evaluate(position, settings) ?? settings;
                 bool sampleHistogram = IsHistogramActive
                     && (lastHistogram == 0 || Stopwatch.GetElapsedTime(lastHistogram).TotalMilliseconds >= 100);
                 bool sampleOriginal = sampleHistogram && ShowOriginal;
@@ -1089,6 +1115,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 dispatch += PlaybackDiagnostics.Milliseconds(result.FinishedAt, Stopwatch.GetTimestamp());
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
+                if (timelineSnapshot is not null && ReferenceEquals(timelineSnapshot, correctionTimeline))
+                    ApplyCorrectionTimeline(position);
                 original = frame;
                 retainedPixels = frame.Pixels;
                 long originalUploadStarted = Stopwatch.GetTimestamp();
@@ -1202,11 +1230,115 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 
     public void Reset()
     {
+        ClearCorrectionKeyframes();
         settings = CorrectionSettings.Neutral;
         rotationDegrees = 0;
         RestoreVideoCuts();
         Notify(string.Empty);
         QueuePreview();
+    }
+
+    public void RestoreLoadedCorrection()
+    {
+        if (!CanEdit || disposed)
+            return;
+        PausePlayback();
+        ClearCorrectionKeyframes();
+        settings = loadedCorrection;
+        Notify(string.Empty);
+        QueuePreview();
+        Status = "Restored the correction applied when this asset loaded. Correction keyframes cleared; trims and rotation unchanged.";
+    }
+
+    public void SetCorrectionKeyframe()
+    {
+        if (!CanSetCorrectionKeyframe || disposed)
+            return;
+        double seconds = Math.Round(framePosition * video!.FrameRate, MidpointRounding.AwayFromZero) / video.FrameRate;
+        if (correctionKeyframes.Count == 0 && seconds > 0)
+            correctionKeyframes.Add(new(0, loadedCorrection));
+        int index = KeyframeAtCurrentPosition();
+        var keyframe = new CorrectionKeyframe(seconds, settings);
+        if (index >= 0)
+        {
+            updatingCorrectionKeyframes = true;
+            try { correctionKeyframes[index] = keyframe; }
+            finally { updatingCorrectionKeyframes = false; }
+        }
+        else
+        {
+            int insertion = 0;
+            while (insertion < correctionKeyframes.Count && correctionKeyframes[insertion].Seconds < seconds)
+                insertion++;
+            correctionKeyframes.Insert(insertion, keyframe);
+        }
+        RebuildCorrectionTimeline();
+        Status = $"Correction keyframe set at {seconds:0.000} s. Corrections blend between keyframes; pause, adjust, and set another.";
+    }
+
+    public void RemoveCorrectionKeyframe()
+    {
+        if (!CanRemoveCorrectionKeyframe || disposed)
+            return;
+        correctionKeyframes.RemoveAt(KeyframeAtCurrentPosition());
+        RebuildCorrectionTimeline();
+        ApplyCorrectionTimeline(framePosition);
+        QueuePreview();
+    }
+
+    public void GoToCorrectionKeyframe(CorrectionKeyframe keyframe)
+    {
+        if (!CanScrub || updatingCorrectionKeyframes || !correctionKeyframes.Contains(keyframe) || disposed)
+            return;
+        PausePlayback();
+        if (keyframe.Seconds < VideoMinimum || keyframe.Seconds > VideoMaximum)
+        {
+            Status = "This keyframe is outside the edited range. Restore the full video range to edit it.";
+            return;
+        }
+        ApplyCorrectionTimeline(keyframe.Seconds);
+        VideoPosition = keyframe.Seconds;
+        if (Math.Abs(framePosition - keyframe.Seconds) < 0.000001)
+            QueuePreview();
+    }
+
+    private int KeyframeAtCurrentPosition()
+    {
+        for (int i = 0; i < correctionKeyframes.Count; i++)
+            if (Math.Abs(correctionKeyframes[i].Seconds - framePosition) < VideoFrameStep / 2)
+                return i;
+        return -1;
+    }
+
+    private void RebuildCorrectionTimeline()
+    {
+        correctionTimeline = correctionKeyframes.Count == 0 ? null : new(correctionKeyframes);
+        NotifyKeyframeControls();
+    }
+
+    private void ClearCorrectionKeyframes()
+    {
+        correctionKeyframes.Clear();
+        correctionTimeline = null;
+        NotifyKeyframeControls();
+    }
+
+    private void ApplyCorrectionTimeline(double seconds)
+    {
+        if (correctionTimeline is null)
+            return;
+        var evaluated = correctionTimeline.Evaluate(seconds, settings);
+        if (settings != evaluated)
+        {
+            settings = evaluated;
+            Notify(string.Empty);
+        }
+    }
+
+    private void NotifyKeyframeControls()
+    {
+        Notify(nameof(CanSetCorrectionKeyframe));
+        Notify(nameof(CanRemoveCorrectionKeyframe));
     }
 
     internal double SnapVideoCutPosition(double seconds)
@@ -1433,6 +1565,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 await Task.Delay(50, cancellation.Token);
                 seekPending = false;
                 double position = videoPosition;
+                ApplyCorrectionTimeline(position);
                 var snapshot = settings;
                 byte[] pixels = ReferenceEquals(original?.Pixels, first) ? second : first;
                 bool needOriginalHistogram = IsHistogramActive && ShowOriginal;

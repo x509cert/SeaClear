@@ -8,6 +8,7 @@ public sealed record CorrectionSettings
     public double DistanceMeters { get; init; } = 2;
     public WaterType Water { get; init; }
     public double Strength { get; init; } = 0.75;
+    public double RedReconstruction { get; init; }
     public double ArtificialLight { get; init; }
     public double Warmth { get; init; }
     public double Tint { get; init; }
@@ -36,6 +37,7 @@ public sealed record CorrectionSettings
         Check(DepthMeters, 0, 60, nameof(DepthMeters));
         Check(DistanceMeters, 0, 15, nameof(DistanceMeters));
         Check(Strength, 0, 1, nameof(Strength));
+        Check(RedReconstruction, 0, 1, nameof(RedReconstruction));
         Check(ArtificialLight, 0, 1, nameof(ArtificialLight));
         Check(Warmth, -1, 1, nameof(Warmth));
         Check(Tint, -1, 1, nameof(Tint));

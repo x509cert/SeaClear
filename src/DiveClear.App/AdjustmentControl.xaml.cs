@@ -164,4 +164,10 @@ public partial class AdjustmentControl : UserControl
         NumericValue.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
         return valid;
     }
+
+    internal void CancelNumericEdit()
+    {
+        numericEdited = false;
+        NumericValue.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+    }
 }

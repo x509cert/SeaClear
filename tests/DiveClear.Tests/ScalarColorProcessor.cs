@@ -20,6 +20,9 @@ internal static class ScalarColorProcessor
         var result = new byte[source.Length];
         double path = settings.DepthMeters * (1 - settings.ArtificialLight) + settings.DistanceMeters;
         double amount = settings.Strength * (1 - Math.Exp(-path / 18));
+        double reconstruction = settings.RedReconstruction * (1 - Math.Exp(-path /
+            (settings.Water == WaterType.Green ? 12 : 18))) * (1 - settings.ArtificialLight);
+        double greenWeight = settings.Water == WaterType.Green ? 0.3 : 0.7;
         double redGain = Math.Exp(amount * 1.45 + settings.Warmth * 0.35 + settings.Tint * 0.12);
         double greenGain = Math.Exp(amount * (settings.Water == WaterType.Green ? -0.16 : 0.16) - settings.Tint * 0.24);
         double blueGain = Math.Exp(-amount * (settings.Water == WaterType.Green ? 0.02 : 0.13) - settings.Warmth * 0.35);
@@ -37,6 +40,11 @@ internal static class ScalarColorProcessor
                 double r = Linear[source[i + 2]];
                 double g = Linear[source[i + 1]];
                 double b = Linear[source[i]];
+                if (reconstruction > 0)
+                {
+                    double estimate = g * greenWeight + b * (1 - greenWeight);
+                    r += Math.Max(0, estimate - r) * reconstruction;
+                }
                 double originalLuma = Luma(r, g, b);
                 r *= redGain;
                 g *= greenGain;

@@ -1,3 +1,5 @@
+using DiveClear.Core;
+
 namespace DiveClear.App;
 
 public enum VideoVerificationMode { Full, Quick, MetadataOnly }
@@ -11,6 +13,7 @@ public sealed record VideoExportOptions
     public VideoVerificationMode Verification { get; init; }
     public VideoExportFormat Format { get; init; }
     public VideoExportResolution Resolution { get; init; }
+    public CorrectionTimeline? Corrections { get; init; }
 
     public VideoExportOptions(bool UseDirectX = true, bool UseHardwareEncoding = true,
         VideoVerificationMode? Verification = null, VideoExportFormat Format = VideoExportFormat.H264,

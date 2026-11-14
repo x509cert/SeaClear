@@ -558,7 +558,8 @@ public static partial class VideoService
                 await encodingPipe.ConnectAsync(encoder, encodeErrors, encoder: true, token);
                 byte[] pixels = new byte[checked(video.Width * video.Height * 4)];
                 byte[] corrected = GC.AllocateUninitializedArray<byte>(pixels.Length);
-                using var processor = new ExportFrameProcessor(video.Width, video.Height, settings, options.UseDirectX);
+                using var processor = new ExportFrameProcessor(video.Width, video.Height, settings,
+                    options.UseDirectX && options.Corrections is null);
                 var expected = lossless && options.Verification == VideoVerificationMode.Full ? new Crc64() : null;
                 var sampleIndices = lossless && options.Verification == VideoVerificationMode.Quick
                     ? QuickFrameIndices(Math.Max(1, (long)Math.Ceiling(video.EditedDurationSeconds * video.FrameRate))) : null;
@@ -568,17 +569,22 @@ public static partial class VideoService
                 string backend = "";
                 while (await ReadPixelsAsync(decodedPipe.Stream, pixels, token))
                 {
-                    processor.ProcessInto(pixels, corrected, token);
-                    if (reportedBackend != processor.Backend)
+                    if (options.Corrections is null)
+                        processor.ProcessInto(pixels, corrected, token);
+                    else
+                        ColorProcessor.ProcessInto(pixels, corrected, video.Width, video.Height,
+                            options.Corrections.Evaluate(video.TrimStartSeconds + frames / video.FrameRate, settings), token);
+                    string correctionBackend = options.Corrections is null ? processor.Backend : "SW (CPU; correction keyframes)";
+                    if (reportedBackend != correctionBackend)
                     {
-                        reportedBackend = processor.Backend;
+                        reportedBackend = correctionBackend;
                         string encoderName = options.Format switch
                         {
                             VideoExportFormat.H264 => hardware ? "NVIDIA NVENC H.264" : "software libx264",
                             VideoExportFormat.Hevc => hardware ? "NVIDIA NVENC HEVC" : "software libx265",
                             _ => hardware ? "NVIDIA NVENC" : "software libx264rgb"
                         };
-                        backend = $"Correction: {processor.Backend}; encoding: {(hardware ? "HW" : "SW")} ({encoderName})";
+                        backend = $"Correction: {correctionBackend}; encoding: {(hardware ? "HW" : "SW")} ({encoderName})";
                         if (processor.VerificationIssue is { } issue)
                             statusProgress?.Report(new(VideoExportPhase.Rendering, Backend: backend, VerificationIssue: issue));
                         stage?.Report($"{backend}; {(lossless ? "lossless RGB + lossless PCM audio" : "high-quality compressed video + AAC audio")}.");

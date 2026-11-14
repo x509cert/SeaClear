@@ -74,7 +74,11 @@ internal static partial class Program
                     && Equals(save.Background, keep.Background) && Equals(save.Foreground, keep.Foreground),
                     "Save edited did not use the same colors as its neighboring review buttons.");
                 var header = ((Grid)window.Content).Children.OfType<Border>().Single(border => Grid.GetRow(border) == 0);
-                Check(!FindVisuals<Button>(header).Any(), "Action buttons remained in the top header.");
+                var openFolder = FindVisuals<Button>(header).Single();
+                Check(openFolder == window.FindName("OpenFolderButton") && openFolder.IsVisible && openFolder.IsEnabled
+                    && openFolder.TranslatePoint(new Point(), header).X > header.ActualWidth / 2
+                    && openFolder.TranslatePoint(new Point(openFolder.ActualWidth, openFolder.ActualHeight), header).X <= header.ActualWidth,
+                    "The Open folder button was missing from the top right or other header actions returned.");
                 Check(((Button)window.FindName("CancelExportButton")).Visibility == Visibility.Collapsed,
                     "Cancel export was shown while no export was running.");
                 ChooseExportName(window, cancel: true, inspect: dialog =>
@@ -250,6 +254,7 @@ internal static partial class Program
             {
                 var editor = window.Editor;
                 var cancel = (Button)window.FindName("CancelExportButton");
+                var openFolder = (Button)window.FindName("OpenFolderButton");
                 var review = (WrapPanel)window.FindName("ReviewControls");
                 foreach (string source in new[] { photo, video })
                 {
@@ -263,14 +268,14 @@ internal static partial class Program
                         if (versioned)
                             ChooseExportName(window, archive: true);
                         Task exporting = versioned ? window.ExportWithCompletionAsync(output) : editor.ExportAsync(output);
-                        Check(editor.IsExporting && cancel.Visibility == Visibility.Visible && cancel.IsEnabled
+                        Check(editor.IsExporting && cancel.Visibility == Visibility.Visible && cancel.IsEnabled && !openFolder.IsEnabled
                             && review.Children.Contains(cancel)
                             && review.Children.OfType<Button>().Where(button => button != cancel).All(button => !button.IsEnabled),
                             $"Cancel export state was incorrect (video={editor.IsVideo}, versioned={versioned}, exporting={editor.IsExporting}, "
                             + $"visibility={cancel.Visibility}, enabled={cancel.IsEnabled}, reviews={string.Join(",", review.Children.OfType<Button>().Select(button => $"{button.Content}:{button.IsEnabled}"))}).");
                         cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         await exporting;
-                        Check(!editor.IsExporting && cancel.Visibility == Visibility.Collapsed
+                        Check(!editor.IsExporting && cancel.Visibility == Visibility.Collapsed && openFolder.IsEnabled
                             && editor.Status.Contains("export canceled") && File.Exists(source) && !File.Exists(output)
                             && !window.OwnedWindows.OfType<ExportNameWindow>().Any(),
                             "The cancel button did not cancel safely or hide after the export finished.");

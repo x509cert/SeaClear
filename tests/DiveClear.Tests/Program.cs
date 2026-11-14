@@ -77,6 +77,19 @@ internal static partial class Program
                     await RunLinkedRgbTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--correction-keyframes-only"))
+                {
+                    await RunCorrectionKeyframeTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--red-reconstruction-only"))
+                {
+                    RunRedReconstructionCoreTests();
+                    RunExportFrameTests();
+                    await RunRedReconstructionEditorTests();
+                    await RunCorrectionKeyframeTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--verification-modes-only"))
                 {
                     await RunVerificationModeTests();
@@ -141,6 +154,7 @@ internal static partial class Program
                 if (Environment.GetCommandLineArgs().Contains("--core-only"))
                     Console.WriteLine($"CPU: {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}; SIMD128: {System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated}; AVX2: {System.Runtime.Intrinsics.X86.Avx2.IsSupported}");
                 RunCoreTests();
+                RunRedReconstructionCoreTests();
                 if (Environment.GetCommandLineArgs().Contains("--core-only"))
                     return;
                 RunBufferReuseTests();
@@ -159,6 +173,8 @@ internal static partial class Program
                 await RunPanelTests();
                 await RunEditorTests();
                 await RunLinkedRgbTests();
+                await RunRedReconstructionEditorTests();
+                await RunCorrectionKeyframeTests();
                 await RunPixelInspectorTests();
                 await RunPhotoHoverTests();
                 await RunFolderTests();
@@ -649,6 +665,22 @@ internal static partial class Program
             Check(ColorProcessor.Process(pixels, 256, 1, ColorProcessor.AutoFitRgb(pixels, 256, 1, fitted)).SequenceEqual(output),
                 "Repeating a shadow-protected fit drifted the image.");
         });
+        Test("Auto RGB preserves cyan underwater footage when nearly all red samples are black", () =>
+        {
+            byte[] pixels = Enumerable.Range(0, 4096).SelectMany(i => new byte[]
+            {
+                (byte)(110 + i % 111), (byte)(90 + i % 101), (byte)(i == 4095 ? 20 : 0), 255
+            }).ToArray();
+            byte[] original = (byte[])pixels.Clone();
+            var fitted = ColorProcessor.AutoFitRgb(pixels, 64, 64, CorrectionSettings.Neutral);
+            byte[] output = ColorProcessor.Process(pixels, 64, 64, fitted);
+            Check(fitted.RedGain == 2 && output[0] > 110 && output[1] > 90
+                && Enumerable.Range(0, 4096).Average(i => (output[i * 4] + output[i * 4 + 1]) / 2.0) > 100,
+                "A nearly absent red channel collapsed the populated green and blue channels to black.");
+            Check(Enumerable.Range(0, 4096).All(i => output[i * 4] <= 242 && output[i * 4 + 1] <= 242
+                && output[i * 4 + 2] <= 242 && output[i * 4 + 3] == 255) && pixels.SequenceEqual(original),
+                "Underwater fitting clipped highlights or changed the original.");
+        });
         Test("Auto RGB does not pull positive shadows down to black or include transparent shadow extrema", () =>
         {
             byte[] visible = Enumerable.Range(80, 141).SelectMany(i => new byte[] { (byte)i, (byte)i, (byte)i, 255 }).ToArray();
@@ -829,6 +861,7 @@ internal static partial class Program
                     DistanceMeters = random.NextDouble() * 15,
                     Water = (WaterType)(i % 2),
                     Strength = random.NextDouble(),
+                    RedReconstruction = random.NextDouble(),
                     ArtificialLight = random.NextDouble(),
                     Warmth = random.NextDouble() * 2 - 1,
                     Tint = random.NextDouble() * 2 - 1,
@@ -2316,7 +2349,7 @@ internal static partial class Program
             {
                 listener.Flush();
                 Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
-                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 17,
+                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 18,
                     "Not all interactive adjustment and timeline sliders were rendered.");
             });
             Test("RGB chart renders all three channels and handles an empty histogram", () =>
@@ -2496,7 +2529,7 @@ internal static partial class Program
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "DepthSlider");
                 Check(depth.ActualHeight <= 22 && depth.ActualWidth >= 80,
                     "Depth did not use a usable compact slider.");
-                foreach (var combo in FindVisuals<ComboBox>(window))
+                foreach (var combo in FindVisuals<ComboBox>(window).Where(control => control.SelectedItem is not null))
                 {
                     var label = FindVisuals<TextBlock>(combo).First(block => !string.IsNullOrEmpty(block.Text));
                     Check(label.Foreground is SolidColorBrush brush && brush.Color.R < 100,

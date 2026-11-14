@@ -21,6 +21,10 @@
         </Grid.RowDefinitions>
         <Border Background="#14212A" BorderBrush="#293C48" BorderThickness="0,0,0,1">
             <Grid Margin="26,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Image Source="Assets/SeaClear.png" Width="42" Height="42" Margin="0,0,13,0"
                            RenderOptions.BitmapScalingMode="HighQuality"
@@ -30,6 +34,10 @@
                         <TextBlock Text="OPTIMIZED UNDERWATER PHOTO AND VIDEO WORKFLOW." FontSize="9" Foreground="#9EB2BE"/>
                     </StackPanel>
                 </StackPanel>
+                <Button x:Name="OpenFolderButton" Grid.Column="1" Content="Open folder" Click="OpenFolder_Click"
+                        HorizontalAlignment="Right" VerticalAlignment="Center" IsEnabled="{Binding CanOpen}"
+                        ToolTip="Open a folder of photos and videos (Ctrl+Shift+O)"
+                        AutomationProperties.Name="Open folder" AutomationProperties.AutomationId="OpenFolder"/>
             </Grid>
         </Border>
         <Grid Grid.Row="1">
@@ -133,6 +141,26 @@
                         <TextBlock x:Name="LoadedWorkingFolder" Text="{Binding WorkingFolder}" FontSize="12"
                                    Foreground="#9EB2BE" TextWrapping="Wrap" ToolTip="{Binding WorkingFolder}"
                                    AutomationProperties.AutomationId="LoadedWorkingFolder"/>
+                        <Border x:Name="MissingRedNotice" Margin="0,6,0,0" Padding="8,6" Background="#332C2436"
+                                BorderBrush="#C0A7FF" BorderThickness="1" CornerRadius="4"
+                                Visibility="{Binding HasMissingRed, Converter={StaticResource BoolVisibility}}"
+                                AutomationProperties.AutomationId="MissingRedNotice"
+                                ToolTip="The displayed source averages at most 1/255 red, while green or blue averages at least 10/255. Fully transparent pixels are ignored.">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid x:Name="MissingRedIcon" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Top"
+                                      AutomationProperties.Name="Warning" AutomationProperties.AutomationId="MissingRedIcon">
+                                    <Ellipse Stroke="#FF4D5A" StrokeThickness="1.5"/>
+                                    <Path Stroke="#FF4D5A" StrokeThickness="2" Data="M 9,4 L 9,10 M 9,12 L 9,14"/>
+                                </Grid>
+                                <TextBlock x:Name="MissingRedMessage" Grid.Column="1"
+                                           Text="The source has almost no red. Consider using the Estimated Red option in the Adjustments menu"
+                                           TextWrapping="Wrap" Foreground="#E5D8FF" FontSize="11"/>
+                            </Grid>
+                        </Border>
                     </StackPanel>
                 </DockPanel>
                 <Border x:Name="PreviewSurface" Grid.Row="1" Background="#091219" BorderBrush="#243641"
@@ -278,7 +306,7 @@
                                 IsEnabled="{Binding CanScrub}" AutomationProperties.Name="Video position"
                                 AutomationProperties.AutomationId="VideoTimeline"
                                 ContextMenuOpening="VideoTimeline_ContextMenuOpening"
-                                ToolTip="Full source timeline. Turquoise is playable; red cross-hatching marks cut sections. Click outside the clip to play from its start. Right-click to cut the edited video only; the original is never changed.">
+                                ToolTip="Full source timeline. Purple diamonds mark correction keyframes; dimmed diamonds are outside the edited clip. Turquoise is playable; red cross-hatching marks cut sections. Click outside the clip to play from its start. Right-click to cut the edited video only; the original is never changed.">
                             <Slider.Resources>
                                 <DrawingBrush x:Key="VideoCutHatchBrush" TileMode="Tile" Viewport="0,0,8,8" ViewportUnits="Absolute"
                                               Viewbox="0,0,8,8" ViewboxUnits="Absolute">
@@ -370,10 +398,33 @@
                             <Line x:Name="VideoTrimStartMarker" Y1="1.5" Y2="15.5" Stroke="#F6C761" StrokeThickness="1.5"/>
                             <Line x:Name="VideoTrimEndMarker" Y1="1.5" Y2="15.5" Stroke="#F6C761" StrokeThickness="1.5"/>
                         </Canvas>
+                        <Canvas x:Name="VideoKeyframeMarkers" IsHitTestVisible="False"
+                                AutomationProperties.Name="Correction keyframes"
+                                AutomationProperties.AutomationId="VideoKeyframeMarkers"/>
                     </Grid>
                     <TextBlock Text="{Binding VideoTrimLabel}" Foreground="#4DDCC3" FontSize="11" Margin="0,3,0,0"
                                Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}"
                                AutomationProperties.AutomationId="VideoTrimRange"/>
+                    <WrapPanel HorizontalAlignment="Center" Margin="0,5,0,0">
+                        <Button x:Name="SetCorrectionKeyframe" Content="Set keyframe" Click="SetCorrectionKeyframe_Click"
+                                IsEnabled="{Binding CanSetCorrectionKeyframe}" Margin="3,0"
+                                AutomationProperties.AutomationId="SetCorrectionKeyframe"
+                                ToolTip="Pause, adjust color or use Auto RGB, then set or update a keyframe at the displayed frame. Corrections blend smoothly between keyframes."/>
+                        <ComboBox x:Name="CorrectionKeyframeChoice" ItemsSource="{Binding CorrectionKeyframes}"
+                                  SelectionChanged="CorrectionKeyframeChoice_SelectionChanged"
+                                  DropDownOpened="CorrectionKeyframeChoice_DropDownOpened" MinWidth="120" Margin="3,0"
+                                  IsEnabled="{Binding CanScrub}" AutomationProperties.AutomationId="CorrectionKeyframeChoice"
+                                  ToolTip="Jump to a correction keyframe (source time in seconds). Keyframes remain at source times when trimming.">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Seconds, StringFormat={}{0:0.000} s}"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button x:Name="RemoveCorrectionKeyframe" Content="Remove keyframe" Click="RemoveCorrectionKeyframe_Click" Margin="3,0"
+                                IsEnabled="{Binding CanRemoveCorrectionKeyframe}" AutomationProperties.AutomationId="RemoveCorrectionKeyframe"
+                                ToolTip="Remove the keyframe at the displayed frame. Ctrl+Z restores the loaded correction and clears all keyframes."/>
+                    </WrapPanel>
                     <WrapPanel x:Name="VideoTransportControls" HorizontalAlignment="Center" Margin="0,8,0,0"
                                IsEnabled="{Binding CanPlay}" AutomationProperties.AutomationId="VideoTransportControls">
                         <WrapPanel.Resources>
@@ -484,7 +535,8 @@
                     <DockPanel DockPanel.Dock="Top" Margin="22,22,22,6">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <Button Content="Reset" Padding="8,5" FontSize="11" Margin="0,0,4,0"
-                                    Click="Reset_Click" IsEnabled="{Binding CanEdit}" ToolTip="Restore the starting correction"/>
+                                    Click="Reset_Click" IsEnabled="{Binding CanEdit}"
+                                    ToolTip="Reset to neutral and restore rotation/full video range. Ctrl+Z instead restores the correction applied when the asset loaded."/>
                             <Button x:Name="FloatAdjustmentsButton" Content="Float" Padding="8,5" FontSize="11" Margin="0,0,4,0"
                                     Click="FloatAdjustments_Click" ToolTip="Move adjustments into a separate window"
                                     AutomationProperties.AutomationId="FloatAdjustments"/>
@@ -654,6 +706,12 @@
                                     ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance."/>
                                 <local:AdjustmentControl Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
                                     ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation."/>
+                                <TextBlock Text="ESTIMATED RED" Style="{StaticResource SectionTitle}"/>
+                                <local:AdjustmentControl Label="Red reconstruction (%)" CompactLabel="Red estimate (%)" IsCompact="True" CompactLabelWidth="124"
+                                    Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
+                                    ToolTip="0% is off. Estimate missing red from green/blue detail using Depth, Water type, subject distance and Dive light. Stronger at depth; reduced by artificial light. Only fills red deficits. Estimated color, not recovered original color."/>
+                                <TextBlock Text="Optional estimated color, not recovered detail. Set depth and water type, then increase strength by eye. Use keyframes when depth or lighting changes."
+                                           FontSize="10" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,3,0,6"/>
                             </StackPanel>
                             <TextBlock Text="COLOR BALANCE" Style="{StaticResource SectionTitle}"/>
                             <local:AdjustmentControl Label="Warmth" CompactLabel="Warmth" IsCompact="True" CompactLabelWidth="124" Value="{Binding Warmth}" Minimum="-100"

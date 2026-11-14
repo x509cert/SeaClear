@@ -44,6 +44,11 @@ void main(uint3 id : SV_DispatchThreadID)
     precise double r = C[(pixel >> 16) & 255];
     precise double g = C[(pixel >> 8) & 255];
     precise double b = C[pixel & 255];
+    if (C[534] > double(0))
+    {
+        precise double estimate = g * C[535] + b * (double(1) - C[535]);
+        r += max(double(0), estimate - r) * C[534];
+    }
     precise double original = Luma(r, g, b);
     r *= C[511];
     g *= C[512];

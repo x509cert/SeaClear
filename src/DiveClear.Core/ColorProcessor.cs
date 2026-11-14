@@ -120,7 +120,8 @@ public static class ColorProcessor
 
         static double LimitTarget(double target, double minimum, double maximum, double highlight, double floor, double ceiling)
         {
-            if (maximum <= 0)
+            // A channel whose peak cannot reach the ceiling at maximum gain cannot limit the other channels.
+            if (maximum <= 0 || maximum * 2 + floor < ceiling)
                 return target;
             double limit = ceiling * (highlight / maximum);
             if (minimum * (ceiling / maximum) < floor && maximum > minimum)
@@ -149,6 +150,7 @@ public static class ColorProcessor
 
     internal static bool IsNeutral(CorrectionSettings settings)
         => settings.Strength == 0 && settings.Warmth == 0 && settings.Tint == 0 && settings.Exposure == 0
+            && settings.RedReconstruction == 0
             && settings.Contrast == 0 && settings.Saturation == 0 && settings.Dehaze == 0
             && settings.RedGain == 1 && settings.GreenGain == 1 && settings.BlueGain == 1
             && settings.RedLuminosity == 0 && settings.GreenLuminosity == 0 && settings.BlueLuminosity == 0
@@ -203,6 +205,7 @@ public static class ColorProcessor
         private readonly double redGain, greenGain, blueGain, exposure, contrast, saturation, haze;
         private readonly double redChannel, greenChannel, blueChannel;
         private readonly double redLuminosity, greenLuminosity, blueLuminosity;
+        private readonly double redReconstruction, reconstructionGreenWeight;
         private readonly bool protectHighlights;
 
         internal Transform(CorrectionSettings settings)
@@ -210,6 +213,9 @@ public static class ColorProcessor
             // Bounded artistic compensation, not an inverse optical model.
             double path = settings.DepthMeters * (1 - settings.ArtificialLight) + settings.DistanceMeters;
             double amount = settings.Strength * (1 - Math.Exp(-path / 18));
+            redReconstruction = settings.RedReconstruction * (1 - Math.Exp(-path /
+                (settings.Water == WaterType.Green ? 12 : 18))) * (1 - settings.ArtificialLight);
+            reconstructionGreenWeight = settings.Water == WaterType.Green ? 0.3 : 0.7;
             redGain = Math.Exp(amount * 1.45 + settings.Warmth * 0.35 + settings.Tint * 0.12);
             greenGain = Math.Exp(amount * (settings.Water == WaterType.Green ? -0.16 : 0.16) - settings.Tint * 0.24);
             blueGain = Math.Exp(-amount * (settings.Water == WaterType.Green ? 0.02 : 0.13) - settings.Warmth * 0.35);
@@ -233,7 +239,8 @@ public static class ColorProcessor
             redGain, greenGain, blueGain, exposure, contrast, saturation, haze,
             redChannel, greenChannel, blueChannel, redLuminosity, greenLuminosity, blueLuminosity,
             HighlightKnee, HighlightLimit - HighlightKnee, 0.2126, 0.7152, 0.0722, 0.18,
-            0.07, 0.18, 0.22, protectHighlights ? 1 : 0
+            0.07, 0.18, 0.22, protectHighlights ? 1 : 0,
+            redReconstruction, reconstructionGreenWeight
         ];
 
         internal void ProcessRow(ReadOnlySpan<byte> source, Span<byte> result, CancellationToken token)
@@ -288,6 +295,11 @@ public static class ColorProcessor
             r = Linear[source[2]];
             g = Linear[source[1]];
             b = Linear[source[0]];
+            if (redReconstruction > 0)
+            {
+                double estimate = g * reconstructionGreenWeight + b * (1 - reconstructionGreenWeight);
+                r += Math.Max(0, estimate - r) * redReconstruction;
+            }
             double originalLuma = Luma(r, g, b);
             r *= redGain;
             g *= greenGain;
@@ -314,6 +326,12 @@ public static class ColorProcessor
             var r = Vector128.Create(Linear[source[2]], Linear[source[6]]);
             var g = Vector128.Create(Linear[source[1]], Linear[source[5]]);
             var b = Vector128.Create(Linear[source[0]], Linear[source[4]]);
+            if (redReconstruction > 0)
+            {
+                var estimate = g * Vector128.Create(reconstructionGreenWeight)
+                    + b * Vector128.Create(1 - reconstructionGreenWeight);
+                r += Vector128.Max(Vector128<double>.Zero, estimate - r) * Vector128.Create(redReconstruction);
+            }
             var originalLuma = LumaVector(r, g, b);
             r *= Vector128.Create(redGain);
             g *= Vector128.Create(greenGain);

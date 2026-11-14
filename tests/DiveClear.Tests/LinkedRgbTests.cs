@@ -71,6 +71,7 @@ internal static partial class Program
         DistanceMeters = editor.Distance,
         Water = (WaterType)editor.WaterIndex,
         Strength = editor.Strength / 100,
+        RedReconstruction = editor.RedReconstruction / 100,
         ArtificialLight = editor.ArtificialLight / 100,
         Warmth = editor.Warmth / 100,
         Tint = editor.Tint / 100,
@@ -581,6 +582,64 @@ internal static partial class Program
                 CheckImageChange(editor);
             }
             finally { window.Close(); }
+        });
+        await TestAsync("Folder videos with nearly absent red retain visible corrections during playback, navigation, and export", async () =>
+        {
+            byte[] pixels = Enumerable.Range(0, 4096).SelectMany(i => new byte[]
+            {
+                (byte)(110 + i % 111), (byte)(90 + i % 101), (byte)(i == 4095 ? 20 : 0), 255
+            }).ToArray();
+            string photoSource = Path.Combine(TemporaryDirectory, "cyan-video-source.png");
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(new PhotoFrame(pixels, 64, 64, 96, 96).ToBitmap()));
+            using (var file = File.Create(photoSource))
+                encoder.Save(file);
+            string folder = Path.Combine(TemporaryDirectory, "cyan-video-folder");
+            Directory.CreateDirectory(folder);
+            string first = Path.Combine(folder, "01-cyan.mkv");
+            await RunVideoToolAsync("ffmpeg", ["-v", "error", "-loop", "1", "-i", photoSource,
+                "-t", "1", "-r", "10", "-c:v", "ffv1", first]);
+            string second = Path.Combine(folder, "02-cyan.mkv");
+            File.Copy(first, second);
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                await editor.OpenFolderAsync(folder);
+                await editor.ThumbnailsLoaded;
+                foreach (string source in new[] { first, second })
+                {
+                    await WaitForPlaybackFrame(editor, 0.3);
+                    byte[] visible = ReadPixels(editor.EditedPreview!);
+                    Check(editor.IsPlaying && MeanPopulatedChannels(visible) > 100,
+                        "Opening or advancing folder videos left the edited playback black.");
+                    editor.PausePlayback();
+                    await WaitForPreview(editor);
+                    var settings = EditorSettings(editor);
+                    Check(settings.RedGain == 2
+                        && MeanPopulatedChannels(ReadPixels(editor.EditedPreview!)) > 100,
+                        "Paused folder video retained black Auto RGB settings.");
+                    byte[] original = await File.ReadAllBytesAsync(source);
+                    string output = Path.Combine(TemporaryDirectory, Path.GetFileNameWithoutExtension(source) + "-corrected.mp4");
+                    editor.UseHardwareEncoding = false;
+                    await editor.ExportAsync(output);
+                    var saved = await VideoService.ProbeAsync(output);
+                    var exported = await VideoService.ReadFrameAsync(saved, 0.3, false);
+                    Check(MeanPopulatedChannels(exported.Pixels) > 100, "A visible folder correction exported as black video.");
+                    byte[] after = await File.ReadAllBytesAsync(source);
+                    Check(original.SequenceEqual(after), "Correcting a folder video changed the original.");
+                    if (source == first)
+                    {
+                        editor.Exposure = -3;
+                        await editor.MoveMediaAsync(1);
+                    }
+                }
+            }
+            finally { window.Close(); }
+
+            static double MeanPopulatedChannels(byte[] bytes)
+                => Enumerable.Range(0, bytes.Length / 4).Average(i => (bytes[i * 4] + bytes[i * 4 + 1]) / 2.0);
         });
     }
 }
