@@ -305,8 +305,8 @@ public partial class MainWindow : Window
         // Reserve the right half in single view so the hovered photo never obscures the current one.
         PhotoHoverColumn.Width = split ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         Grid.SetColumn(PhotoHoverCard, split ? 0 : 1);
-        PhotoHoverCard.Margin = Editor.IsVerticalSplit ? new Thickness(PreviewLayout.ActualWidth / 2, 0, 0, 0) : new Thickness(0);
-        double width = Math.Max(1, Math.Min(700, PreviewLayout.ActualWidth * (split && !Editor.IsVerticalSplit ? 0.7 : 0.5) - 24));
+        PhotoHoverCard.Margin = split ? new Thickness(PreviewLayout.ActualWidth / 2, 0, 0, 0) : new Thickness(0);
+        double width = Math.Max(1, Math.Min(700, PreviewLayout.ActualWidth * 0.5 - 24));
         double height = Math.Max(1, PreviewLayout.ActualHeight - 24);
         double scale = Math.Min(width / image.Width, height / image.Height);
         PhotoHoverCard.Width = image.Width * scale;
@@ -350,11 +350,11 @@ public partial class MainWindow : Window
         if (!force && !Editor.IsVideo)
             return true;
         var saved = verificationConfigured ? Editor.VerificationMode : VideoVerificationPreferences.Load(VerificationSettingsPath);
-        var dialog = new VideoVerificationWindow(saved ?? VideoVerificationMode.Quick, Editor.ExportFormat, Editor.ExportResolution) { Owner = this };
+        var dialog = new VideoVerificationWindow(saved, Editor.ExportFormat, Editor.ExportResolution) { Owner = this };
         if (dialog.ShowDialog() != true)
             return false;
-        Editor.VerificationMode = dialog.SelectedMode;
         Editor.ExportFormat = dialog.SelectedFormat;
+        Editor.VerificationMode = dialog.SelectedMode;
         Editor.ExportResolution = dialog.SelectedResolution;
         verificationConfigured = true;
         try { VideoVerificationPreferences.Save(VerificationSettingsPath, dialog.SelectedMode); }
@@ -387,10 +387,6 @@ public partial class MainWindow : Window
             Editor.ResetRgbChannel(property);
     }
     private void CancelExport_Click(object sender, RoutedEventArgs e) => Editor.CancelExport();
-    private void HorizontalSplit_Click(object sender, RoutedEventArgs e)
-    {
-        Editor.Comparison = ComparisonMode.Horizontal;
-    }
     private void VerticalSplit_Click(object sender, RoutedEventArgs e)
     {
         Editor.Comparison = ComparisonMode.Vertical;

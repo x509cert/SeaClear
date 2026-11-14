@@ -1,12 +1,31 @@
 namespace DiveClear.App;
 
-public enum VideoVerificationMode { Full, Quick }
+public enum VideoVerificationMode { Full, Quick, MetadataOnly }
 public enum VideoExportFormat { H264, Hevc, Lossless }
 public enum VideoExportResolution { Original, Uhd4K, FullHd1080, Hd720 }
 
-public sealed record VideoExportOptions(bool UseDirectX = true, bool UseHardwareEncoding = true,
-    VideoVerificationMode Verification = VideoVerificationMode.Full, VideoExportFormat Format = VideoExportFormat.H264,
-    VideoExportResolution Resolution = VideoExportResolution.Original);
+public sealed record VideoExportOptions
+{
+    public bool UseDirectX { get; init; }
+    public bool UseHardwareEncoding { get; init; }
+    public VideoVerificationMode Verification { get; init; }
+    public VideoExportFormat Format { get; init; }
+    public VideoExportResolution Resolution { get; init; }
+
+    public VideoExportOptions(bool UseDirectX = true, bool UseHardwareEncoding = true,
+        VideoVerificationMode? Verification = null, VideoExportFormat Format = VideoExportFormat.H264,
+        VideoExportResolution Resolution = VideoExportResolution.Original)
+    {
+        this.UseDirectX = UseDirectX;
+        this.UseHardwareEncoding = UseHardwareEncoding;
+        this.Verification = Verification ?? DefaultVerification(Format);
+        this.Format = Format;
+        this.Resolution = Resolution;
+    }
+
+    internal static VideoVerificationMode DefaultVerification(VideoExportFormat format)
+        => format == VideoExportFormat.Lossless ? VideoVerificationMode.Quick : VideoVerificationMode.MetadataOnly;
+}
 
 public enum VideoExportPhase { Rendering, Finalizing, Verifying }
 

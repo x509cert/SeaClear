@@ -390,6 +390,8 @@ public static partial class VideoService
         options ??= new();
         if (!Enum.IsDefined(options.Verification) || !Enum.IsDefined(options.Format) || !Enum.IsDefined(options.Resolution))
             throw new ArgumentOutOfRangeException(nameof(options));
+        if (options.Format == VideoExportFormat.Lossless && options.Verification == VideoVerificationMode.MetadataOnly)
+            throw new NotSupportedException("Metadata-only verification is available only for lossy H.264 or HEVC exports.");
         if (rotationDegrees is not (0 or 90 or 180 or 270))
             throw new ArgumentOutOfRangeException(nameof(rotationDegrees));
         video = SizeForExport(video, options.Resolution);
@@ -611,7 +613,9 @@ public static partial class VideoService
                     throw new VideoEncoderException($"Video encoding failed: {error.Trim()}");
                 statusProgress?.Report(new(VideoExportPhase.Verifying, 0, backend));
                 stage?.Report(!lossless
-                    ? $"Verifying compressed output: {options.Verification} structure and decode checks; not pixel/sample-exact..."
+                    ? options.Verification == VideoVerificationMode.MetadataOnly
+                        ? "Checking exported stream metadata only; no video/audio decode checks..."
+                        : $"Verifying compressed output: {options.Verification} structure and decode checks; not pixel/sample-exact..."
                     : options.Verification == VideoVerificationMode.Full
                     ? "Verifying decoded RGB pixels and PCM audio before saving (Full: every pixel and sample)..."
                     : "Quick verification: checking metadata and selected video/audio samples. Unsampled errors can be missed.");
@@ -641,7 +645,9 @@ public static partial class VideoService
                     throw;
                 }
                 stage?.Report(!lossless
-                    ? $"{backend}; high-quality {options.Format} + AAC; {options.Verification} decode checks verified (not pixel/sample-exact)."
+                    ? options.Verification == VideoVerificationMode.MetadataOnly
+                        ? $"{backend}; high-quality {options.Format} + AAC; metadata-only checks passed (video/audio decoding not checked)."
+                        : $"{backend}; high-quality {options.Format} + AAC; {options.Verification} decode checks verified (not pixel/sample-exact)."
                     : options.Verification == VideoVerificationMode.Full
                     ? $"{backend}; lossless RGB/PCM; decoded CRC-64 verified."
                     : $"{backend}; lossless encoding; Quick verification passed (sampled video/audio only, not fully verified).");

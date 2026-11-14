@@ -10,7 +10,7 @@ using DiveClear.Core;
 
 namespace DiveClear.App;
 
-public enum ComparisonMode { Single, Horizontal, Vertical }
+public enum ComparisonMode { Single, Vertical }
 public enum ReviewAction { Delete, KeepAsIs, KeepCorrected }
 
 public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
@@ -58,7 +58,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private bool disposed;
     private bool useDirectXExport = true;
     private bool useHardwareEncoding = true;
-    private VideoVerificationMode verificationMode = VideoVerificationMode.Full;
+    private VideoVerificationMode verificationMode = VideoVerificationMode.MetadataOnly;
     private VideoExportFormat exportFormat = VideoExportFormat.H264;
     private VideoExportResolution exportResolution = VideoExportResolution.Original;
     private string exportDetails = "";
@@ -110,7 +110,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 throw new ArgumentOutOfRangeException(nameof(value));
             if (!CanOpen)
                 return;
+            bool changeVerificationDefault = (exportFormat == VideoExportFormat.Lossless) != (value == VideoExportFormat.Lossless);
             exportFormat = value;
+            if (changeVerificationDefault)
+                VerificationMode = VideoExportOptions.DefaultVerification(value);
             Notify(); Notify(nameof(ExportFormatDescription)); Notify(nameof(VerificationDescription));
         }
     }
@@ -139,15 +142,20 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 throw new ArgumentOutOfRangeException(nameof(value));
             if (!CanOpen)
                 return;
+            if (value == VideoVerificationMode.MetadataOnly && ExportFormat == VideoExportFormat.Lossless)
+                throw new NotSupportedException("Metadata-only verification is available only for lossy H.264 or HEVC exports.");
             verificationMode = value;
             Notify(); Notify(nameof(VerificationDescription));
         }
     }
-    public string VerificationDescription => VerificationMode == VideoVerificationMode.Quick
-        ? "Quick: sampled checks only; unsampled errors can be missed."
-        : ExportFormat == VideoExportFormat.Lossless
+    public string VerificationDescription => VerificationMode switch
+    {
+        VideoVerificationMode.MetadataOnly => "Metadata only: no video/audio decode checks. Serious failures are rare but can be missed; the unchanged original remains available, including in the original subfolder after archival.",
+        VideoVerificationMode.Quick => "Quick: sampled checks only; unsampled errors can be missed.",
+        _ => ExportFormat == VideoExportFormat.Lossless
             ? "Full: every decoded pixel and audio sample is checked with CRC-64."
-            : "Full: checks stream details and decodes the entire output; compressed pixels/audio are not exact matches.";
+            : "Full: checks stream details and decodes the entire output; compressed pixels/audio are not exact matches."
+    };
     public string ExportDetails { get => exportDetails; private set { exportDetails = value; Notify(); } }
     public string ExportBackend { get => exportBackend; private set { exportBackend = value; Notify(); } }
     public string ExportElapsed { get => exportElapsed; private set { exportElapsed = value; Notify(); } }
@@ -200,11 +208,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             comparison = value;
             if (IsSplit)
                 ShowOriginal = false;
-            Notify(); Notify(nameof(IsSplit)); Notify(nameof(IsHorizontalSplit)); Notify(nameof(IsVerticalSplit));
+            Notify(); Notify(nameof(IsSplit)); Notify(nameof(IsVerticalSplit));
         }
     }
     public bool IsSplit => Comparison != ComparisonMode.Single;
-    public bool IsHorizontalSplit => Comparison == ComparisonMode.Horizontal;
     public bool IsVerticalSplit => Comparison == ComparisonMode.Vertical;
     public RgbHistogram? Histogram
     {

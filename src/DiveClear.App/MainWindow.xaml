@@ -65,21 +65,6 @@
                             <Path Width="20" Height="20" Stroke="#E8F0F4" StrokeThickness="2"
                                   Data="M 1,7 L 1,1 7,1 M 13,1 L 19,1 19,7 M 19,13 L 19,19 13,19 M 7,19 L 1,19 1,13"/>
                         </Button>
-                        <Button Click="HorizontalSplit_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding HasImage}"
-                                ToolTip="Split horizontally: original above, edited below"
-                                AutomationProperties.Name="Horizontal split" AutomationProperties.AutomationId="HorizontalSplit">
-                            <Button.Style>
-                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsHorizontalSplit}" Value="True">
-                                            <Setter Property="Background" Value="#38645F"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Button.Style>
-                            <Path Width="20" Height="20" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="2" Data="M 1,10 L 19,10"/>
-                        </Button>
                         <Button Click="VerticalSplit_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding HasImage}"
                                 ToolTip="Split vertically: original left, edited right"
                                 AutomationProperties.Name="Vertical split" AutomationProperties.AutomationId="VerticalSplit">
@@ -170,21 +155,6 @@
                             <ColumnDefinition x:Name="PhotoHoverColumn" Width="0"/>
                         </Grid.ColumnDefinitions>
                         <Grid x:Name="ComparisonSurface">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="*"/>
-                                <RowDefinition>
-                                    <RowDefinition.Style>
-                                        <Style TargetType="RowDefinition">
-                                            <Setter Property="Height" Value="0"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsHorizontalSplit}" Value="True">
-                                                    <Setter Property="Height" Value="*"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </RowDefinition.Style>
-                                </RowDefinition>
-                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition>
@@ -216,11 +186,6 @@
                                 <Border.Style>
                                     <Style TargetType="Border">
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsHorizontalSplit}" Value="True">
-                                                <Setter Property="Grid.Row" Value="1"/>
-                                                <Setter Property="BorderBrush" Value="#4DDCC3"/>
-                                                <Setter Property="BorderThickness" Value="0,1,0,0"/>
-                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsVerticalSplit}" Value="True">
                                                 <Setter Property="Grid.Column" Value="1"/>
                                                 <Setter Property="BorderBrush" Value="#4DDCC3"/>
@@ -729,7 +694,7 @@
                             <Button x:Name="VerificationOptions" Content="Export options..." Click="VerificationOptions_Click"
                                     HorizontalAlignment="Left" Padding="8,4" Margin="0,6,0,0"
                                     AutomationProperties.AutomationId="VerificationOptions"
-                                    ToolTip="Choose compression, size and Quick/Full verification. These options are shown before every video export or Save edited."/>
+                                    ToolTip="Choose compression, size and Metadata only/Quick/Full verification. Metadata only is available for lossy compression. These options are shown before every video export or Save edited."/>
                             <TextBlock Text="{Binding VerificationDescription}" FontSize="11" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,6,0,0"/>
                             <TextBlock Text="{Binding ExportFormatDescription}"
                                        FontSize="11" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,6,0,0"/>

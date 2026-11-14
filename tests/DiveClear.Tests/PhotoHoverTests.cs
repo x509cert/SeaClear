@@ -53,7 +53,7 @@ internal static partial class Program
         File.WriteAllText(Path.Combine(folder, "04-broken.jpg"), "not an image");
         File.WriteAllText(Path.Combine(folder, "05-video.mp4"), "not a video");
 
-        await TestAsync("Photo-strip hover covers the right image in side-by-side view and stays centered in horizontal view without changing edits", async () =>
+        await TestAsync("Photo-strip hover stays over the right image in side-by-side comparison without changing edits", async () =>
         {
             var window = new MainWindow();
             try
@@ -75,42 +75,36 @@ internal static partial class Program
                 var image = (Image)window.FindName("PhotoHoverImage");
                 var label = (TextBlock)window.FindName("PhotoHoverFileName");
                 var expected = PhotoService.Load(Path.Combine(folder, "02-wide.png"), preview: true);
-                foreach (var mode in new[] { ComparisonMode.Vertical, ComparisonMode.Horizontal })
+                editor.Comparison = ComparisonMode.Vertical;
+                HoverPhotoTile(tile);
+                await WaitForPhotoHover(window, "02-wide.png");
+                foreach (double width in new[] { 1280d, 980d })
                 {
-                    editor.Comparison = mode;
-                    HoverPhotoTile(tile);
-                    await WaitForPhotoHover(window, "02-wide.png");
-                    foreach (double width in new[] { 1280d, 980d })
-                    {
-                        window.Width = width;
-                        await Task.Delay(40);
-                        window.UpdateLayout();
-                        Point center = card.TranslatePoint(new Point(card.ActualWidth / 2, card.ActualHeight / 2), layout);
-                        Check(Math.Abs(center.X - layout.ActualWidth * (mode == ComparisonMode.Vertical ? 0.75 : 0.5)) < 1
-                            && Math.Abs(center.Y - layout.ActualHeight / 2) < 1,
-                            $"The hover preview was incorrectly positioned over the {mode} comparison after resizing.");
-                        if (mode == ComparisonMode.Vertical)
-                        {
-                            Point topLeft = card.TranslatePoint(new Point(), layout);
-                            Check(topLeft.X >= layout.ActualWidth / 2 && topLeft.X + card.ActualWidth <= layout.ActualWidth,
-                                "The side-by-side hover covered the left image or overflowed the right pane.");
-                        }
-                    }
-                    Check(image.Source is BitmapSource bitmap && bitmap.PixelWidth > editor.MediaItems[1].Thumbnail!.PixelWidth
-                        && ReadPixels(bitmap).SequenceEqual(expected.Pixels) && bitmap.IsFrozen,
-                        "The preview was a tiny thumbnail, corrected image, or unsafe background bitmap.");
-                    Point labelPosition = label.TranslatePoint(new Point(), card);
-                    Check(card.BorderThickness.Left == 1 && card.BorderBrush is not null && !card.IsHitTestVisible
-                        && labelPosition.X < 20 && labelPosition.Y < 20 && label.Foreground.ToString() == "#FFFFFFFF",
-                        "The preview lacks its subtle border and readable top-left filename, or steals input.");
-                    Check(editor.SelectedMediaIndex == 0 && editor.FileName == "01-current.png" && EditorSettings(editor) == settings
-                        && editor.RotationDegrees == 90 && editor.PreviewVersion == version
-                        && original.SequenceEqual(ReadPixels(editor.OriginalPreview!))
-                        && corrected.SequenceEqual(ReadPixels(editor.EditedPreview!)),
-                        "Hovering selected another item, changed settings, or replaced the current image.");
-                    HoverPhotoTile(tile, leave: true);
-                    CheckPhotoHoverHidden(window);
+                    window.Width = width;
+                    await Task.Delay(40);
+                    window.UpdateLayout();
+                    Point center = card.TranslatePoint(new Point(card.ActualWidth / 2, card.ActualHeight / 2), layout);
+                    Check(Math.Abs(center.X - layout.ActualWidth * 0.75) < 1
+                        && Math.Abs(center.Y - layout.ActualHeight / 2) < 1,
+                        "The hover preview was incorrectly positioned over the side-by-side comparison after resizing.");
+                    Point topLeft = card.TranslatePoint(new Point(), layout);
+                    Check(topLeft.X >= layout.ActualWidth / 2 && topLeft.X + card.ActualWidth <= layout.ActualWidth,
+                        "The side-by-side hover covered the left image or overflowed the right pane.");
                 }
+                Check(image.Source is BitmapSource bitmap && bitmap.PixelWidth > editor.MediaItems[1].Thumbnail!.PixelWidth
+                    && ReadPixels(bitmap).SequenceEqual(expected.Pixels) && bitmap.IsFrozen,
+                    "The preview was a tiny thumbnail, corrected image, or unsafe background bitmap.");
+                Point labelPosition = label.TranslatePoint(new Point(), card);
+                Check(card.BorderThickness.Left == 1 && card.BorderBrush is not null && !card.IsHitTestVisible
+                    && labelPosition.X < 20 && labelPosition.Y < 20 && label.Foreground.ToString() == "#FFFFFFFF",
+                    "The preview lacks its subtle border and readable top-left filename, or steals input.");
+                Check(editor.SelectedMediaIndex == 0 && editor.FileName == "01-current.png" && EditorSettings(editor) == settings
+                    && editor.RotationDegrees == 90 && editor.PreviewVersion == version
+                    && original.SequenceEqual(ReadPixels(editor.OriginalPreview!))
+                    && corrected.SequenceEqual(ReadPixels(editor.EditedPreview!)),
+                    "Hovering selected another item, changed settings, or replaced the current image.");
+                HoverPhotoTile(tile, leave: true);
+                CheckPhotoHoverHidden(window);
             }
             finally { window.Close(); }
         });

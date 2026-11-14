@@ -27,7 +27,12 @@
             <TextBlock Text="Keeps aspect ratio and frame rate; portrait sizes are reversed. Smaller sources are not enlarged."
                        TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,6,0,18"/>
             <TextBlock Text="Verification" Foreground="White" FontWeight="Bold" Margin="0,0,0,8"/>
-            <RadioButton x:Name="QuickChoice" Content="Quick - fast sampled checks (recommended)" GroupName="Verification" Foreground="White" FontWeight="Bold"/>
+            <RadioButton x:Name="MetadataChoice" Content="Metadata only - no decode checks (default for lossy)" GroupName="Verification"
+                         Foreground="White" FontWeight="Bold" IsEnabled="{Binding IsChecked, ElementName=CompressVideo}"
+                         AutomationProperties.AutomationId="MetadataOnlyVerification"/>
+            <TextBlock Text="For lossy H.264/HEVC only. Checks stream metadata without decoding video or audio. Serious export failures are rare, but this check can miss them. The unchanged original can still be used again; Archive and move on keeps it in the original subfolder rather than deleting it."
+                       TextWrapping="Wrap" Foreground="#B7C8D2" Margin="22,6,0,18"/>
+            <RadioButton x:Name="QuickChoice" Content="Quick - sampled checks (default for lossless)" GroupName="Verification" Foreground="White" FontWeight="Bold"/>
             <TextBlock Text="Checks stream details and decodes selected frames and audio segments. Lossless archival also compares their CRC-64 checksums with the corrected input. Usually faster for long videos, but can miss unsampled problems."
                        TextWrapping="Wrap" Foreground="#B7C8D2" Margin="22,6,0,18"/>
             <RadioButton x:Name="FullChoice" Content="Full - decode the entire output" GroupName="Verification" Foreground="White" FontWeight="Bold"/>

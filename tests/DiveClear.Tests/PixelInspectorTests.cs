@@ -105,7 +105,7 @@ internal static partial class Program
             finally { if (window.IsVisible) window.Close(); }
         });
 
-        await TestAsync("Pixel inspector pairs original/edited pixels across splits, rotations, and single views", async () =>
+        await TestAsync("Pixel inspector pairs original/edited pixels across side-by-side, rotated, and single views", async () =>
         {
             var window = new MainWindow();
             window.Show();
@@ -117,27 +117,24 @@ internal static partial class Program
                 await WaitForPreview(editor);
                 var original = (Image)window.FindName("OriginalPreviewImage");
                 var edited = (Image)window.FindName("EditedPreviewImage");
-                foreach (var mode in new[] { ComparisonMode.Vertical, ComparisonMode.Horizontal })
+                editor.Comparison = ComparisonMode.Vertical;
+                for (int angle = 0; angle < 4; angle++)
                 {
-                    editor.Comparison = mode;
-                    for (int angle = 0; angle < 4; angle++)
+                    window.UpdateLayout();
+                    foreach (bool originalFirst in new[] { true, false })
                     {
-                        window.UpdateLayout();
-                        foreach (bool originalFirst in new[] { true, false })
-                        {
-                            var image = originalFirst ? original : edited;
-                            Check(window.PixelInspector.Inspect(image, InspectorPoint(window, image, 2, 1), false),
-                                $"The inspector did not open over {mode}/{angle * 90}/original={originalFirst}: "
-                                + $"visible={image.IsVisible}, size={image.ActualWidth}x{image.ActualHeight}, source={image.Source}, busy={editor.IsBusy}.");
-                            var pair = window.PixelInspector.Inspection!;
-                            Check(pair.Current.Label == (originalFirst ? "ORIGINAL (hovered)" : "EDITED (hovered)")
-                                && pair.Other.Label == (originalFirst ? "EDITED (matching)" : "ORIGINAL (matching)"),
-                                "The hovered image was not listed first.");
-                            CheckInspectorPixel(pair.Current, originalFirst ? editor.OriginalPreview! : editor.EditedPreview!, 2, 1);
-                            CheckInspectorPixel(pair.Other, originalFirst ? editor.EditedPreview! : editor.OriginalPreview!, 2, 1);
-                        }
-                        editor.RotateRight();
+                        var image = originalFirst ? original : edited;
+                        Check(window.PixelInspector.Inspect(image, InspectorPoint(window, image, 2, 1), false),
+                            $"The inspector did not open over side-by-side/{angle * 90}/original={originalFirst}: "
+                            + $"visible={image.IsVisible}, size={image.ActualWidth}x{image.ActualHeight}, source={image.Source}, busy={editor.IsBusy}.");
+                        var pair = window.PixelInspector.Inspection!;
+                        Check(pair.Current.Label == (originalFirst ? "ORIGINAL (hovered)" : "EDITED (hovered)")
+                            && pair.Other.Label == (originalFirst ? "EDITED (matching)" : "ORIGINAL (matching)"),
+                            "The hovered image was not listed first.");
+                        CheckInspectorPixel(pair.Current, originalFirst ? editor.OriginalPreview! : editor.EditedPreview!, 2, 1);
+                        CheckInspectorPixel(pair.Other, originalFirst ? editor.EditedPreview! : editor.OriginalPreview!, 2, 1);
                     }
+                    editor.RotateRight();
                 }
                 editor.Comparison = ComparisonMode.Single;
                 foreach (bool showOriginal in new[] { false, true })

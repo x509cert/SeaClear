@@ -2148,7 +2148,7 @@ internal static partial class Program
             });
             await TestAsync("Opening photos restores vertical split without changing layout on failure", async () =>
             {
-                foreach (var mode in new[] { ComparisonMode.Single, ComparisonMode.Horizontal })
+                foreach (var mode in Enum.GetValues<ComparisonMode>())
                 {
                     editor.Comparison = mode;
                     editor.ShowOriginal = true;
@@ -2156,11 +2156,11 @@ internal static partial class Program
                     Check(editor.IsVerticalSplit && !editor.ShowOriginal,
                         "Opening another photo did not restore vertical split.");
                 }
-                editor.Comparison = ComparisonMode.Horizontal;
+                editor.Comparison = ComparisonMode.Single;
                 await editor.LoadAsync(Path.Combine(TemporaryDirectory, "missing.png"));
-                Check(editor.IsHorizontalSplit, "A failed open changed the comparison layout.");
+                Check(!editor.IsSplit, "A failed open changed the comparison layout.");
             });
-            await TestAsync("Comparison icons show synchronized top/bottom and left/right photo panes", async () =>
+            await TestAsync("Comparison controls retain only synchronized side-by-side and single-image views", async () =>
             {
                 Button Control(string id) => FindVisuals<Button>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
@@ -2168,21 +2168,20 @@ internal static partial class Program
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
                 var originalImage = ImageControl("OriginalPreview");
                 var editedImage = ImageControl("PhotoPreview");
-                Control("HorizontalSplit").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Task.Delay(40);
-                window.UpdateLayout();
-                Check(editor.IsHorizontalSplit && originalImage.IsVisible && editedImage.IsVisible,
-                    "Horizontal icon did not show both images.");
-                Check(originalImage.TranslatePoint(new Point(), window).Y < editedImage.TranslatePoint(new Point(), window).Y,
-                    "Original is not above edited in the horizontal layout.");
-                Check(ReferenceEquals(originalImage.Source, editor.OriginalPreview)
-                    && ReferenceEquals(editedImage.Source, editor.EditedPreview), "Comparison panes use the wrong images.");
                 Control("VerticalSplit").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(40);
                 window.UpdateLayout();
-                Check(editor.IsVerticalSplit
+                Check(editor.IsVerticalSplit && originalImage.IsVisible && editedImage.IsVisible
                     && originalImage.TranslatePoint(new Point(), window).X < editedImage.TranslatePoint(new Point(), window).X,
                     "Original is not left of edited in the vertical layout.");
+                Check(Math.Abs(originalImage.TranslatePoint(new Point(), window).Y
+                    - editedImage.TranslatePoint(new Point(), window).Y) < 1
+                    && ReferenceEquals(originalImage.Source, editor.OriginalPreview)
+                    && ReferenceEquals(editedImage.Source, editor.EditedPreview),
+                    "Side-by-side panes are misaligned or use the wrong images.");
+                Check(!FindVisuals<Button>(window).Any(control =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "HorizontalSplit"),
+                    "The removed top/bottom comparison button is still present.");
                 Control("ShowOriginal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(40);
                 Check(!editor.IsSplit && editor.ShowOriginal && !originalImage.IsVisible
@@ -4458,7 +4457,7 @@ internal static partial class Program
             });
             Check(count == 26, "Looping ended prematurely or ignored cancellation.");
         });
-        editor.Comparison = ComparisonMode.Horizontal;
+        editor.Comparison = ComparisonMode.Single;
         await editor.LoadAsync(source);
         Check(editor.IsVerticalSplit && !editor.ShowOriginal, "Video did not open in vertical split.");
         editor.PausePlayback();
@@ -4468,7 +4467,7 @@ internal static partial class Program
         {
             var play = FindVisuals<Button>(window).Single(control =>
                 System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoPlaybackToggle");
-            editor.Comparison = ComparisonMode.Horizontal;
+            editor.Comparison = ComparisonMode.Vertical;
             var originalSurface = editor.OriginalPreview;
             var correctedSurface = editor.EditedPreview;
             play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

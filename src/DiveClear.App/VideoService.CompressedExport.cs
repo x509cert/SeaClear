@@ -73,6 +73,12 @@ public static partial class VideoService
                         throw new VideoEncoderException("Export verification: the compressed audio duration does not match the retained source.");
                 }
             }
+            if (options.Verification == VideoVerificationMode.MetadataOnly)
+            {
+                token.ThrowIfCancellationRequested();
+                progress(1);
+                return;
+            }
             progress(0.05);
             if (options.Verification == VideoVerificationMode.Full)
             {

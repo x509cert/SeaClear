@@ -199,7 +199,7 @@ internal static partial class Program
                     "Cancellation published output, leaked partial files, or reported a verification failure.");
             }
             using var editor = new EditorViewModel { ExportFormat = VideoExportFormat.Lossless };
-            Check(editor.VerificationMode == VideoVerificationMode.Full, "Direct-model exports no longer default to Full.");
+            Check(editor.VerificationMode == VideoVerificationMode.Quick, "Lossless model exports did not default to Quick.");
             await editor.LoadAsync(source);
             editor.PausePlayback();
             await WaitForPreview(editor);
@@ -218,17 +218,48 @@ internal static partial class Program
 
     private static async Task RunVerificationChoiceTests()
     {
+        Test("Verification defaults follow the selected format while explicit overrides remain available", () =>
+        {
+            using var editor = new EditorViewModel();
+            Check(editor.VerificationMode == VideoVerificationMode.MetadataOnly, "Fresh lossy editor did not default to metadata-only.");
+            foreach (var format in new[] { VideoExportFormat.H264, VideoExportFormat.Lossless, VideoExportFormat.Hevc })
+            {
+                var expected = format == VideoExportFormat.Lossless ? VideoVerificationMode.Quick : VideoVerificationMode.MetadataOnly;
+                Check(new VideoExportOptions(Format: format).Verification == expected,
+                    "Programmatic export defaults did not follow the format.");
+                Check(new VideoExportOptions(Verification: VideoVerificationMode.Full, Format: format).Verification == VideoVerificationMode.Full,
+                    "An explicit Full override was ignored.");
+                editor.ExportFormat = format;
+                Check(editor.VerificationMode == expected, "Changing the sidebar format did not select its default.");
+                editor.VerificationMode = VideoVerificationMode.Full;
+                Check(editor.VerificationMode == VideoVerificationMode.Full, "The editor rejected an explicit Full choice.");
+                var dialog = new VideoVerificationWindow(format: format);
+                dialog.Show();
+                try
+                {
+                    Check(dialog.SelectedMode == expected, "A fresh export dialog did not use its format's default.");
+                    var compress = (CheckBox)dialog.FindName("CompressVideo");
+                    compress.IsChecked = false;
+                    Check(dialog.SelectedMode == VideoVerificationMode.Quick, "Lossless checkbox did not default to Quick.");
+                    compress.IsChecked = true;
+                    Check(dialog.SelectedMode == VideoVerificationMode.MetadataOnly, "Lossy checkbox did not default to metadata-only.");
+                    ((RadioButton)dialog.FindName("FullChoice")).IsChecked = true;
+                    Check(dialog.SelectedMode == VideoVerificationMode.Full, "The dialog rejected an explicit Full choice.");
+                }
+                finally { dialog.Close(); }
+            }
+        });
         Test("Verification choices display bold white labels when selected or unselected", () =>
         {
             var dialog = new VideoVerificationWindow(VideoVerificationMode.Quick);
             dialog.Show();
             try
             {
-                foreach (string selected in new[] { "QuickChoice", "FullChoice" })
+                foreach (string selected in new[] { "MetadataChoice", "QuickChoice", "FullChoice" })
                 {
                     ((RadioButton)dialog.FindName(selected)).IsChecked = true;
                     dialog.UpdateLayout();
-                    foreach (string name in new[] { "QuickChoice", "FullChoice" })
+                    foreach (string name in new[] { "MetadataChoice", "QuickChoice", "FullChoice" })
                     {
                         var choice = (RadioButton)dialog.FindName(name);
                         var label = FindVisuals<TextBlock>(choice).Single(text => text.Text == choice.Content.ToString());
@@ -239,12 +270,36 @@ internal static partial class Program
             }
             finally { dialog.Close(); }
         });
+        Test("Metadata-only is available for lossy formats and resets to Quick for lossless archival", () =>
+        {
+            foreach (var format in new[] { VideoExportFormat.H264, VideoExportFormat.Hevc, VideoExportFormat.Lossless })
+            {
+                var dialog = new VideoVerificationWindow(VideoVerificationMode.MetadataOnly, format);
+                dialog.Show();
+                try
+                {
+                    var metadata = (RadioButton)dialog.FindName("MetadataChoice");
+                    Check(metadata.IsEnabled == (format != VideoExportFormat.Lossless)
+                        && dialog.SelectedMode == (format == VideoExportFormat.Lossless
+                            ? VideoVerificationMode.Quick : VideoVerificationMode.MetadataOnly),
+                        "The metadata-only choice was unavailable for compression or accepted for lossless archival.");
+                    ((CheckBox)dialog.FindName("CompressVideo")).IsChecked = false;
+                    Check(dialog.SelectedMode == VideoVerificationMode.Quick && !metadata.IsEnabled,
+                        "Switching to lossless retained metadata-only verification.");
+                }
+                finally { dialog.Close(); }
+            }
+            using var editor = new EditorViewModel { VerificationMode = VideoVerificationMode.MetadataOnly };
+            editor.ExportFormat = VideoExportFormat.Lossless;
+            Check(editor.VerificationMode == VideoVerificationMode.Quick, "The sidebar format switch retained an invalid mode.");
+            Throws<NotSupportedException>(() => editor.VerificationMode = VideoVerificationMode.MetadataOnly);
+        });
         string settings = Path.Combine(TemporaryDirectory, "preferences", "verification.json");
         string folder = Path.Combine(TemporaryDirectory, "verification-choice");
         Directory.CreateDirectory(folder);
         string source = Path.Combine(folder, "video.mp4");
         File.Copy(Path.Combine(TemporaryDirectory, "quick-coverage.mp4"), source);
-        Test("Verification preferences reject invalid values and persist both modes atomically", () =>
+        Test("Verification preferences reject invalid values and persist every mode atomically", () =>
         {
             Check(VideoVerificationPreferences.Load(settings) is null, "A missing preference was treated as configured.");
             foreach (var mode in Enum.GetValues<VideoVerificationMode>())
@@ -290,20 +345,25 @@ internal static partial class Program
                         }
                         else
                         {
-                            ((RadioButton)dialog.FindName(mode == VideoVerificationMode.Quick ? "QuickChoice" : "FullChoice")).IsChecked = true;
                             if (format is { } selected)
                             {
                                 ((CheckBox)dialog.FindName("CompressVideo")).IsChecked = selected != VideoExportFormat.Lossless;
                                 if (selected != VideoExportFormat.Lossless)
                                     ((ComboBox)dialog.FindName("CompressionCodec")).SelectedValue = selected;
                             }
+                            ((RadioButton)dialog.FindName(mode switch
+                            {
+                                VideoVerificationMode.MetadataOnly => "MetadataChoice",
+                                VideoVerificationMode.Quick => "QuickChoice",
+                                _ => "FullChoice"
+                            })).IsChecked = true;
                             if (resolution.HasValue)
                                 ((ComboBox)dialog.FindName("ResolutionChoice")).SelectedValue = resolution.Value;
                             ((Button)dialog.FindName("ConfirmChoice")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         }
                     }));
                 }
-                Choose(window, null, VideoVerificationMode.Quick);
+                Choose(window, null, VideoVerificationMode.MetadataOnly);
                 var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), Environment.TickCount, Key.Enter)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 window.RaiseEvent(enter);
@@ -311,7 +371,7 @@ internal static partial class Program
                     && !Directory.Exists(Path.Combine(folder, "original")) && window.Editor.ExportFormat == VideoExportFormat.H264
                     && window.Editor.ExportResolution == VideoExportResolution.Original,
                     "Canceling first Save edited moved a source or saved a preference.");
-                Choose(window, VideoVerificationMode.Quick, VideoVerificationMode.Quick, VideoExportFormat.Hevc, VideoExportResolution.Hd720);
+                Choose(window, VideoVerificationMode.Quick, VideoVerificationMode.MetadataOnly, VideoExportFormat.Hevc, VideoExportResolution.Hd720);
                 Check(window.ConfigureVideoVerification() && VideoVerificationPreferences.Load(settings) == VideoVerificationMode.Quick
                     && window.Editor.VerificationMode == VideoVerificationMode.Quick && window.Editor.ExportFormat == VideoExportFormat.Hevc
                     && window.Editor.ExportResolution == VideoExportResolution.Hd720, "First choices did not apply.");
@@ -323,6 +383,12 @@ internal static partial class Program
                 ((Button)window.FindName("VerificationOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(window.Editor.VerificationMode == VideoVerificationMode.Quick && VideoVerificationPreferences.Load(settings) == VideoVerificationMode.Quick,
                     "The later configuration button did not update and remember the choice.");
+                Choose(window, VideoVerificationMode.MetadataOnly, VideoVerificationMode.Quick);
+                Check(window.ConfigureVideoVerification() && window.Editor.VerificationMode == VideoVerificationMode.MetadataOnly
+                    && VideoVerificationPreferences.Load(settings) == VideoVerificationMode.MetadataOnly,
+                    "Metadata-only was not applied and remembered.");
+                Choose(window, VideoVerificationMode.Quick, VideoVerificationMode.MetadataOnly);
+                Check(window.ConfigureVideoVerification(), "Could not restore Quick after metadata-only.");
                 Choose(window, null, VideoVerificationMode.Quick);
                 Check(!window.ConfigureVideoVerification() && window.Editor.VerificationMode == VideoVerificationMode.Quick
                     && VideoVerificationPreferences.Load(settings) == VideoVerificationMode.Quick
