@@ -157,7 +157,7 @@
                                     <Path Stroke="#FF4D5A" StrokeThickness="2" Data="M 9,4 L 9,10 M 9,12 L 9,14"/>
                                 </Grid>
                                 <TextBlock x:Name="MissingRedMessage" Grid.Column="1"
-                                           Text="The source has almost no red. Consider using the Estimated Red option in the Adjustments menu"
+                                           Text="The source has almost no red. Consider using the Apply Red Filter option in the Adjustments menu"
                                            TextWrapping="Wrap" Foreground="#E5D8FF" FontSize="11"/>
                             </Grid>
                         </Border>
@@ -706,8 +706,8 @@
                                     ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance."/>
                                 <local:AdjustmentControl Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
                                     ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation."/>
-                                <TextBlock Text="ESTIMATED RED" Style="{StaticResource SectionTitle}"/>
-                                <local:AdjustmentControl Label="Red reconstruction (%)" CompactLabel="Red estimate (%)" IsCompact="True" CompactLabelWidth="124"
+                                <TextBlock Text="APPLY RED FILTER" Style="{StaticResource SectionTitle}"/>
+                                <local:AdjustmentControl Label="Apply Red Filter (%)" CompactLabel="Apply Red Filter (%)" IsCompact="True" CompactLabelWidth="124"
                                     Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
                                     ToolTip="0% is off. Estimate missing red from green/blue detail using Depth, Water type, subject distance and Dive light. Stronger at depth; reduced by artificial light. Only fills red deficits. Estimated color, not recovered original color."/>
                                 <TextBlock Text="Optional estimated color, not recovered detail. Set depth and water type, then increase strength by eye. Use keyframes when depth or lighting changes."

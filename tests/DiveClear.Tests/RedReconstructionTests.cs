@@ -11,7 +11,7 @@ internal static partial class Program
 {
     private static void RunRedReconstructionCoreTests()
     {
-        Test("Estimated red is opt-in, preserves other channels and alpha, and adds scene detail instead of a flat tint", () =>
+        Test("Apply Red Filter is opt-in, preserves other channels and alpha, and adds scene detail instead of a flat tint", () =>
         {
             byte[] input = [80, 120, 0, 255, 160, 200, 0, 37, 0, 0, 0, 255, 20, 40, 220, 0];
             var neutral = CorrectionSettings.Neutral;
@@ -19,7 +19,7 @@ internal static partial class Program
             var reconstructed = ColorProcessor.Process(input, 4, 1, neutral with { RedReconstruction = 1 });
             Check(reconstructed[2] > 0 && reconstructed[6] > reconstructed[2]
                 && reconstructed[10] == 0 && reconstructed[14] == input[14],
-                "Estimated red missed scene detail, tinted black, or reduced a populated red channel.");
+                "Apply Red Filter missed scene detail, tinted black, or reduced a populated red channel.");
             for (int i = 0; i < input.Length; i += 4)
                 Check(reconstructed[i] == input[i] && reconstructed[i + 1] == input[i + 1]
                     && reconstructed[i + 3] == input[i + 3], "Reconstruction changed green, blue, or alpha at neutral grading.");
@@ -27,7 +27,7 @@ internal static partial class Program
             Throws<ArgumentOutOfRangeException>(() => (neutral with { RedReconstruction = 1.1 }).Validate());
             Throws<ArgumentOutOfRangeException>(() => (neutral with { RedReconstruction = double.NaN }).Validate());
         });
-        Test("Estimated red responds to depth, distance, water, strength, and artificial light", () =>
+        Test("Apply Red Filter responds to depth, distance, water, strength, and artificial light", () =>
         {
             byte[] cyan = [60, 180, 0, 255];
             var settings = CorrectionSettings.Neutral with { RedReconstruction = 1, DistanceMeters = 0 };
@@ -44,7 +44,7 @@ internal static partial class Program
                 != Red(settings with { DepthMeters = 60, Water = WaterType.Green }),
                 "The two water types used the same reconstruction.");
         });
-        Test("Estimated red and Auto RGB retain settings and match the scalar contract at SIMD and parallel boundaries", () =>
+        Test("Apply Red Filter and Auto RGB retain settings and match the scalar contract at SIMD and parallel boundaries", () =>
         {
             var random = new Random(8319);
             foreach (int width in new[] { 1, 2, 3, 15, 31, 32, 33, 63, 64, 65, 129, 513, 1024 })
@@ -107,7 +107,7 @@ internal static partial class Program
                 var color = ((System.Windows.Media.SolidColorBrush)FindVisuals<System.Windows.Shapes.Path>(icon).Single().Stroke).Color;
                 Check(icon.IsVisible && color.R > 200 && color.G < 120 && color.B < 120
                     && icon.TranslatePoint(new Point(icon.ActualWidth, 0), notice).X <= message.TranslatePoint(new Point(), notice).X
-                    && message.Text == "The source has almost no red. Consider using the Estimated Red option in the Adjustments menu"
+                    && message.Text == "The source has almost no red. Consider using the Apply Red Filter option in the Adjustments menu"
                     && !FindVisuals<Button>(notice).Any() && editor.RedReconstruction == 0,
                     "The notice did not show a red exclamation icon to the left of the requested advice, retained a button, or enabled reconstruction.");
                 editor.RedReconstruction = 80;
@@ -138,7 +138,7 @@ internal static partial class Program
             }
             finally { window.Close(); }
         });
-        await TestAsync("Estimated red reaches bound photo previews and saves, then clears on restore, reset, and navigation", async () =>
+        await TestAsync("Apply Red Filter reaches bound photo previews and saves, then clears on restore, reset, and navigation", async () =>
         {
             string source = CreateFixture("red-reconstruction-photo.png", 64, 48);
             var window = new MainWindow();
@@ -148,8 +148,8 @@ internal static partial class Program
                 var editor = window.Editor;
                 await editor.LoadAsync(source);
                 await WaitForPreview(editor);
-                Check(editor.RedReconstruction == 0, "New photos enabled estimated red by default.");
-                var control = FindVisuals<AdjustmentControl>(window).Single(value => value.Label == "Red reconstruction (%)");
+                Check(editor.RedReconstruction == 0, "New photos enabled Apply Red Filter by default.");
+                var control = FindVisuals<AdjustmentControl>(window).Single(value => value.Label == "Apply Red Filter (%)");
                 var slider = FindVisuals<Slider>(control).Single();
                 slider.SetCurrentValue(Slider.ValueProperty, 70d);
                 await WaitForPreview(editor);
@@ -164,19 +164,19 @@ internal static partial class Program
                     "Photo export lost the reconstruction setting.");
                 MainWindow.RestoreCorrectionCommand.Execute(null, window);
                 await WaitForPreview(editor);
-                Check(editor.RedReconstruction == 0 && slider.Value == 0, "Ctrl+Z retained estimated red.");
+                Check(editor.RedReconstruction == 0 && slider.Value == 0, "Ctrl+Z retained Apply Red Filter.");
                 editor.RedReconstruction = 60;
                 editor.Reset();
                 await WaitForPreview(editor);
-                Check(editor.RedReconstruction == 0, "Reset retained estimated red.");
+                Check(editor.RedReconstruction == 0, "Reset retained Apply Red Filter.");
                 editor.RedReconstruction = 50;
                 await editor.LoadAsync(CreateFixture("red-reconstruction-next.png", 32, 24));
                 await WaitForPreview(editor);
-                Check(editor.RedReconstruction == 0, "Estimated red carried to the next asset.");
+                Check(editor.RedReconstruction == 0, "Apply Red Filter carried to the next asset.");
             }
             finally { window.Close(); }
         });
-        await TestAsync("Estimated red updates video playback and exports the same correction without changing the original", async () =>
+        await TestAsync("Apply Red Filter updates video playback and exports the same correction without changing the original", async () =>
         {
             string source = Path.Combine(TemporaryDirectory, "red-reconstruction-video.mkv");
             await RunVideoToolAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
@@ -218,7 +218,7 @@ internal static partial class Program
             var clock = Stopwatch.StartNew();
             for (int i = 0; i < 50; i++)
                 ColorProcessor.ProcessInto(frame.Pixels, destination, frame.Width, frame.Height, settings);
-            Console.WriteLine($"Estimated red 640x360: {clock.Elapsed.TotalMilliseconds / 50:0.00} ms/frame; SIMD128={System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated}.");
+            Console.WriteLine($"Apply Red Filter 640x360: {clock.Elapsed.TotalMilliseconds / 50:0.00} ms/frame; SIMD128={System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated}.");
         }
     }
 }
