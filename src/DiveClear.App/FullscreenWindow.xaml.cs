@@ -46,7 +46,7 @@ public partial class FullscreenWindow : Window
         ShowOriginal = !ShowOriginal;
     }
 
-    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control)
         {
@@ -65,6 +65,24 @@ public partial class FullscreenWindow : Window
             if (!e.IsRepeat)
                 editor.TogglePlayback();
             e.Handled = true;
+        }
+        else if (!editor.IsVideo && Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Left or Key.Right or Key.Delete)
+        {
+            e.Handled = true;
+            if (e.Key == Key.Delete)
+            {
+                if (e.IsRepeat || !editor.CanReview)
+                    return;
+                PixelInspector.Hide();
+                await editor.ReviewAsync(ReviewAction.Delete);
+                if (!editor.HasImage && !editor.IsBusy && IsVisible)
+                    Close();
+            }
+            else if (e.Key == Key.Left ? editor.CanPrevious : editor.CanNext)
+            {
+                PixelInspector.Hide();
+                await editor.MoveMediaAsync(e.Key == Key.Left ? -1 : 1);
+            }
         }
     }
 }

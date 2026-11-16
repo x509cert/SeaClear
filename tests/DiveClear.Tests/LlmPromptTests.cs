@@ -31,6 +31,62 @@ internal static partial class Program
 
     private static async Task RunLlmPromptTests()
     {
+        Test("LLM prompt reloads external Markdown edits for text and HTML while retaining live data and images", () =>
+        {
+            string path = Path.Combine(TemporaryDirectory, "editable-llm-prompt.md");
+            string template = File.ReadAllText(LlmPromptTemplate.FilePath);
+            var input = new LlmPromptInput
+            {
+                FileName = "photo {{literal}}.png",
+                SourceWidth = 256,
+                SourceHeight = 4,
+                Frames = [PromptFrame(null, RampStatistics(x => (x * 3 / 4, x, x)))],
+                ImageWidth = 256,
+                ImageHeight = 4,
+                Current = CorrectionSettings.Neutral,
+                Loaded = CorrectionSettings.Neutral
+            };
+            File.WriteAllText(path, template + "\r\n\r\n## Local instructions\r\n\r\nFirst **revision** <keep> & review.\r\n");
+            var first = LlmPromptBuilder.Build(input, path);
+            CheckContains(first.ToMarkdown(), "external prompt", "# SeaClear color-correction request: `photo {{literal}}.png`",
+                "media_type: IMAGE", "seaclear_reading: red_channel=usable", "\"rgb_gain\"", "## Local instructions",
+                "First **revision** <keep> & review.");
+            Check(first.ToHtml(new Dictionary<string, PromptImageData>()).Contains(
+                    "<p>First <b>revision</b> &lt;keep&gt; &amp; review.</p>", StringComparison.Ordinal)
+                && first.Blocks.OfType<PromptImage>().Select(image => image.Key).SequenceEqual(["a", "b"]),
+                "External instructions did not reach rich HTML, or the dynamic image attachments were lost.");
+            File.WriteAllText(path, template + "\n\nSecond revision.");
+            string second = LlmPromptBuilder.Build(input, path).ToMarkdown();
+            Check(second.EndsWith("Second revision.", StringComparison.Ordinal) && !second.Contains("First **revision**", StringComparison.Ordinal),
+                "The prompt template was cached instead of reloaded after an external edit.");
+        });
+
+        Test("Missing or invalid external LLM templates fail clearly instead of using stale instructions", () =>
+        {
+            string path = Path.Combine(TemporaryDirectory, "invalid-llm-prompt.md");
+            var input = new LlmPromptInput
+            {
+                FileName = "photo.png",
+                SourceWidth = 256,
+                SourceHeight = 4,
+                Frames = [PromptFrame(null, RampStatistics(x => (x, x, x)))],
+                ImageWidth = 256,
+                ImageHeight = 4,
+                Current = CorrectionSettings.Neutral,
+                Loaded = CorrectionSettings.Neutral
+            };
+            Throws<FileNotFoundException>(() => LlmPromptBuilder.Build(input, path));
+            foreach (string invalid in new[]
+            {
+                " \r\n ", "{{unknown}}", "```json\n{}", "{{#video}}\nnot closed",
+                "{{/video}}", "{{#video}}\n{{/photo}}", "{{#photo}}\n{{#video}}\n{{/video}}\n{{/photo}}"
+            })
+            {
+                File.WriteAllText(path, invalid);
+                Throws<InvalidDataException>(() => LlmPromptBuilder.Build(input, path));
+            }
+        });
+
         Test("Image statistics match a direct calculation with and without hidden pixels", () =>
         {
             var random = new Random(1234);
@@ -266,6 +322,12 @@ internal static partial class Program
                 "The photo prompt included the capture date, image data, or video-only text.");
             Check(LlmPromptBuilder.Headline(input) == "Restoration likelihood 95% (good) | red usable, cyan cast"
                 && LlmPromptBuilder.ImageACaption(input) == "Image A: original photo, 1600 x 1200", "The photo headline or caption was wrong.");
+            string restoration = LlmPromptBuilder.RestorationSummary(input);
+            CheckContains(restoration, "photo restoration summary",
+                "Likelihood that post-processing can produce a good, natural-looking result: 95% (good).",
+                "SeaClear's findings for image A:\n\n- All three channels hold usable signal without significant clipping, crushed shadows, or noise");
+            Check(!restoration.Contains("**", StringComparison.Ordinal) && !restoration.Contains("heuristic", StringComparison.Ordinal),
+                "The restoration summary included Markdown emphasis or the full prompt's explanation.");
             var images = new Dictionary<string, PromptImageData>
             {
                 ["a"] = new("image/jpeg", [1, 2, 3], 1600, 1200),
@@ -365,6 +427,9 @@ internal static partial class Program
             Check(LlmPromptBuilder.Headline(input) == "Restoration likelihood 60% (fair) for image A; 40-95% across 3 sampled frames | red absent, cyan cast"
                 && LlmPromptBuilder.ImageACaption(input) == "Image A: original frame at 00:00:15.000, 1600 x 900",
                 "Video headline was " + LlmPromptBuilder.Headline(input));
+            CheckContains(LlmPromptBuilder.RestorationSummary(input), "video restoration summary",
+                "result: 60% (fair) for image A, the frame at 00:00:15.000, and 40% to 95% across the 3 sampled frames.",
+                "SeaClear's findings for image A:", "Weakest sampled frame, 3 of 3 at 00:00:29.000: 40% (poor):");
 
             var single = LlmPromptBuilder.Build(new LlmPromptInput
             {
@@ -396,7 +461,7 @@ internal static partial class Program
                 await ShowLinkedRgbWindowAsync(window);
                 var editor = window.Editor;
                 var button = (Button)window.FindName("LlmPromptButton");
-                Check(!button.IsEnabled && (string)button.Content == "LLM prompt" && !editor.CanGatherLlmPrompt,
+                Check(!button.IsEnabled && (string)button.Content == "AI prompt" && !editor.CanGatherLlmPrompt,
                     "LLM prompt was available without media.");
 
                 var adjustments = FindLogical<AdjustmentControl>(window).ToArray();
@@ -419,7 +484,7 @@ internal static partial class Program
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await window.LlmPromptTask;
                 const string headline = "Restoration likelihood 30% (very poor) | red absent, blue cast";
-                Check(editor.Status == $"LLM prompt copied to the clipboard (text, HTML, and images A + B). {headline}." && !editor.IsBusy
+                Check(editor.Status == $"AI prompt copied to the clipboard (text, HTML, and images A + B). {headline}." && !editor.IsBusy
                     && !editor.IsGatheringLlmPrompt && copies.Count == 1, "Gathering did not copy once and report the headline: " + editor.Status);
                 var promptWindow = window.PromptWindow ?? throw new InvalidOperationException("The prompt window did not open.");
                 var prompt = promptWindow.Prompt!;
@@ -454,12 +519,38 @@ internal static partial class Program
                 Check(prompt.Composite.PixelWidth == 992 && prompt.Composite.IsFrozen
                     && Decode(prompt.CompositePng).PixelWidth == 992, "The combined image had the wrong size.");
 
-                Check(promptWindow.IsVisible && promptWindow.Title == "SeaClear | LLM prompt | llm-prompt.png"
-                    && promptWindow.PromptTitle.Text == "LLM prompt for llm-prompt.png" && promptWindow.PromptHeadline.Text == headline
+                Check(promptWindow.IsVisible && promptWindow.Title == "SeaClear | AI prompt | llm-prompt.png"
+                    && promptWindow.PromptTitle.Text == "AI prompt for llm-prompt.png" && promptWindow.PromptHeadline.Text == headline
                     && promptWindow.PromptText.Text == prompt.Markdown.ReplaceLineEndings(Environment.NewLine)
                     && ReferenceEquals(promptWindow.CompositePreview.Source, prompt.Composite)
                     && promptWindow.CopyStatus.Text.StartsWith("Prompt text, formatted prompt, and images A + B copied to the clipboard at", StringComparison.Ordinal),
                     "The prompt window did not show the gathered prompt.");
+                promptWindow.UpdateLayout();
+                Check(promptWindow.RestorationOutlookLabel.Text == "Restoration Outlook - Very poor (30%)"
+                    && promptWindow.RestorationOutlookText.IsVisible && promptWindow.RestorationOutlookText.IsReadOnly
+                    && promptWindow.RestorationOutlookText.Text == prompt.RestorationSummary.ReplaceLineEndings(Environment.NewLine)
+                    && promptWindow.RestorationOutlookText.Text.Contains("30% (very poor)", StringComparison.Ordinal)
+                    && promptWindow.PromptTextLabel.Text == "AI Prompt"
+                    && promptWindow.RestorationOutlookText.TranslatePoint(new Point(), promptWindow).X
+                        > promptWindow.CompositePreview.TranslatePoint(new Point(), promptWindow).X
+                    && promptWindow.RestorationOutlookText.TranslatePoint(new Point(0, promptWindow.RestorationOutlookText.ActualHeight), promptWindow).Y
+                        < promptWindow.PromptTextLabel.TranslatePoint(new Point(), promptWindow).Y
+                    && promptWindow.PromptTextLabel.TranslatePoint(new Point(0, promptWindow.PromptTextLabel.ActualHeight), promptWindow).Y
+                        <= promptWindow.PromptText.TranslatePoint(new Point(), promptWindow).Y,
+                    "The outlook and labeled full prompt were not arranged separately on the right.");
+                foreach (var (verdict, likelihood, expected) in new[]
+                {
+                    (RestorationVerdict.Good, 95, "Good (95%)"),
+                    (RestorationVerdict.Fair, 60, "Fair (60%)"),
+                    (RestorationVerdict.Poor, 40, "Poor (40%)"),
+                    (RestorationVerdict.VeryPoor, 20, "Very poor (20%)")
+                })
+                {
+                    promptWindow.ShowPrompt(new(prompt with { Outlook = prompt.Outlook with { Verdict = verdict, Likelihood = likelihood } }, null));
+                    Check(promptWindow.RestorationOutlookLabel.Text == $"Restoration Outlook - {expected}",
+                        "The restoration heading did not refresh for the new potential: " + promptWindow.RestorationOutlookLabel.Text);
+                }
+                promptWindow.ShowPrompt(new(prompt, null));
                 promptWindow.CopyTextButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(copies.Count == 2 && copies[1].GetDataPresent(DataFormats.UnicodeText) && !copies[1].GetDataPresent(DataFormats.Html)
                     && !copies[1].GetDataPresent("PNG") && promptWindow.CopyStatus.Text.StartsWith("Prompt text copied", StringComparison.Ordinal),
@@ -475,7 +566,7 @@ internal static partial class Program
                     "A clipboard failure was not reported: " + promptWindow.CopyStatus.Text);
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await window.LlmPromptTask;
-                Check(editor.Status == "LLM prompt ready, but the clipboard could not be set: Clipboard busy"
+                Check(editor.Status == "AI prompt ready, but the clipboard could not be set: Clipboard busy"
                     && ReferenceEquals(window.PromptWindow, promptWindow) && promptWindow.CopyStatus.Text.StartsWith("Could not copy", StringComparison.Ordinal),
                     "A failed automatic copy did not keep the prompt window and report the error: " + editor.Status);
 
@@ -532,12 +623,12 @@ internal static partial class Program
                     "Gathering did not offer cancellation.");
                 Check(Escape(), "Esc did not cancel gathering.");
                 await window.LlmPromptTask;
-                Check(editor.Status == "LLM prompt cancelled." && copies.Count == 0 && window.PromptWindow is null && !editor.IsBusy
-                    && (string)button.Content == "LLM prompt", "Esc did not cancel cleanly: " + editor.Status);
+                Check(editor.Status == "AI prompt cancelled." && copies.Count == 0 && window.PromptWindow is null && !editor.IsBusy
+                    && (string)button.Content == "AI prompt", "Esc did not cancel cleanly: " + editor.Status);
                 Click();
                 Click();
                 await window.LlmPromptTask;
-                Check(editor.Status == "LLM prompt cancelled." && copies.Count == 0 && window.PromptWindow is null,
+                Check(editor.Status == "AI prompt cancelled." && copies.Count == 0 && window.PromptWindow is null,
                     "Cancel prompt did not cancel cleanly: " + editor.Status);
                 Check(!Escape(), "Esc was consumed with nothing to cancel.");
 
@@ -546,7 +637,7 @@ internal static partial class Program
                 const string headline = "Restoration likelihood 30% (very poor) for image A | red absent, no strong cast";
                 var prompt = window.PromptWindow?.Prompt ?? throw new InvalidOperationException("No prompt window: " + editor.Status);
                 Check(copies.Count == 1 && prompt.Headline == headline
-                    && editor.Status == $"LLM prompt copied to the clipboard (text, HTML, and images A + B). {headline}.",
+                    && editor.Status == $"AI prompt copied to the clipboard (text, HTML, and images A + B). {headline}.",
                     "The video prompt was not copied: " + editor.Status);
                 var times = Regex.Matches(prompt.Markdown, @"^frame \d/5(?: \(image A\))?: timestamp_s=([\d.]+) ", RegexOptions.Multiline)
                     .Select(match => match.Groups[1].Value).ToArray();
@@ -559,6 +650,9 @@ internal static partial class Program
                 CheckContains(prompt.Markdown, "gathered video prompt", "media_type: VIDEO", "Video stream: ffv1", "\"warmth\": 21.1,",
                     "Correction keyframes (2, at source times):", "and the same for all 5 sampled frames",
                     "seaclear_reading: red_channel=absent cast=blue", "seaclear_reading: red_channel=absent cast=none");
+                CheckContains(window.PromptWindow!.RestorationOutlookText.Text, "video outlook field",
+                    "for image A, the frame at 00:00:01.000, and the same for all 5 sampled frames.",
+                    "SeaClear's findings for image A:");
                 Check(prompt.ClipboardHtml.Contains("Image A: original frame at 00:00:01.000, 64 x 48", StringComparison.Ordinal),
                     "The HTML caption did not name the middle frame.");
                 var jpeg = Regex.Match(prompt.ClipboardHtml, "src=\"data:image/jpeg;base64,([A-Za-z0-9+/=]+)\"");

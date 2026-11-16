@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using DiveClear.Core;
 
 namespace DiveClear.App;
 
@@ -14,10 +15,20 @@ public partial class LlmPromptWindow : Window
     {
         ArgumentNullException.ThrowIfNull(result);
         Prompt = result.Prompt;
-        Title = $"SeaClear | LLM prompt | {Prompt.FileName}";
-        PromptTitle.Text = $"LLM prompt for {Prompt.FileName}";
+        Title = $"SeaClear | AI prompt | {Prompt.FileName}";
+        PromptTitle.Text = $"AI prompt for {Prompt.FileName}";
         PromptHeadline.Text = Prompt.Headline;
         CompositePreview.Source = Prompt.Composite;
+        string potential = Prompt.Outlook.Verdict switch
+        {
+            RestorationVerdict.Good => "Good",
+            RestorationVerdict.Fair => "Fair",
+            RestorationVerdict.Poor => "Poor",
+            _ => "Very poor"
+        };
+        RestorationOutlookLabel.Text = $"Restoration Outlook - {potential} ({Prompt.Outlook.Likelihood}%)";
+        RestorationOutlookText.Text = Prompt.RestorationSummary.ReplaceLineEndings(Environment.NewLine);
+        RestorationOutlookText.ScrollToHome();
         PromptText.Text = Prompt.Markdown.ReplaceLineEndings(Environment.NewLine);
         PromptText.ScrollToHome();
         ReportCopy(LlmPromptParts.All, result.CopyError);

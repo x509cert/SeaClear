@@ -15,7 +15,7 @@ internal enum LlmPromptParts { All, Text, Image }
 /// A gathered LLM prompt. <see cref="Markdown"/> uses "\n" line breaks and leaves the images out, <see cref="ClipboardHtml"/> is
 /// CF_HTML with images A and B embedded, and <see cref="Composite"/> shows image A above image B with their captions.
 /// </summary>
-internal sealed record LlmPrompt(string FileName, string Headline, RestorationOutlook Outlook, string Markdown, string ClipboardHtml,
+internal sealed record LlmPrompt(string FileName, string Headline, RestorationOutlook Outlook, string RestorationSummary, string Markdown, string ClipboardHtml,
     BitmapSource Composite, byte[] CompositePng);
 
 /// <summary>A gathered prompt and, when the automatic copy failed, the reason.</summary>
@@ -94,7 +94,7 @@ internal static class LlmPromptService
             token.ThrowIfCancellationRequested();
             var document = LlmPromptBuilder.Build(input);
             return new LlmPrompt(input.FileName, LlmPromptBuilder.Headline(input), input.Frames[input.ImageFrame].Outlook,
-                document.ToMarkdown(), PromptDocument.ToClipboardHtml(document.ToHtml(images)), composite,
+                LlmPromptBuilder.RestorationSummary(input), document.ToMarkdown(), PromptDocument.ToClipboardHtml(document.ToHtml(images)), composite,
                 Encode(new PngBitmapEncoder(), composite));
         }, token);
     }
@@ -130,7 +130,7 @@ internal static class LlmPromptService
         var statistics = new ImageStatistics[times.Length];
         PhotoFrame? image = null;
         int completed = 0, total = times.Length + 1;
-        string Status(int done) => $"Gathering LLM prompt: {done} of {total} frames read. Esc cancels.";
+        string Status(int done) => $"Gathering AI prompt: {done} of {total} frames read. Esc cancels.";
         progress?.Report(Status(0));
         var details = VideoService.ProbeCaptureDetailsAsync(source.Path, token);
         // Index -1 reads image A at preview size; the others measure statistics. Each is an independent FFmpeg seek.

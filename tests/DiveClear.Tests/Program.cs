@@ -87,6 +87,11 @@ internal static partial class Program
                     await RunPhotoHoverTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--fullscreen-photos-only"))
+                {
+                    await RunFullscreenPhotoTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--linked-rgb-only"))
                 {
                     await RunLinkedRgbTests();
@@ -204,6 +209,7 @@ internal static partial class Program
                 await RunMediaLayoutTests();
                 await RunPlaybackStallTests();
                 await RunPresentationTests();
+                await RunFullscreenPhotoTests();
                 await RunPanelTests();
                 await RunEditorTests();
                 await RunLinkedRgbTests();
@@ -1564,11 +1570,14 @@ internal static partial class Program
         });
     }
 
-    private static void PresentationKey(UIElement target, System.Windows.Input.Key key)
+    private static void PresentationKey(UIElement target, System.Windows.Input.Key key, bool isRepeat = false)
     {
         var args = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
             PresentationSource.FromVisual(target), Environment.TickCount, key)
         { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+        if (isRepeat)
+            typeof(System.Windows.Input.KeyEventArgs).GetMethod("SetRepeat",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(args, [true]);
         target.RaiseEvent(args);
         Check(args.Handled, $"{key} did not route to the presentation handler.");
     }
@@ -1774,6 +1783,141 @@ internal static partial class Program
                 if (owner.IsVisible)
                     owner.Close();
             }
+        });
+    }
+
+    private static async Task WaitForFullscreenPhoto(EditorViewModel editor, string name)
+    {
+        var timer = Stopwatch.StartNew();
+        while ((editor.IsBusy || editor.FileName != name) && timer.Elapsed < TimeSpan.FromSeconds(10))
+            await Task.Delay(20);
+        Check(!editor.IsBusy && editor.FileName == name, $"Fullscreen review did not settle on {name}: {editor.Status}");
+    }
+
+    private static async Task RunFullscreenPhotoTests()
+    {
+        await TestAsync("Fullscreen photo arrows navigate without wrapping and Delete safely recycles and advances through the queue", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "fullscreen-photo-review");
+            string recycled = Path.Combine(folder, "recycled");
+            Directory.CreateDirectory(recycled);
+            string fixture = CreateFixture("fullscreen-photo-review.png", 48, 32);
+            byte[] original = File.ReadAllBytes(fixture);
+            foreach (string name in new[] { "01-first.png", "02-second.png", "03-last.png" })
+                File.Copy(fixture, Path.Combine(folder, name));
+            int recycleCalls = 0;
+            var deleting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishDelete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var editor = new EditorViewModel(async path =>
+            {
+                recycleCalls++;
+                deleting.TrySetResult();
+                await finishDelete.Task;
+                File.Move(path, Path.Combine(recycled, Path.GetFileName(path)));
+            });
+            var owner = new MainWindow(editor);
+            try
+            {
+                await ShowLinkedRgbWindowAsync(owner);
+                await editor.OpenFolderAsync(folder);
+                await editor.ThumbnailsLoaded;
+                PresentationKey(owner, System.Windows.Input.Key.F12);
+                var fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
+                var preview = (Image)fullscreen.FindName("FullscreenImage");
+                var comparison = (Button)fullscreen.FindName("FullscreenOriginalButton");
+                comparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                comparison.Focus();
+                PresentationKey(comparison, System.Windows.Input.Key.Left);
+                Check(editor.FileName == "01-first.png" && !editor.IsBusy,
+                    "Left at the first photo wrapped or changed selection.");
+                PresentationKey(comparison, System.Windows.Input.Key.Right);
+                await WaitForFullscreenPhoto(editor, "02-second.png");
+                fullscreen.UpdateLayout();
+                Check(fullscreen.IsVisible && fullscreen.ShowOriginal && editor.SelectedMediaIndex == 1
+                    && ReferenceEquals(preview.Source, editor.OriginalPreview),
+                    "Right exited fullscreen, lost the source-view choice, or failed to update the shared selection.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Left);
+                await WaitForFullscreenPhoto(editor, "01-first.png");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Right);
+                await WaitForFullscreenPhoto(editor, "02-second.png");
+                Check(Directory.GetFiles(folder).All(path => File.ReadAllBytes(path).SequenceEqual(original)),
+                    "Browsing fullscreen photos modified an original.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Delete, isRepeat: true);
+                Check(!editor.IsBusy && recycleCalls == 0, "A repeated Delete started a recycle operation.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Delete);
+                await deleting.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Check(editor.IsBusy && recycleCalls == 1, "Delete did not start the existing review/recycle operation.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Left);
+                PresentationKey(fullscreen, System.Windows.Input.Key.Right);
+                PresentationKey(fullscreen, System.Windows.Input.Key.Delete);
+                Check(editor.SelectedMediaIndex == 1 && recycleCalls == 1,
+                    "Keys during a pending delete navigated away or started another deletion.");
+                finishDelete.TrySetResult();
+                await WaitForFullscreenPhoto(editor, "03-last.png");
+                Check(fullscreen.IsVisible && fullscreen.ShowOriginal && editor.MediaItems.Count == 2
+                    && editor.SelectedMediaIndex == 1 && File.ReadAllBytes(Path.Combine(recycled, "02-second.png")).SequenceEqual(original),
+                    "Delete did not recycle exactly the selected original and advance in fullscreen.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Delete, isRepeat: true);
+                Check(!editor.IsBusy && recycleCalls == 1 && editor.FileName == "03-last.png",
+                    "Holding Delete recycled the next photo after advancing.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Right);
+                Check(editor.FileName == "03-last.png" && !editor.IsBusy, "Right at the final photo wrapped.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Delete);
+                await WaitForFullscreenPhoto(editor, "01-first.png");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Delete);
+                var timer = Stopwatch.StartNew();
+                while ((editor.IsBusy || fullscreen.IsVisible) && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(!fullscreen.IsVisible && owner.IsVisible && !editor.HasImage && editor.MediaItems.Count == 0
+                    && recycleCalls == 3 && Directory.GetFiles(recycled).Length == 3
+                    && Directory.GetFiles(recycled).All(path => File.ReadAllBytes(path).SequenceEqual(original))
+                    && !Directory.Exists(Path.Combine(folder, "original")) && !Directory.Exists(Path.Combine(folder, "color_corrected")),
+                    "Deleting the final photo left an empty fullscreen window or used an unsafe review action.");
+                owner.UpdateLayout();
+                Check(!((Grid)owner.FindName("ComparisonSurface")).IsVisible
+                    && !((Border)owner.FindName("EditedPane")).IsVisible,
+                    "The comparison divider or labels remained visible after deleting the last image.");
+            }
+            finally { finishDelete.TrySetResult(); owner.Close(); }
+        });
+        await TestAsync("Fullscreen standalone photo arrows are safe and a failed Delete retains the image, edits and fullscreen", async () =>
+        {
+            string photo = CreateFixture("fullscreen-photo-failed-delete.png", 48, 32);
+            byte[] original = File.ReadAllBytes(photo);
+            int attempts = 0;
+            var editor = new EditorViewModel(_ =>
+            {
+                attempts++;
+                throw new IOException("Test recycle failure");
+            });
+            var owner = new MainWindow(editor);
+            try
+            {
+                await ShowLinkedRgbWindowAsync(owner);
+                await editor.LoadAsync(photo);
+                editor.RedGain = 120;
+                editor.RotateRight();
+                await WaitForPreview(editor);
+                var settings = EditorSettings(editor);
+                PresentationKey(owner, System.Windows.Input.Key.F12);
+                var fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
+                PresentationKey(fullscreen, System.Windows.Input.Key.Left);
+                PresentationKey(fullscreen, System.Windows.Input.Key.Right);
+                Check(editor.SelectedMediaIndex == -1 && editor.FileName == Path.GetFileName(photo) && !editor.IsBusy,
+                    "Standalone arrows attempted to navigate outside a queue.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Delete);
+                var timer = Stopwatch.StartNew();
+                while (editor.IsBusy && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(attempts == 1 && !editor.IsBusy && editor.Status.Contains("Test recycle failure")
+                    && editor.HasImage && fullscreen.IsVisible && editor.FileName == Path.GetFileName(photo)
+                    && EditorSettings(editor) == settings && editor.RotationDegrees == 90
+                    && File.ReadAllBytes(photo).SequenceEqual(original),
+                    "A failed fullscreen Delete discarded the current photo, settings, source, or error.");
+                PresentationKey(fullscreen, System.Windows.Input.Key.Escape);
+                Check(!fullscreen.IsVisible && owner.IsVisible, "Escape did not still return from fullscreen.");
+            }
+            finally { owner.Close(); }
         });
     }
 

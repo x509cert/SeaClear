@@ -48,7 +48,18 @@
                         Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
                         Padding="12,5" Margin="0,0,12,0" ToolTip="Play / stop (P or Space). Stop keeps the current frame."
                         AutomationProperties.AutomationId="FullscreenPlayback"/>
-                <TextBlock Text="F12 / Esc to return" Foreground="#E8F0F4" VerticalAlignment="Center"/>
+                <TextBlock Foreground="#E8F0F4" VerticalAlignment="Center">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="F12 / Esc to return"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsVideo}" Value="False">
+                                    <Setter Property="Text" Value="Left / Right: browse | Delete: Recycle Bin | F12 / Esc to return"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
         </Border>
     </Grid>

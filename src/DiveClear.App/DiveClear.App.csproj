@@ -6,6 +6,7 @@
     <Resource Include="Assets\SeaClear.ico" />
     <Resource Include="Assets\SeaClear.png" />
     <EmbeddedResource Include="Shaders\ColorCorrection.hlsl" LogicalName="SeaClear.ColorCorrection.hlsl" />
+    <Content Include="LlmPrompt.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup Condition="Exists('..\..\tools\ffmpeg')">

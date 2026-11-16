@@ -1,8 +1,12 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using DiveClear.App;
+using DiveClear.Core;
 
 namespace DiveClear.Tests;
 
@@ -10,6 +14,7 @@ internal static partial class Program
 {
     private static async Task RunMediaLayoutTests()
     {
+        await RunParadeClippingTests();
         await TestAsync("RGB parade remains a live display without hover input or image highlights; image inspection still works", async () =>
         {
             var window = new MainWindow();
@@ -175,6 +180,201 @@ internal static partial class Program
                     "Closing the editor left its floating file ribbon open.");
             }
             finally { if (window.IsVisible) window.Close(); }
+        });
+    }
+
+    private static PhotoFrame ParadeClippingFrame(int channel, int clippedPixels = 10_000, bool transparent = false, byte level = 255)
+    {
+        var pixels = new byte[100 * 100 * 4];
+        for (int i = 0; i < 10_000; i++)
+        {
+            pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 64;
+            pixels[i * 4 + 3] = 255;
+            if (channel >= 0 && i < clippedPixels)
+            {
+                pixels[i * 4 + 2 - channel] = level;
+                if (transparent)
+                    pixels[i * 4 + 3] = 0;
+            }
+        }
+        return new(pixels, 100, 100, 96, 96);
+    }
+
+    private static async Task WaitForParadeCondition(Func<bool> ready, string failure)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!ready() && timer.Elapsed < TimeSpan.FromSeconds(4))
+            await Task.Delay(10);
+        Check(ready(), failure);
+    }
+
+    private static async Task RunParadeClippingTests()
+    {
+        await TestAsync("Raised exposure still warns when Protect highlights keeps corrected channels below 255", async () =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                await editor.LoadAsync(CreateFixture("protected-parade-clipping.png", 80, 60));
+                editor.Reset();
+                editor.ProtectHighlights = true;
+                await WaitForPreview(editor);
+                var chart = (RgbParadeControl)window.FindName("ParadeChart");
+                await CheckParadeMatchesPreview(chart, editor);
+                Check(chart.ProtectHighlights, "The corrected parade did not receive the highlight-protection setting.");
+                editor.Exposure = 3;
+                await WaitForPreview(editor);
+                await CheckParadeMatchesPreview(chart, editor);
+                byte[] corrected = ReadPixels(editor.EditedPreview!);
+                Check(!corrected.Where((_, i) => i % 4 != 3).Contains((byte)255),
+                    "The protected test image unexpectedly hard-clipped at 255.");
+                await WaitForParadeCondition(() => chart.ClippingWarningOpacity(1) > 0 && chart.ClippingWarningOpacity(2) > 0,
+                    "Protect highlights hid the exposure warning despite green and blue exceeding unprotected white.");
+                Check(chart.ClippingWarningOpacity(0) == 0, "The red channel warned despite staying below white.");
+                editor.Comparison = ComparisonMode.Single;
+                editor.ShowOriginal = true;
+                await CheckParadeMatchesPreview(chart, editor);
+                await Task.Delay(300);
+                Check(!chart.ProtectHighlights && Enumerable.Range(0, 3).All(channel => chart.ClippingWarningOpacity(channel) == 0),
+                    "The original-only scope retained the corrected image's clipping warnings.");
+            }
+            finally { window.Close(); }
+        });
+
+        await TestAsync("Sustained RGB clipping keeps a white top-center warning visible per channel and fades half a second after clearing", async () =>
+        {
+            var chart = new RgbParadeControl();
+            var window = new Window { Content = chart, Width = 390, Height = 230, ShowInTaskbar = false };
+            try
+            {
+                window.Show();
+                var live = ParadeClippingFrame(-1).UpdateBitmap(null);
+                chart.Source = live;
+                long version = 0;
+                for (int channel = 0; channel < 3; channel++)
+                {
+                    var frame = ParadeClippingFrame(channel);
+                    frame.UpdateBitmap(live);
+                    chart.FrameVersion = ++version;
+                    await WaitForParadeCondition(() => chart.RenderedVersion == version, "The clipping frame was not rendered.");
+                    Check(chart.ClippingWarningOpacity(channel) == 0, "A new clipped frame warned before sustained clipping was established.");
+                    for (int update = 0; update < 6; update++)
+                    {
+                        frame.UpdateBitmap(live);
+                        chart.FrameVersion = ++version;
+                        await WaitForParadeCondition(() => chart.RenderedVersion == version, "A live clipping frame was not rendered.");
+                    }
+                    Check(chart.ClippingWarningOpacity(channel) > 0, "Live bitmap updates kept restarting sustained-clipping detection.");
+                    Check(Enumerable.Range(0, 3).Where(other => other != channel).All(other => chart.ClippingWarningOpacity(other) == 0),
+                        "A clipped channel warned in another channel's panel.");
+
+                    var raster = new RenderTargetBitmap((int)Math.Ceiling(chart.ActualWidth), (int)Math.Ceiling(chart.ActualHeight),
+                        96, 96, PixelFormats.Pbgra32);
+                    raster.Render(chart);
+                    byte[] rendered = ReadPixels(raster);
+                    double center = 28 + (channel + 0.5) * (chart.ActualWidth - 29) / 3;
+                    bool whiteAbove = false, whiteBelow = false;
+                    int top = int.MaxValue, bottom = -1;
+                    for (int y = 0; y < 32; y++)
+                        for (int x = (int)center - 10; x <= (int)center + 10; x++)
+                        {
+                            int offset = (y * raster.PixelWidth + x) * 4;
+                            int low = Math.Min(rendered[offset], Math.Min(rendered[offset + 1], rendered[offset + 2]));
+                            int high = Math.Max(rendered[offset], Math.Max(rendered[offset + 1], rendered[offset + 2]));
+                            if (low > 30 && high - low <= 2)
+                            {
+                                whiteAbove |= y < 8;
+                                whiteBelow |= y > 8;
+                                top = Math.Min(top, y);
+                                bottom = Math.Max(bottom, y);
+                            }
+                        }
+                    Check(whiteAbove && whiteBelow && bottom - top >= 13,
+                        "The enlarged white warning did not straddle the channel's top edge.");
+                    await Task.Delay(600);
+                    Check(chart.ClippingWarningOpacity(channel) == 1, "The warning disappeared while clipping continued.");
+                    frame.UpdateBitmap(live);
+                    chart.FrameVersion = ++version;
+                    await WaitForParadeCondition(() => chart.RenderedVersion == version, "The repeated clipping frame was not rendered.");
+                    await Task.Delay(300);
+                    Check(chart.ClippingWarningOpacity(channel) == 1 && ReadPixels(live).SequenceEqual(frame.Pixels),
+                        "A continuously clipped channel lost its warning or the warning modified image pixels.");
+                    ParadeClippingFrame(-1).UpdateBitmap(live);
+                    chart.FrameVersion = ++version;
+                    await WaitForParadeCondition(() => chart.RenderedVersion == version, "The clear frame was not rendered.");
+                    double initial = chart.ClippingWarningOpacity(channel);
+                    await Task.Delay(150);
+                    Check(chart.ClippingWarningOpacity(channel) > 0 && chart.ClippingWarningOpacity(channel) < initial,
+                        $"The warning did not fade progressively after clipping cleared: channel {channel}, initial {initial}, current {chart.ClippingWarningOpacity(channel)}.");
+                    await Task.Delay(450);
+                    Check(chart.ClippingWarningOpacity(channel) == 0, "The warning did not finish its half-second fade.");
+                }
+                ParadeClippingFrame(-1).UpdateBitmap(live);
+                chart.FrameVersion = ++version;
+                await WaitForParadeCondition(() => chart.RenderedVersion == version, "The clear frame was not rendered.");
+                ParadeClippingFrame(2).UpdateBitmap(live);
+                chart.FrameVersion = ++version;
+                await WaitForParadeCondition(() => chart.ClippingWarningOpacity(2) > 0, "Clearing and clipping again did not rearm the warning.");
+            }
+            finally { window.Close(); }
+        });
+
+        await TestAsync("Parade clipping ignores small peaks, sub-ceiling levels, transparent pixels and transients, and stops when hidden or suspended", async () =>
+        {
+            var chart = new RgbParadeControl();
+            var window = new Window { Content = chart, Width = 390, Height = 230, ShowInTaskbar = false };
+            try
+            {
+                window.Show();
+                var live = ParadeClippingFrame(-1).UpdateBitmap(null);
+                chart.Source = live;
+                long version = 0;
+                async Task ShowFrame(PhotoFrame frame)
+                {
+                    frame.UpdateBitmap(live);
+                    chart.FrameVersion = ++version;
+                    await WaitForParadeCondition(() => chart.RenderedVersion == version, "The test frame was not rendered.");
+                }
+                chart.ProtectHighlights = true;
+                byte[] protectedWhite = ColorProcessor.Process(ParadeClippingFrame(0).Pixels, 100, 100,
+                    CorrectionSettings.Neutral with { ProtectHighlights = true });
+                await ShowFrame(new PhotoFrame(protectedWhite, 100, 100, 96, 96));
+                await Task.Delay(300);
+                Check(chart.ClippingWarningOpacity(0) == 0, "Normally protected white was mistaken for overexposure.");
+                chart.ProtectHighlights = false;
+                foreach (var frame in new[]
+                {
+                    ParadeClippingFrame(0, 99), ParadeClippingFrame(1, transparent: true), ParadeClippingFrame(2, level: 254)
+                })
+                {
+                    await ShowFrame(frame);
+                    await Task.Delay(300);
+                    Check(Enumerable.Range(0, 3).All(channel => chart.ClippingWarningOpacity(channel) == 0),
+                        "A tiny highlight, hidden pixel, or sub-ceiling level triggered a warning.");
+                }
+                await ShowFrame(ParadeClippingFrame(0));
+                await ShowFrame(ParadeClippingFrame(-1));
+                await Task.Delay(300);
+                Check(chart.ClippingWarningOpacity(0) == 0, "A brief clipped frame triggered a sustained-clipping warning.");
+                await ShowFrame(ParadeClippingFrame(1, 100));
+                chart.Visibility = Visibility.Collapsed;
+                await Task.Delay(300);
+                Check(chart.ClippingWarningOpacity(1) == 0, "A hidden scope retained pending clipping work.");
+                chart.Visibility = Visibility.Visible;
+                await WaitForParadeCondition(() => chart.ClippingWarningOpacity(1) > 0, "Visible clipping did not resume after showing the scope.");
+                chart.Suspended = true;
+                Check(chart.ClippingWarningOpacity(1) == 0, "Suspension retained a clipping animation.");
+                await Task.Delay(300);
+                Check(chart.ClippingWarningOpacity(1) == 0, "A suspended scope restarted its clipping warning.");
+                chart.Suspended = false;
+                await WaitForParadeCondition(() => chart.ClippingWarningOpacity(1) > 0, "Clipping did not resume after suspension.");
+                chart.Source = null;
+                Check(Enumerable.Range(0, 3).All(channel => chart.ClippingWarningOpacity(channel) == 0),
+                    "Clearing the source retained clipping animations.");
+            }
+            finally { window.Close(); }
         });
     }
 }

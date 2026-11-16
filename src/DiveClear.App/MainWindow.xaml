@@ -134,8 +134,8 @@
                     </StackPanel>
                     <Button x:Name="LlmPromptButton" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
                         IsEnabled="{Binding CanToggleLlmPrompt}" MinWidth="96" Margin="0,0,8,0"
-                        ToolTip="Copy a color-correction prompt for an LLM: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
-                        AutomationProperties.Name="LLM prompt" AutomationProperties.AutomationId="LlmPrompt"/>
+                        ToolTip="Copy a color-correction prompt for AI: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
+                        AutomationProperties.Name="AI prompt" AutomationProperties.AutomationId="LlmPrompt"/>
                     <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}"
                         ToolTip="Open a folder of photos and videos (Ctrl+Shift+O)"
                         AutomationProperties.Name="Open folder" AutomationProperties.AutomationId="OpenFolder"/>
@@ -698,7 +698,18 @@
                             </StackPanel.Style>
                             <local:RgbParadeControl x:Name="ParadeChart" Source="{Binding Preview}" FrameVersion="{Binding PreviewVersion}" RotationDegrees="{Binding RotationDegrees}"
                                 Height="180" AutomationProperties.Name="RGB parade" AutomationProperties.AutomationId="RgbParade"
-                                ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. Brighter traces mean more pixels. Fully transparent pixels are excluded."/>
+                                ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. A white ! warns of persistent clipping or overexposure compressed by Protect highlights; it stays visible until the condition clears, then fades over 0.5 seconds. Brighter traces mean more pixels. Fully transparent pixels are excluded.">
+                                <local:RgbParadeControl.Style>
+                                    <Style TargetType="local:RgbParadeControl">
+                                        <Setter Property="ProtectHighlights" Value="{Binding ProtectHighlights}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowOriginal}" Value="True">
+                                                <Setter Property="ProtectHighlights" Value="False"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </local:RgbParadeControl.Style>
+                            </local:RgbParadeControl>
                         </StackPanel>
                         <StackPanel>
                             <StackPanel.Style>

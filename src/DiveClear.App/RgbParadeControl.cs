@@ -1,7 +1,10 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using DiveClear.Core;
 
 namespace DiveClear.App;
@@ -15,10 +18,26 @@ public sealed class RgbParadeControl : FrameworkElement
         value => value is 0 or 90 or 180 or 270);
     public static readonly DependencyProperty FrameVersionProperty = DependencyProperty.Register(
         nameof(FrameVersion), typeof(long), typeof(RgbParadeControl), new PropertyMetadata(0L, RequestChanged));
+    public static readonly DependencyProperty ProtectHighlightsProperty = DependencyProperty.Register(
+        nameof(ProtectHighlights), typeof(bool), typeof(RgbParadeControl), new PropertyMetadata(false, RequestChanged));
 
     private static readonly Brush LabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(158, 178, 190)));
     private static readonly Pen GridPen = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(65, 158, 178, 190)), 0.5));
     private static readonly Typeface LabelFont = new("Segoe UI");
+    private static readonly Typeface WarningFont = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static readonly DependencyProperty[] ClippingOpacityProperties = new[] { "Red", "Green", "Blue" }
+        .Select(channel => DependencyProperty.Register(channel + "ClippingOpacity", typeof(double), typeof(RgbParadeControl),
+            new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender))).ToArray();
+    private static readonly DoubleAnimation ClippingFade = Freeze(new DoubleAnimation(1, 0, TimeSpan.FromSeconds(0.5))
+    {
+        FillBehavior = FillBehavior.HoldEnd
+    });
+    // Warn above the protected rendering of linear white, without mistaking Auto RGB's normal target for overexposure.
+    private static readonly int ProtectedClippingLevel = Math.Min(255,
+        ColorProcessor.Process([255, 255, 255, 255], 1, 1, CorrectionSettings.Neutral with { ProtectHighlights = true })[0] + 1);
+    private readonly DispatcherTimer clippingTimer;
+    private readonly long[] clippingSince = new long[3];
+    private readonly bool[] clippingLatched = new bool[3];
     private WriteableBitmap? trace;
     private byte[] pixels = [];
     private byte[] raster = [];
@@ -26,6 +45,7 @@ public sealed class RgbParadeControl : FrameworkElement
     private int[]? displayedBins;
     private readonly Dictionary<string, FormattedText> labels = new();
     private double labelDpi;
+    private Rect warningInkBounds;
     private bool pending;
     private bool updating;
     private bool suspended;
@@ -44,7 +64,9 @@ public sealed class RgbParadeControl : FrameworkElement
             if (suspended == value)
                 return;
             suspended = value;
-            if (!value)
+            if (value)
+                ResetClippingWarnings();
+            else
                 Request();
         }
     }
@@ -67,8 +89,16 @@ public sealed class RgbParadeControl : FrameworkElement
         set => SetValue(FrameVersionProperty, value);
     }
 
+    public bool ProtectHighlights
+    {
+        get => (bool)GetValue(ProtectHighlightsProperty);
+        set => SetValue(ProtectHighlightsProperty, value);
+    }
+
     public RgbParadeControl()
     {
+        clippingTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(50) };
+        clippingTimer.Tick += CheckClippingWarnings;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.LowQuality);
         IsHitTestVisible = false;
         IsVisibleChanged += (_, _) =>
@@ -86,6 +116,9 @@ public sealed class RgbParadeControl : FrameworkElement
         var control = (RgbParadeControl)sender;
         if (args.Property == RotationDegreesProperty || args.NewValue is null)
             control.Clear();
+        else if (args.Property == SourceProperty && !ReferenceEquals(args.OldValue, args.NewValue)
+            || args.Property == ProtectHighlightsProperty)
+            control.ResetClippingWarnings();
         control.Request();
     }
 
@@ -97,6 +130,7 @@ public sealed class RgbParadeControl : FrameworkElement
         Parade = null;
         RenderedSource = null;
         RenderedVersion = -1;
+        ResetClippingWarnings();
         InvalidateVisual();
     }
 
@@ -144,6 +178,7 @@ public sealed class RgbParadeControl : FrameworkElement
                 RenderedSource = source;
                 RenderedVersion = frameVersion;
                 LastError = null;
+                UpdateClippingWarnings(result);
                 InvalidateVisual();
             }
         }
@@ -191,6 +226,73 @@ public sealed class RgbParadeControl : FrameworkElement
 
     internal const int RasterWidth = RgbParade.Columns * 3;
 
+    internal double ClippingWarningOpacity(int channel) => (double)GetValue(ClippingOpacityProperties[channel]);
+
+    private void UpdateClippingWarnings(RgbParade parade)
+    {
+        if (suspended)
+            return;
+        long now = Stopwatch.GetTimestamp();
+        int ceiling = ProtectHighlights ? ProtectedClippingLevel : 255;
+        for (int channel = 0; channel < 3; channel++)
+        {
+            long clipped = 0;
+            for (int column = 0; column < RgbParade.Columns; column++)
+                for (int level = ceiling; level < 256; level++)
+                    clipped += parade[channel, column, level];
+            if (parade.SampleCount > 0 && clipped * 100 >= parade.SampleCount)
+            {
+                if (!clippingLatched[channel] && clippingSince[channel] == 0)
+                    clippingSince[channel] = now;
+            }
+            else
+            {
+                clippingSince[channel] = 0;
+                if (clippingLatched[channel])
+                {
+                    clippingLatched[channel] = false;
+                    BeginAnimation(ClippingOpacityProperties[channel], ClippingFade);
+                }
+            }
+        }
+        if (clippingSince.Any(start => start != 0))
+            clippingTimer.Start();
+        else
+            clippingTimer.Stop();
+    }
+
+    private void CheckClippingWarnings(object? sender, EventArgs e)
+    {
+        if (!IsVisible || suspended || Source is null)
+        {
+            ResetClippingWarnings();
+            return;
+        }
+        for (int channel = 0; channel < 3; channel++)
+        {
+            if (clippingSince[channel] == 0 || Stopwatch.GetElapsedTime(clippingSince[channel]).TotalMilliseconds < 200)
+                continue;
+            clippingSince[channel] = 0;
+            clippingLatched[channel] = true;
+            BeginAnimation(ClippingOpacityProperties[channel], null);
+            SetValue(ClippingOpacityProperties[channel], 1d);
+        }
+        if (clippingSince.All(start => start == 0))
+            clippingTimer.Stop();
+    }
+
+    private void ResetClippingWarnings()
+    {
+        clippingTimer.Stop();
+        Array.Clear(clippingSince);
+        Array.Clear(clippingLatched);
+        foreach (var property in ClippingOpacityProperties)
+        {
+            BeginAnimation(property, null);
+            SetValue(property, 0d);
+        }
+    }
+
     protected override void OnRender(DrawingContext context)
     {
         base.OnRender(context);
@@ -212,12 +314,19 @@ public sealed class RgbParadeControl : FrameworkElement
             if (channel > 0)
                 context.DrawLine(GridPen, new Point(x, plot.Top), new Point(x, plot.Bottom));
             Text(context, channel == 0 ? "R" : channel == 1 ? "G" : "B", x + plot.Width / 6 - 4, plot.Bottom + 3);
+            double warningOpacity = ClippingWarningOpacity(channel);
+            if (warningOpacity > 0)
+            {
+                context.PushOpacity(warningOpacity);
+                Text(context, "!", x + plot.Width / 6, plot.Top, warning: true);
+                context.Pop();
+            }
         }
         if (LastError is not null)
             Text(context, "Scope unavailable", plot.Left + 8, plot.Top + 8);
     }
 
-    private void Text(DrawingContext context, string value, double x, double y)
+    private void Text(DrawingContext context, string value, double x, double y, bool warning = false)
     {
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (labelDpi != dpi)
@@ -228,8 +337,15 @@ public sealed class RgbParadeControl : FrameworkElement
         if (!labels.TryGetValue(value, out var text))
         {
             text = new FormattedText(value, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                LabelFont, 10, LabelBrush, dpi);
+                warning ? WarningFont : LabelFont, warning ? 22 : 10, warning ? Brushes.White : LabelBrush, dpi);
             labels.Add(value, text);
+            if (warning)
+                warningInkBounds = text.BuildGeometry(new Point()).Bounds;
+        }
+        if (warning)
+        {
+            x -= warningInkBounds.Left + warningInkBounds.Width / 2;
+            y -= warningInkBounds.Top + warningInkBounds.Height / 2;
         }
         context.DrawText(text, new Point(x, y));
     }

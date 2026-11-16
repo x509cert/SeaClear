@@ -112,7 +112,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool IsGatheringLlmPrompt => llmPromptCancellation is not null;
     /// <summary>The LLM prompt button gathers a prompt or, while one is being gathered, cancels it.</summary>
     public bool CanToggleLlmPrompt => IsGatheringLlmPrompt || CanGatherLlmPrompt;
-    public string LlmPromptLabel => IsGatheringLlmPrompt ? "Cancel prompt" : "LLM prompt";
+    public string LlmPromptLabel => IsGatheringLlmPrompt ? "Cancel prompt" : "AI prompt";
     public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos); }
     public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
     internal bool IsRefreshingMediaItems { get; private set; }
@@ -1595,7 +1595,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         NotifyLlmPrompt();
         try
         {
-            Status = "Gathering LLM prompt... Esc cancels.";
+            Status = "Gathering AI prompt... Esc cancels.";
             IProgress<string> progress = new Progress<string>(text =>
             {
                 if (ReferenceEquals(llmPromptCancellation, cancellation) && !cancellation.IsCancellationRequested)
@@ -1607,20 +1607,20 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 return null;
             string? error = LlmPromptClipboard.Copy(prompt, LlmPromptParts.All);
             Status = error is null
-                ? $"LLM prompt copied to the clipboard (text, HTML, and images A + B). {prompt.Headline}."
-                : $"LLM prompt ready, but the clipboard could not be set: {error}";
+                ? $"AI prompt copied to the clipboard (text, HTML, and images A + B). {prompt.Headline}."
+                : $"AI prompt ready, but the clipboard could not be set: {error}";
             return new(prompt, error);
         }
         // A cancelled FFmpeg read can fault instead of observing the token, so any failure after Esc counts as cancelled.
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
         {
             if (!disposed)
-                Status = "LLM prompt cancelled.";
+                Status = "AI prompt cancelled.";
         }
         catch (Exception ex) when (IsPhotoError(ex))
         {
             if (!disposed)
-                Status = $"Could not gather the LLM prompt: {ex.Message}";
+                Status = $"Could not gather the AI prompt: {ex.Message}";
         }
         finally
         {

@@ -1,7 +1,7 @@
 <Window x:Class="DiveClear.App.LlmPromptWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="SeaClear | LLM prompt" Icon="Assets/SeaClear.ico" Width="980" Height="860" MinWidth="640" MinHeight="520"
+        Title="SeaClear | AI prompt" Icon="Assets/SeaClear.ico" Width="980" Height="860" MinWidth="640" MinHeight="520"
         MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width}"
         MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
@@ -15,7 +15,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,12">
-            <TextBlock x:Name="PromptTitle" Text="LLM prompt" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="PromptTitle" Text="AI prompt" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="PromptHeadline" Foreground="#4DDCC3" FontWeight="SemiBold" Margin="0,6,0,0" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="LlmPromptHeadline"/>
             <TextBlock x:Name="CopyStatus" Foreground="#9EB2BE" Margin="0,6,0,0" TextWrapping="Wrap"
@@ -30,13 +30,29 @@
                 <Image x:Name="CompositePreview" Stretch="Uniform" Margin="6" RenderOptions.BitmapScalingMode="HighQuality"
                        AutomationProperties.Name="Images A and B as copied" AutomationProperties.AutomationId="LlmPromptImages"/>
             </Border>
-            <TextBox x:Name="PromptText" Grid.Column="1" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
-                     TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Background="#14212A" Foreground="#E8F0F4"
-                     BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                     AutomationProperties.Name="LLM prompt text" AutomationProperties.AutomationId="LlmPromptText"/>
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="2*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="5*"/>
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="RestorationOutlookLabel" Text="Restoration Outlook" TextWrapping="Wrap" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <TextBox x:Name="RestorationOutlookText" Grid.Row="1" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
+                         TextWrapping="Wrap" Background="#14212A" Foreground="#E8F0F4"
+                         BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.LabeledBy="{Binding ElementName=RestorationOutlookLabel}"
+                         AutomationProperties.Name="Restoration outlook" AutomationProperties.AutomationId="LlmPromptRestorationOutlook"/>
+                <TextBlock x:Name="PromptTextLabel" Grid.Row="2" Text="AI Prompt" FontSize="14" FontWeight="SemiBold" Margin="0,12,0,6"/>
+                <TextBox x:Name="PromptText" Grid.Row="3" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
+                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Background="#14212A" Foreground="#E8F0F4"
+                         BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.LabeledBy="{Binding ElementName=PromptTextLabel}"
+                         AutomationProperties.Name="AI prompt text" AutomationProperties.AutomationId="LlmPromptText"/>
+            </Grid>
         </Grid>
         <TextBlock Grid.Row="2" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="12"
-                   Text="Paste into the chat with Ctrl+V. Chat apps usually paste the text and attach the combined picture of images A and B; Word and Outlook paste the formatted prompt with both images inline. If an app pastes only one part, paste the text with Ctrl+Shift+V, or use Copy text and Copy images A + B one after the other. The prompt names only the file: no location, GPS, or capture date."/>
+                   Text="After copying data, paste the prompt into your AI tool of choice. If you do not see the text and image, you might need to copy the text and then the image."/>
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button x:Name="CopyAllButton" Content="Copy all" Click="CopyAll_Click" Margin="0,0,8,0"
                     ToolTip="Copy the text, the formatted prompt with images A and B, and the combined picture"
