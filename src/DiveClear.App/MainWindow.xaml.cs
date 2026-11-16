@@ -70,6 +70,13 @@ public partial class MainWindow : Window
         };
     }
 
+    internal void ApplyStartupLayout()
+    {
+        WindowState = WindowState.Maximized;
+        foreach (var section in new[] { DiveConditionsToggle, RgbGainToggle, RgbLuminosityToggle, ColorCorrectionToggle, VideoExportToggle })
+            section.IsChecked = section == RgbGainToggle;
+    }
+
     private void ToggleMediaRibbon_Click(object sender, RoutedEventArgs e)
     {
         HidePhotoHover();

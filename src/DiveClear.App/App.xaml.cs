@@ -7,6 +7,13 @@ namespace DiveClear.App;
 
 public partial class App : Application
 {
+    private void Application_Startup(object sender, StartupEventArgs e)
+    {
+        var window = new MainWindow();
+        window.ApplyStartupLayout();
+        window.Show();
+    }
+
     private void SliderThumb_PreviewMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left)

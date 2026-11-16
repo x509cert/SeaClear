@@ -1147,6 +1147,7 @@ internal static partial class Program
             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path
         ]);
         var window = (MainWindow)Application.Current.MainWindow;
+        RestoreNormalLayout(window);
         var editor = window.Editor;
         await editor.LoadAsync(path);
         editor.PausePlayback();
@@ -1892,6 +1893,17 @@ internal static partial class Program
         }
     }
 
+    private static readonly string[] AdjustmentSections = ["DiveConditions", "RgbGain", "RgbLuminosity", "ColorCorrection", "VideoExport"];
+
+    // The app's startup window opens maximized with most sections collapsed; tests that reuse it expect the normal layout.
+    private static void RestoreNormalLayout(MainWindow window)
+    {
+        window.WindowState = WindowState.Normal;
+        foreach (string section in AdjustmentSections)
+            ((System.Windows.Controls.Primitives.ToggleButton)window.FindName(section + "Toggle")).IsChecked = true;
+        window.UpdateLayout();
+    }
+
     private static async Task RunEditorTests()
     {
         using var errors = new StringWriter();
@@ -1902,6 +1914,12 @@ internal static partial class Program
         try
         {
             var editor = window.Editor;
+            Test("SeaClear opens maximized with only RGB channel gain expanded", () =>
+                Check(window.WindowState == WindowState.Maximized && AdjustmentSections.All(section =>
+                        ((System.Windows.Controls.Primitives.ToggleButton)window.FindName(section + "Toggle")).IsChecked == (section == "RgbGain")
+                        && ((FrameworkElement)window.FindName(section + "Content")).IsVisible == (section == "RgbGain")),
+                    "SeaClear did not open maximized with only RGB channel gain expanded."));
+            RestoreNormalLayout(window);
             await TestAsync("Desktop opens with disabled image actions", async () =>
             {
                 await Task.Delay(100);

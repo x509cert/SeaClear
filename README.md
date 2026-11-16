@@ -31,7 +31,7 @@ The script explicitly enables compiler optimization, tiered compilation, dynamic
 
 The script waits until the editor closes and reports an error if it exits unsuccessfully. It works from any current directory and stops if setup, build, or tests fail. The optional desktop tests require an interactive Windows session; video integration tests require the video tools. The bundled FFmpeg download is x64 and uses Windows x64 emulation on ARM64; a native ARM64 FFmpeg/ffprobe pair on PATH is also supported when no bundled tools are installed.
 
-You can also pass a photo, video, or folder path as the application's first argument.
+You can also pass a photo, video, or folder path as the application's first argument. SeaClear opens maximized, with only the **RGB CHANNEL GAIN (%)** adjustments expanded.
 
 ## Diagnostics
 
@@ -55,7 +55,7 @@ Canceling video work terminates the owned FFmpeg process directly instead of tra
 
 Use **- / +** beside **Files** in the main header to hide or restore the entire file ribbon. When hidden, **+ Show files** also appears at the bottom right. Navigation still works while it is hidden. **Float** moves the same ribbon into a separate window, retaining its selection, filters, thumbnails, and photo hover previews. **Dock**, or closing the floating window, returns it to the editor.
 
-Click an Adjustments section header (**DIVE CONDITIONS**, **RGB CHANNEL GAIN (%)**, **RGB CHANNEL LUMINOSITY (%)**, **COLOR AND DETAIL**, or **VIDEO EXPORT**) to collapse that section to its header row. Click the header again to expand it; the chevron points down while expanded. The RGB parade / histogram above the sections cannot be collapsed. Collapsing only hides controls, so their values still apply. **Pick neutral**, **Auto RGB**, and the luminosity **Link RGB** checkbox stay available in their headers. Sections keep their state when you open other media, press **Reset**, or float and dock Adjustments; all sections start expanded when SeaClear starts.
+Click an Adjustments section header (**DIVE CONDITIONS**, **RGB CHANNEL GAIN (%)**, **RGB CHANNEL LUMINOSITY (%)**, **COLOR AND DETAIL**, or **VIDEO EXPORT**) to collapse that section to its header row. Click the header again to expand it; the chevron points down while expanded. The RGB parade / histogram above the sections cannot be collapsed. Collapsing only hides controls, so their values still apply. **Pick neutral**, **Auto RGB**, and the luminosity **Link RGB** checkbox stay available in their headers. Sections keep their state when you open other media, press **Reset**, or float and dock Adjustments; when SeaClear starts, only **RGB CHANNEL GAIN (%)** is expanded.
 
 Video playback and correction-keyframe controls share one row, with a small separator before keyframes. They wrap on narrower windows instead of clipping. File details replace the scrub instructions above the timeline; scrubbing and cutting instructions remain in its tooltip.
 
