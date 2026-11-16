@@ -116,7 +116,7 @@ public static partial class VideoService
             "-pix_fmt", "bgra", "-fps_mode", "passthrough", "-threads:v", "1", "-f", "rawvideo", pipe.Url
         ]);
         using var cancellation = token.Register(() => Stop(process));
-        var errors = process.StandardError.ReadToEndAsync();
+        var errors = ReadToEndOffPoolAsync(process.StandardError);
         try
         {
             await pipe.ConnectAsync(process, errors, encoder: false, token);
@@ -128,13 +128,9 @@ public static partial class VideoService
                 progress();
             }
             await process.WaitForExitAsync(token);
-            CheckExit(process, await errors);
+            CheckExit(process, await errors, token);
         }
-        finally
-        {
-            Stop(process);
-            await process.WaitForExitAsync(CancellationToken.None);
-        }
+        finally { await StopAsync(process); }
     }
 
     private static SortedSet<long> AudioSampleStarts(double duration, int rate)

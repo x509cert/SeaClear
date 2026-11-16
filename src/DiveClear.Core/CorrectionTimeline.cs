@@ -46,6 +46,8 @@ public sealed class CorrectionTimeline
                 DistanceMeters = Blend(a.DistanceMeters, b.DistanceMeters),
                 Strength = Blend(a.Strength, b.Strength),
                 RedReconstruction = Blend(a.RedReconstruction, b.RedReconstruction),
+                RedSourceGreen = a.RedSourceGreen is null && b.RedSourceGreen is null
+                    ? null : Blend(a.EffectiveRedSourceGreen, b.EffectiveRedSourceGreen),
                 ArtificialLight = Blend(a.ArtificialLight, b.ArtificialLight),
                 Warmth = Blend(a.Warmth, b.Warmth),
                 Tint = Blend(a.Tint, b.Tint),

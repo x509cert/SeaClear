@@ -9,6 +9,8 @@ public sealed record CorrectionSettings
     public WaterType Water { get; init; }
     public double Strength { get; init; } = 0.75;
     public double RedReconstruction { get; init; }
+    /// <summary>Green share (0-1) of the Apply Red Filter estimate; blue supplies the rest. Null follows the water type.</summary>
+    public double? RedSourceGreen { get; init; }
     public double ArtificialLight { get; init; }
     public double Warmth { get; init; }
     public double Tint { get; init; }
@@ -32,12 +34,19 @@ public sealed record CorrectionSettings
         Dehaze = 0
     };
 
+    /// <summary>The green share Apply Red Filter uses: the explicit value, or 70% in blue water and 30% in green water.</summary>
+    public double EffectiveRedSourceGreen => RedSourceGreen ?? DefaultRedSourceGreen(Water);
+
+    public static double DefaultRedSourceGreen(WaterType water) => water == WaterType.Green ? 0.3 : 0.7;
+
     public void Validate()
     {
         Check(DepthMeters, 0, 60, nameof(DepthMeters));
         Check(DistanceMeters, 0, 15, nameof(DistanceMeters));
         Check(Strength, 0, 1, nameof(Strength));
         Check(RedReconstruction, 0, 1, nameof(RedReconstruction));
+        if (RedSourceGreen is { } redSourceGreen)
+            Check(redSourceGreen, 0, 1, nameof(RedSourceGreen));
         Check(ArtificialLight, 0, 1, nameof(ArtificialLight));
         Check(Warmth, -1, 1, nameof(Warmth));
         Check(Tint, -1, 1, nameof(Tint));

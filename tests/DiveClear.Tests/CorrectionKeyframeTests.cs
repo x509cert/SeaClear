@@ -36,6 +36,47 @@ internal static partial class Program
             Throws<ArgumentOutOfRangeException>(() => new CorrectionTimeline([new(0, first with { Exposure = 4 })]));
         });
 
+        Test("Clip analysis plans frame-aligned samples and keeps only the keyframes that blending needs", () =>
+        {
+            var plan = ClipAnalysis.PlanSamples(0.4, 7.9, 10, [3.02, 3, 7.9, 9.5, 0.3, double.NaN]);
+            Check(plan.Select(sample => sample.Seconds).SequenceEqual([0.4, 2.4, 3, 4.4, 6.4, 7.9])
+                && plan.Select(sample => sample.Required).SequenceEqual([false, false, true, false, false, true]),
+                "Samples were not every 2 seconds through both ends plus merged, frame-aligned keyframe times in range.");
+            var longClip = ClipAnalysis.PlanSamples(0, 600, 30, []);
+            Check(longClip.Length == ClipAnalysis.MaximumSamples && longClip[^1].Seconds == 600
+                && longClip.Zip(longClip.Skip(1)).All(pair => Math.Abs(pair.Second.Seconds - pair.First.Seconds - 10) < 1e-9),
+                "A long clip was not limited to evenly spaced samples.");
+            Check(ClipAnalysis.PlanSamples(1, 1, 30, [1]) is [{ Seconds: 1, Required: true }], "A one-frame range was not sampled once.");
+            Throws<ArgumentOutOfRangeException>(() => ClipAnalysis.PlanSamples(2, 1, 30, []));
+            Throws<ArgumentOutOfRangeException>(() => ClipAnalysis.PlanSamples(0, 1, 0, []));
+
+            ClipSample[] samples = [.. Enumerable.Range(0, 11).Select(i => new ClipSample(i * 2, false))];
+            static CorrectionSettings Fit(double red) => CorrectionSettings.Neutral with { RedGain = red, ProtectHighlights = true };
+            static IEnumerable<double> Times(IEnumerable<CorrectionKeyframe> keyframes) => keyframes.Select(keyframe => keyframe.Seconds);
+            var steady = ClipAnalysis.BuildKeyframes(samples, [.. samples.Select(_ => Fit(1.3))]);
+            Check(Times(steady).SequenceEqual([0, 20]) && steady.All(keyframe => keyframe.Settings == Fit(1.3)),
+                "A steady clip kept more than its end keyframes.");
+            var spike = ClipAnalysis.BuildKeyframes(samples, [.. samples.Select((_, i) => Fit(i == 5 ? 1.9 : 1.3))]);
+            Check(Times(spike).SequenceEqual([0, 20]) && spike.All(keyframe => keyframe.Settings.RedGain == 1.3),
+                "A one-sample spike, such as a passing fish, left a keyframe.");
+            var step = ClipAnalysis.BuildKeyframes(samples, [.. samples.Select((_, i) => Fit(i < 5 ? 1 : 1.6))]);
+            Check(Times(step).SequenceEqual([0, 8, 10, 20]), "A color change did not keep keyframes on both sides of the change.");
+            var curve = samples.Select(sample => Fit(1 + 0.5 * (1 - Math.Exp(-sample.Seconds / 5)))).ToArray();
+            var condensed = ClipAnalysis.BuildKeyframes(samples, curve);
+            var blended = new CorrectionTimeline(condensed);
+            Check(condensed.Length is > 2 and < 11
+                && samples.Select((sample, i) => Math.Abs(blended.Evaluate(sample.Seconds, curve[i]).RedGain - curve[i].RedGain)).Max() <= 0.01,
+                "Condensed keyframes did not follow a gradual change within about one 8-bit level.");
+            ClipSample[] required = [.. samples.Select((sample, i) => sample with { Required = i == 3 })];
+            Check(Times(ClipAnalysis.BuildKeyframes(required, [.. samples.Select(_ => Fit(1.3))])).SequenceEqual([0, 6, 20]),
+                "An existing keyframe time was condensed away.");
+            var protection = ClipAnalysis.BuildKeyframes(samples, [.. samples.Select((_, i) => Fit(1.3) with { ProtectHighlights = i >= 3 })]);
+            Check(Times(protection).SequenceEqual([0, 6, 20]) && !protection[0].Settings.ProtectHighlights && protection[1].Settings.ProtectHighlights,
+                "A highlight protection change was blended away.");
+            Throws<ArgumentException>(() => ClipAnalysis.BuildKeyframes(samples, [Fit(1)]));
+            Throws<ArgumentException>(() => ClipAnalysis.BuildKeyframes([new(1, false), new(1, false)], [Fit(1), Fit(1)]));
+        });
+
         await TestAsync("Restore loaded correction recovers each photo's original Auto RGB without resetting rotation or preferences", async () =>
         {
             var window = new MainWindow();
@@ -154,14 +195,26 @@ internal static partial class Program
                 CheckMarkers();
                 editor.VideoPosition = 0.2;
                 await WaitForPreview(editor);
+                var exposureControl = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Exposure (EV)");
+                int refreshAll = 0, exposureUpdates = 0, unchangedUpdates = 0;
+                void CountPlaybackNotifications(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+                {
+                    if (string.IsNullOrEmpty(e.PropertyName)) refreshAll++;
+                    else if (e.PropertyName == nameof(EditorViewModel.Exposure)) exposureUpdates++;
+                    else if (e.PropertyName is nameof(EditorViewModel.Depth) or nameof(EditorViewModel.RedGain)) unchangedUpdates++;
+                }
+                editor.PropertyChanged += CountPlaybackNotifications;
                 editor.StartPlayback();
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 while (editor.FramePosition < 0.8 && clock.Elapsed < TimeSpan.FromSeconds(10))
                     await Task.Delay(20);
                 editor.PausePlayback();
                 await WaitForPreview(editor);
+                editor.PropertyChanged -= CountPlaybackNotifications;
                 Check(editor.FramePosition >= 0.8 && Math.Abs(editor.Exposure - Math.Min(1, editor.FramePosition)) < 1e-10,
                     "Playback did not use the correction at the displayed source time.");
+                Check(refreshAll == 0 && exposureUpdates > 1 && unchangedUpdates == 0 && exposureControl.Value == editor.Exposure,
+                    $"Keyframed playback did not notify only the changed corrections (all={refreshAll}, exposure={exposureUpdates}, unchanged={unchangedUpdates}).");
                 editor.CutVideoAt(0.2, true);
                 await WaitForPreview(editor);
                 editor.CutVideoAt(1.8, false);
@@ -235,7 +288,7 @@ internal static partial class Program
             editor.VerificationMode = VideoVerificationMode.Full;
             editor.UseHardwareEncoding = false;
             var saved = await editor.ExportVersionedAsync(Path.Combine(TemporaryDirectory, "keyframed-versioned.mp4"));
-            Check(saved is not null && File.Exists(saved.Path) && editor.ExportDetails.Contains("correction keyframes")
+            Check(saved is not null && File.Exists(saved.Path) && editor.ExportDetails.Contains("Correction: SW (CPU)")
                 && editor.CorrectionKeyframes.Count == 2, $"Versioned save lost keyframes: {editor.Status}");
             var info = await VideoService.ProbeAsync(source);
             var timeline = new CorrectionTimeline(editor.CorrectionKeyframes);
@@ -257,6 +310,98 @@ internal static partial class Program
                 && original.SequenceEqual(afterSource)
                 && Directory.GetFiles(TemporaryDirectory, "keyframed-canceled.mp4.*.mp4").Length == 0,
                 "Canceled keyframed export changed files or leaked temporary output.");
+        });
+
+        string stepSource = Path.Combine(TemporaryDirectory, "analyze-clip.mkv");
+        await RunVideoToolAsync("ffmpeg", ["-v", "error", "-filter_complex",
+            "color=c=0xC0D0E0:size=64x48:rate=10:duration=3[a];color=c=0xE0D0C0:size=64x48:rate=10:duration=5[b];[a][b]concat=n=2:v=1:a=0[v]",
+            "-map", "[v]", "-c:v", "ffv1", stepSource]);
+        await TestAsync("Analyze clip keyframes Auto RGB across a color change, keeps keyframed settings and cut keyframes, and cancels cleanly", async () =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                var button = (Button)window.FindName("AnalyzeClipButton");
+                var markers = (Canvas)window.FindName("VideoKeyframeMarkers");
+                void Click() => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                bool Escape()
+                {
+                    var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                    window.RaiseEvent(key);
+                    return key.Handled;
+                }
+                async Task WaitForAnalysis()
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    while (editor.IsAnalyzingClip && clock.Elapsed < TimeSpan.FromSeconds(60))
+                        await Task.Delay(20);
+                    Check(!editor.IsAnalyzingClip && !editor.IsBusy && (string)button.Content == "Analyze clip" && button.IsEnabled,
+                        "Clip analysis did not finish and restore its button.");
+                    await WaitForPreview(editor);
+                }
+                await editor.LoadAsync(stepSource);
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                Check(button.IsEnabled && (string)button.Content == "Analyze clip", "Analyze clip was unavailable for a paused video.");
+                editor.VideoPosition = 5;
+                await WaitForPreview(editor);
+                editor.Warmth = 20;
+                editor.SetCorrectionKeyframe();
+                var before = editor.CorrectionKeyframes.ToArray();
+
+                Click();
+                Check(editor.IsAnalyzingClip && editor.IsBusy && button.IsEnabled && (string)button.Content == "Cancel analysis"
+                    && !editor.CanSetCorrectionKeyframe && editor.Status.StartsWith("Analyzing clip: "),
+                    "Analysis did not offer cancellation or block other edits.");
+                Check(Escape(), "Esc did not cancel clip analysis.");
+                await WaitForAnalysis();
+                Check(editor.CorrectionKeyframes.SequenceEqual(before) && editor.Status == "Clip analysis cancelled; keyframes unchanged.",
+                    "Cancelling with Esc changed keyframes.");
+                Click();
+                Click();
+                await WaitForAnalysis();
+                Check(editor.CorrectionKeyframes.SequenceEqual(before) && editor.Status == "Clip analysis cancelled; keyframes unchanged.",
+                    "Cancel analysis changed keyframes.");
+                Check(!Escape(), "Esc was consumed with no analysis running.");
+
+                Click();
+                await WaitForAnalysis();
+                var keys = editor.CorrectionKeyframes.ToArray();
+                Check(keys.Length == 5 && keys.Take(4).Select(key => key.Seconds).SequenceEqual([0, 2, 4, 5])
+                    && Math.Abs(keys[^1].Seconds - editor.VideoMaximum) < 0.051 && markers.Children.Count == 5
+                    && editor.Status.StartsWith("Analyze clip: 5 keyframes from Auto RGB fits of 6 frames"),
+                    $"Analysis did not keep the ends, the existing keyframe, and both sides of the color change: "
+                    + $"{string.Join(", ", keys.Select(key => key.Seconds))}; {editor.Status}");
+                var info = await VideoService.ProbeAsync(stepSource);
+                async Task<CorrectionSettings> FitAt(double seconds, CorrectionSettings basis)
+                {
+                    var frame = await VideoService.ReadFrameAsync(info, seconds, true);
+                    return ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height, basis);
+                }
+                Check(keys[0].Settings == await FitAt(0, before[0].Settings) && keys[3].Settings == await FitAt(5, before[1].Settings)
+                    && keys[^1].Settings == await FitAt(keys[^1].Seconds, before[1].Settings),
+                    "Analyzed keyframes did not use Auto RGB of their frames with the keyframed settings there.");
+                Check(Math.Abs(keys[1].Settings.Warmth - 0.08) < 1e-12 && Math.Abs(keys[2].Settings.Warmth - 0.16) < 1e-12
+                    && keys[3].Settings.Warmth == 0.2 && keys[^1].Settings.Warmth == 0.2
+                    && Math.Abs(keys[1].Settings.RedGain - keys[2].Settings.RedGain) > 0.3,
+                    "Analysis lost keyframed settings or blended across the color change.");
+                Check(editor.RedGain == keys[3].Settings.RedGain * 100 && editor.BlueGain == keys[3].Settings.BlueGain * 100 && editor.Warmth == 20,
+                    "The displayed frame did not use the analyzed correction.");
+
+                editor.CutVideoAt(7, false);
+                await WaitForPreview(editor);
+                Click();
+                await WaitForAnalysis();
+                var trimmed = editor.CorrectionKeyframes.ToArray();
+                Check(trimmed.Length == 6 && trimmed.Take(4).SequenceEqual(keys.Take(4)) && trimmed[^1] == keys[^1]
+                    && trimmed[4].Seconds < 7 && Math.Abs(trimmed[4].Seconds - editor.VideoMaximum) < 0.051,
+                    "Re-analyzing a cut clip changed the same fits or a keyframe outside the retained range: "
+                    + string.Join(", ", trimmed.Select(key => key.Seconds)));
+            }
+            finally { window.Close(); }
         });
     }
 }

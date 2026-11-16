@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private readonly SemaphoreSlim photoHoverDecoder = new(1, 1);
     private CancellationTokenSource? photoHoverCancellation;
     private MediaItem? hoveredPhoto;
+    private Cursor? pickNeutralCursor;
     public EditorViewModel Editor { get; }
     internal PixelInspector PixelInspector { get; }
     internal Window? FloatingAdjustmentsWindow => adjustmentsWindow;
@@ -52,6 +53,9 @@ public partial class MainWindow : Window
         ((INotifyCollectionChanged)Editor.CorrectionKeyframes).CollectionChanged += Editor_CorrectionKeyframesChanged;
         Editor.AutoRgbApplied += Editor_AutoRgbApplied;
         Deactivated += (_, _) => HidePhotoHover();
+        LocationChanged += (_, _) => UpdateFullscreenCoverage();
+        SizeChanged += (_, _) => UpdateFullscreenCoverage();
+        StateChanged += (_, _) => UpdateFullscreenCoverage();
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         BindRestoreCorrection(this);
         Closing += (_, _) => isClosing = true;
@@ -62,6 +66,7 @@ public partial class MainWindow : Window
             ((INotifyCollectionChanged)Editor.CorrectionKeyframes).CollectionChanged -= Editor_CorrectionKeyframesChanged;
             Editor.AutoRgbApplied -= Editor_AutoRgbApplied;
             Editor.Dispose();
+            pickNeutralCursor?.Dispose();
         };
     }
 
@@ -91,6 +96,7 @@ public partial class MainWindow : Window
             : MediaRibbonHost.Visibility == Visibility.Visible;
         ToggleMediaRibbonButton.Content = visible ? "-" : "+";
         ToggleMediaRibbonButton.ToolTip = visible ? "Hide the file ribbon" : "Show the file ribbon";
+        RestoreMediaRibbonButton.Visibility = Editor.HasFolder && !visible ? Visibility.Visible : Visibility.Collapsed;
         System.Windows.Automation.AutomationProperties.SetName(ToggleMediaRibbonButton,
             visible ? "Hide file ribbon" : "Show file ribbon");
     }
@@ -233,6 +239,7 @@ public partial class MainWindow : Window
         };
         adjustmentsWindow.CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         BindRestoreCorrection(adjustmentsWindow);
+        adjustmentsWindow.PreviewKeyDown += (_, e) => CancelEditorTool(e);
         adjustmentsWindow.InputBindings.Add(new KeyBinding(DiagnosticsCommand, Key.D, ModifierKeys.Alt));
         adjustmentsWindow.IsVisibleChanged += (_, _) => UpdateAdjustmentsToggle();
         adjustmentsWindow.StateChanged += (_, _) => UpdateAdjustmentsToggle();
@@ -244,12 +251,38 @@ public partial class MainWindow : Window
             FloatAdjustmentsButton.Content = "Float";
             FloatAdjustmentsButton.ToolTip = "Move adjustments into a separate window";
             SetAdjustmentsDockVisible(true);
+            UpdateFullscreenCoverage();
         };
         adjustmentsWindow.Show();
+        UpdateFullscreenCoverage();
     }
 
     private void AdjustmentsPanel_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
-        => Editor.ScopesVisible = AdjustmentsPanel.IsVisible;
+        => UpdateFullscreenCoverage();
+
+    // Fullscreen playback hides this window's previews and docked scopes; skip work nobody can see.
+    private void UpdateFullscreenCoverage()
+    {
+        bool covered = fullscreenWindow is { IsVisible: true } fullscreen && fullscreen.WindowState != WindowState.Minimized
+            && WindowState != WindowState.Minimized && Covers(fullscreen, this);
+        bool docked = adjustmentsWindow is null;
+        Editor.MainPreviewCovered = covered;
+        // A floating panel can sit above the fullscreen window or on another monitor, so it keeps updating.
+        ParadeChart.Suspended = covered && docked;
+        Editor.ScopesVisible = AdjustmentsPanel.IsVisible && !(covered && docked);
+    }
+
+    private static bool Covers(Window top, Window bottom)
+    {
+        if (top.Content is not FrameworkElement cover || bottom.Content is not FrameworkElement covered
+            || PresentationSource.FromVisual(cover) is null || PresentationSource.FromVisual(covered) is null)
+            return false;
+        // Device-pixel client areas; maximized window bounds include off-screen resize borders.
+        var outer = new Rect(cover.PointToScreen(new Point(0, 0)), cover.PointToScreen(new Point(cover.ActualWidth, cover.ActualHeight)));
+        var inner = new Rect(covered.PointToScreen(new Point(0, 0)), covered.PointToScreen(new Point(covered.ActualWidth, covered.ActualHeight)));
+        outer.Inflate(1, 1);
+        return outer.Contains(inner);
+    }
 
     private void ToggleDiagnostics()
     {
@@ -273,7 +306,16 @@ public partial class MainWindow : Window
         if (!Editor.CanEdit)
             return;
         fullscreenWindow = new FullscreenWindow(Editor) { Owner = this };
-        fullscreenWindow.Closed += (_, _) => fullscreenWindow = null;
+        fullscreenWindow.ContentRendered += (_, _) => UpdateFullscreenCoverage();
+        fullscreenWindow.LocationChanged += (_, _) => UpdateFullscreenCoverage();
+        fullscreenWindow.SizeChanged += (_, _) => UpdateFullscreenCoverage();
+        fullscreenWindow.StateChanged += (_, _) => UpdateFullscreenCoverage();
+        fullscreenWindow.IsVisibleChanged += (_, _) => UpdateFullscreenCoverage();
+        fullscreenWindow.Closed += (_, _) =>
+        {
+            fullscreenWindow = null;
+            UpdateFullscreenCoverage();
+        };
         fullscreenWindow.Show();
         Editor.StartPlayback();
     }
@@ -428,7 +470,7 @@ public partial class MainWindow : Window
             return;
         var dialog = new ExportNameWindow(destination, SaveEditedButton,
             Editor.IsVideo ? Editor.ExportFormat : null, Editor.IsVideo ? RememberedVideoVerification : null,
-            Editor.ExportResolution) { Owner = this };
+            Editor.ExportResolution, Editor.SourceVideo) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
         if (dialog.VideoOptions is { } options)
@@ -442,7 +484,8 @@ public partial class MainWindow : Window
     {
         if (!force && !Editor.IsVideo)
             return true;
-        var dialog = new VideoVerificationWindow(RememberedVideoVerification, Editor.ExportFormat, Editor.ExportResolution) { Owner = this };
+        var dialog = new VideoVerificationWindow(RememberedVideoVerification, Editor.ExportFormat, Editor.ExportResolution,
+            Editor.SourceVideo) { Owner = this };
         if (dialog.ShowDialog() != true)
             return false;
         ApplyVideoExportOptions(dialog.Options);
@@ -471,6 +514,13 @@ public partial class MainWindow : Window
     private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
     private void SetCorrectionKeyframe_Click(object sender, RoutedEventArgs e) => Editor.SetCorrectionKeyframe();
     private void RemoveCorrectionKeyframe_Click(object sender, RoutedEventArgs e) => Editor.RemoveCorrectionKeyframe();
+    private async void AnalyzeClip_Click(object sender, RoutedEventArgs e)
+    {
+        if (Editor.IsAnalyzingClip)
+            Editor.CancelClipAnalysis();
+        else
+            await Editor.AnalyzeClipAsync();
+    }
     private void CorrectionKeyframeChoice_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (e.AddedItems.Count > 0 && e.AddedItems[0] is DiveClear.Core.CorrectionKeyframe keyframe)
@@ -524,6 +574,7 @@ public partial class MainWindow : Window
             && System.Windows.Data.BindingOperations.GetBinding(control, AdjustmentControl.ValueProperty)?.Path.Path is { } property)
             Editor.ResetRgbChannel(property);
     }
+    private void RedSource_NeutralReset(object? sender, EventArgs e) => Editor.ResetRedSource();
     private void CancelExport_Click(object sender, RoutedEventArgs e) => Editor.CancelExport();
     private void VerticalSplit_Click(object sender, RoutedEventArgs e)
     {
@@ -540,8 +591,14 @@ public partial class MainWindow : Window
     }
     private void Editor_TimelineChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if ((string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.HasFolder)) && !Editor.HasFolder)
-            mediaRibbonWindow?.Close();
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.IsPickingNeutral))
+            UpdatePickNeutralCursor();
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.HasFolder))
+        {
+            if (!Editor.HasFolder)
+                mediaRibbonWindow?.Close();
+            UpdateMediaRibbonToggle();
+        }
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(EditorViewModel.IsBusy)
             or nameof(EditorViewModel.SelectedMediaIndex) or nameof(EditorViewModel.HasFolder))
             HidePhotoHover();
@@ -736,6 +793,62 @@ public partial class MainWindow : Window
             navigatingMedia = false;
     }
 
+    private void Preview_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!Editor.IsPickingNeutral)
+            return;
+        // Pick mode owns the click so it never starts a scrub.
+        e.Handled = true;
+        PreviewSurface.Focus();
+        PickNeutralAt(e.GetPosition(this));
+    }
+
+    /// <summary>Applies Pick neutral at a main-window point over either preview image.</summary>
+    internal bool PickNeutralAt(Point windowPoint)
+    {
+        if (!Editor.IsPickingNeutral)
+            return false;
+        foreach (var image in new[] { EditedPreviewImage, OriginalPreviewImage })
+            if (image.IsVisible
+                && PixelInspector.TryGetBitmapPosition(image, TranslatePoint(windowPoint, image), out double u, out double v))
+                return Editor.PickNeutral(u, v);
+        return false;
+    }
+
+    private void UpdatePickNeutralCursor()
+    {
+        if (Editor.IsPickingNeutral)
+        {
+            if (pickNeutralCursor is null)
+            {
+                using var stream = new MemoryStream(PixelInspector.CreateSightCursorData());
+                pickNeutralCursor = new Cursor(stream, scaleWithDpi: true);
+            }
+            PreviewSurface.Cursor = pickNeutralCursor;
+            PreviewSurface.ForceCursor = true;
+        }
+        else
+        {
+            PreviewSurface.ClearValue(CursorProperty);
+            PreviewSurface.ClearValue(ForceCursorProperty);
+        }
+    }
+
+    // Esc stops clip analysis or Pick neutral, unless an open dropdown should close instead.
+    private bool CancelEditorTool(KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true } or ComboBoxItem)
+            return false;
+        if (Editor.IsAnalyzingClip)
+            Editor.CancelClipAnalysis();
+        else if (Editor.IsPickingNeutral)
+            Editor.IsPickingNeutral = false;
+        else
+            return false;
+        e.Handled = true;
+        return true;
+    }
+
     private void Preview_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         PreviewSurface.Focus();
@@ -782,7 +895,7 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (VideoTimeline.ContextMenu.IsOpen)
+        if (VideoTimeline.ContextMenu.IsOpen || CancelEditorTool(e))
             return;
         if (e.Key == Key.F12 && Keyboard.Modifiers == ModifierKeys.None)
         {

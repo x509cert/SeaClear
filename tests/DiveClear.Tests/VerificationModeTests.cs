@@ -218,6 +218,55 @@ internal static partial class Program
 
     private static async Task RunVerificationChoiceTests()
     {
+        Test("Both video dialogs offer only source-size or smaller presets across orientations and aspect ratios", () =>
+        {
+            foreach (var (width, height, expected) in new[]
+            {
+                (1920, 1080, new[] { VideoExportResolution.Original, VideoExportResolution.FullHd1080, VideoExportResolution.Hd720 }),
+                (1080, 1920, new[] { VideoExportResolution.Original, VideoExportResolution.FullHd1080, VideoExportResolution.Hd720 }),
+                (3840, 2160, Enum.GetValues<VideoExportResolution>()),
+                (1280, 720, new[] { VideoExportResolution.Original, VideoExportResolution.Hd720 }),
+                (639, 359, new[] { VideoExportResolution.Original }),
+                (1000, 1000, new[] { VideoExportResolution.Original, VideoExportResolution.Hd720 }),
+                (4000, 1000, Enum.GetValues<VideoExportResolution>())
+            })
+            {
+                var video = new VideoInfo("not-read.mp4", width, height, 2, 24);
+                foreach (bool combined in new[] { false, true })
+                {
+                    Window dialog = combined
+                        ? new ExportNameWindow(Path.Combine(TemporaryDirectory, "size-choice.mp4"),
+                            videoFormat: VideoExportFormat.H264, video: video)
+                        : new VideoVerificationWindow(video: video);
+                    try
+                    {
+                        var options = combined ? ((ExportNameWindow)dialog).VideoOptions! : ((VideoVerificationWindow)dialog).Options;
+                        var combo = (ComboBox)options.FindName("ResolutionChoice");
+                        var offered = combo.Items.Cast<ComboBoxItem>()
+                            .Where(item => item.IsEnabled && item.Visibility == Visibility.Visible)
+                            .Select(item => (VideoExportResolution)item.Tag);
+                        Check(offered.SequenceEqual(expected), $"The {(combined ? "save" : "options")} dialog offered an oversized preset for {width}x{height}.");
+                    }
+                    finally { dialog.Close(); }
+                }
+            }
+        });
+        Test("An oversized remembered export choice falls back to original size when switching to a smaller source", () =>
+        {
+            var options = new VideoExportOptionsControl();
+            var large = new VideoInfo("not-read.mp4", 3840, 2160, 2, 24);
+            var smaller = large with { Width = 1920, Height = 1080 };
+            options.Configure(VideoVerificationMode.Full, VideoExportFormat.Hevc, VideoExportResolution.Uhd4K, large);
+            Check(options.SelectedResolution == VideoExportResolution.Uhd4K, "A valid 4K choice was lost.");
+            options.Configure(VideoVerificationMode.Full, VideoExportFormat.Hevc, VideoExportResolution.Uhd4K, smaller);
+            Check(options.SelectedResolution == VideoExportResolution.Original
+                && options.SelectedFormat == VideoExportFormat.Hevc && options.SelectedMode == VideoVerificationMode.Full,
+                "A stale 4K preference was offered on 1080p footage or changed unrelated options.");
+            ((ComboBox)options.FindName("ResolutionChoice")).SelectedValue = VideoExportResolution.Uhd4K;
+            Check(options.SelectedResolution == VideoExportResolution.Original, "A disabled oversized preset bypassed source-size restrictions.");
+            options.Configure(resolution: VideoExportResolution.Uhd4K, video: large);
+            Check(options.SelectedResolution == VideoExportResolution.Uhd4K, "A larger source did not restore valid export presets.");
+        });
         Test("Verification defaults follow the selected format while explicit overrides remain available", () =>
         {
             using var editor = new EditorViewModel();
@@ -383,11 +432,11 @@ internal static partial class Program
                 Choose(window, VideoVerificationMode.Quick, VideoVerificationMode.MetadataOnly, VideoExportFormat.Hevc, VideoExportResolution.Hd720);
                 Check(window.ConfigureVideoVerification() && VideoVerificationPreferences.Load(settings) == VideoVerificationMode.Quick
                     && window.Editor.VerificationMode == VideoVerificationMode.Quick && window.Editor.ExportFormat == VideoExportFormat.Hevc
-                    && window.Editor.ExportResolution == VideoExportResolution.Hd720, "First choices did not apply.");
+                    && window.Editor.ExportResolution == VideoExportResolution.Original, "First choices did not apply or a smaller source accepted an oversized preset.");
                 Choose(window, VideoVerificationMode.Full, VideoVerificationMode.Quick, VideoExportFormat.Lossless, VideoExportResolution.FullHd1080);
                 Check(window.ConfigureVideoVerification() && window.Editor.VerificationMode == VideoVerificationMode.Full
                     && window.Editor.ExportFormat == VideoExportFormat.Lossless
-                    && window.Editor.ExportResolution == VideoExportResolution.FullHd1080, "A configured session bypassed or ignored the next dialog.");
+                    && window.Editor.ExportResolution == VideoExportResolution.Original, "A configured session bypassed or ignored the next dialog.");
                 Choose(window, VideoVerificationMode.Quick, VideoVerificationMode.Full, VideoExportFormat.H264, VideoExportResolution.Uhd4K);
                 ((Button)window.FindName("VerificationOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(window.Editor.VerificationMode == VideoVerificationMode.Quick && VideoVerificationPreferences.Load(settings) == VideoVerificationMode.Quick,
@@ -401,7 +450,7 @@ internal static partial class Program
                 Choose(window, null, VideoVerificationMode.Quick);
                 Check(!window.ConfigureVideoVerification() && window.Editor.VerificationMode == VideoVerificationMode.Quick
                     && VideoVerificationPreferences.Load(settings) == VideoVerificationMode.Quick
-                    && window.Editor.ExportFormat == VideoExportFormat.H264 && window.Editor.ExportResolution == VideoExportResolution.Uhd4K,
+                    && window.Editor.ExportFormat == VideoExportFormat.H264 && window.Editor.ExportResolution == VideoExportResolution.Original,
                     "Canceling reconfiguration changed a choice.");
             }
             finally { window.Close(); }

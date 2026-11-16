@@ -2,6 +2,10 @@ using System.Runtime.Intrinsics;
 
 namespace DiveClear.Core;
 
+/// <summary>Settings from <see cref="ColorProcessor.FitNeutral"/>; <paramref name="IsLimited"/> means a gain hit 0% or 200%,
+/// so the sampled area is only partly neutral.</summary>
+public sealed record NeutralFit(CorrectionSettings Settings, bool IsLimited);
+
 /// <summary>Processes straight-alpha BGRA32 sRGB frames without changing the source buffer.</summary>
 public static class ColorProcessor
 {
@@ -10,6 +14,8 @@ public static class ColorProcessor
         .ToArray();
     private static readonly double HighlightKnee = Linear[230];
     private static readonly double HighlightLimit = Linear[250];
+    // Smaller frames finish faster on the calling thread than with parallel scheduling.
+    private const int ParallelThresholdBytes = 16384;
 
     public static byte[] Process(byte[] source, int width, int height, CorrectionSettings settings,
         CancellationToken cancellationToken = default)
@@ -37,41 +43,26 @@ public static class ColorProcessor
     {
         Validate(source, width, height, settings, cancellationToken);
         var transform = new Transform(settings);
-        double redPeak = 0, greenPeak = 0, bluePeak = 0;
-        double redMinimum = double.PositiveInfinity, greenMinimum = double.PositiveInfinity, blueMinimum = double.PositiveInfinity;
-        int visible = 0;
-        for (int i = 0; i < source.Length; i += 4)
-        {
-            if ((i & 4095) == 0)
-                cancellationToken.ThrowIfCancellationRequested();
-            if (source[i + 3] == 0)
-                continue;
-            visible++;
-            transform.GetGradedPixel(source.AsSpan(i, 4), out double r, out double g, out double b);
-            redPeak = Math.Max(redPeak, r);
-            greenPeak = Math.Max(greenPeak, g);
-            bluePeak = Math.Max(bluePeak, b);
-            redMinimum = Math.Min(redMinimum, r);
-            greenMinimum = Math.Min(greenMinimum, g);
-            blueMinimum = Math.Min(blueMinimum, b);
-        }
+        var graded = GradedRange.Empty;
+        ScanRows(source, width, height, () => GradedRange.Empty,
+            (pixels, local) => local.Include(transform, pixels, cancellationToken),
+            local => graded = graded.Merge(local), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        if (visible == 0)
+        if (graded.Visible == 0)
             return settings;
+        double redPeak = graded.RedPeak, greenPeak = graded.GreenPeak, bluePeak = graded.BluePeak;
+        double redMinimum = graded.RedMinimum, greenMinimum = graded.GreenMinimum, blueMinimum = graded.BlueMinimum;
+        int visible = graded.Visible;
         const int binCount = 2048;
-        Span<int> bins = stackalloc int[binCount * 3];
-        bins.Clear();
-        for (int i = 0; i < source.Length; i += 4)
-        {
-            if ((i & 4095) == 0)
-                cancellationToken.ThrowIfCancellationRequested();
-            if (source[i + 3] == 0)
-                continue;
-            transform.GetGradedPixel(source.AsSpan(i, 4), out double r, out double g, out double b);
-            bins[Bin(r, redPeak)]++;
-            bins[binCount + Bin(g, greenPeak)]++;
-            bins[binCount * 2 + Bin(b, bluePeak)]++;
-        }
+        var counts = new int[binCount * 3];
+        ScanRows(source, width, height, () => new int[binCount * 3],
+            (pixels, local) => CountBins(transform, pixels, local, redPeak, greenPeak, bluePeak, cancellationToken),
+            local =>
+            {
+                for (int i = 0; i < counts.Length; i++)
+                    counts[i] += local[i];
+            }, cancellationToken);
+        ReadOnlySpan<int> bins = counts;
         double redHighlight = Highlight(Percentile(bins[..binCount], redPeak, visible), redPeak);
         double greenHighlight = Highlight(Percentile(bins.Slice(binCount, binCount), greenPeak, visible), greenPeak);
         double blueHighlight = Highlight(Percentile(bins[(binCount * 2)..], bluePeak, visible), bluePeak);
@@ -80,9 +71,19 @@ public static class ColorProcessor
         double target = HighlightKnee + range * (Linear[242] - HighlightKnee) / (HighlightLimit - Linear[242]);
         double peakCeiling = target;
         double shadowFloor = Linear[8];
-        target = LimitTarget(target, redMinimum, redPeak, redHighlight, shadowFloor, peakCeiling);
-        target = LimitTarget(target, greenMinimum, greenPeak, greenHighlight, shadowFloor, peakCeiling);
-        target = LimitTarget(target, blueMinimum, bluePeak, blueHighlight, shadowFloor, peakCeiling);
+        double redLimit = PeakLimit(redMinimum, redPeak, redHighlight, shadowFloor, peakCeiling);
+        double greenLimit = PeakLimit(greenMinimum, greenPeak, greenHighlight, shadowFloor, peakCeiling);
+        double blueLimit = PeakLimit(blueMinimum, bluePeak, blueHighlight, shadowFloor, peakCeiling);
+        // Lowering can let another channel reach the target, so repeat until stable; the result is order-independent.
+        bool lowered;
+        do
+        {
+            lowered = false;
+            lowered |= LowerTarget(ref target, redMinimum, redHighlight, redLimit, shadowFloor);
+            lowered |= LowerTarget(ref target, greenMinimum, greenHighlight, greenLimit, shadowFloor);
+            lowered |= LowerTarget(ref target, blueMinimum, blueHighlight, blueLimit, shadowFloor);
+        }
+        while (lowered);
         if (redHighlight <= 0 && greenHighlight <= 0 && blueHighlight <= 0
             && settings.RedLuminosity <= 0 && settings.GreenLuminosity <= 0 && settings.BlueLuminosity <= 0)
             return settings;
@@ -118,23 +119,49 @@ public static class ColorProcessor
 
         static double Highlight(double percentile, double maximum) => percentile > 0 ? percentile : maximum;
 
-        static double LimitTarget(double target, double minimum, double maximum, double highlight, double floor, double ceiling)
+        static int[] CountBins(in Transform transform, ReadOnlySpan<byte> pixels, int[] bins,
+            double redPeak, double greenPeak, double bluePeak, CancellationToken token)
         {
-            // A channel whose peak cannot reach the ceiling at maximum gain cannot limit the other channels.
-            if (maximum <= 0 || maximum * 2 + floor < ceiling)
-                return target;
-            double limit = ceiling * (highlight / maximum);
+            for (int i = 0; i < pixels.Length; i += 4)
+            {
+                if ((i & 4095) == 0)
+                    token.ThrowIfCancellationRequested();
+                if (pixels[i + 3] == 0)
+                    continue;
+                transform.GetGradedPixel(pixels.Slice(i, 4), out double r, out double g, out double b);
+                bins[Bin(r, redPeak)]++;
+                bins[binCount + Bin(g, greenPeak)]++;
+                bins[binCount * 2 + Bin(b, bluePeak)]++;
+            }
+            return bins;
+        }
+
+        // The highest target at which this channel's highlight can sit without its peak exceeding the ceiling.
+        static double PeakLimit(double minimum, double maximum, double highlight, double floor, double ceiling)
+        {
+            if (maximum <= 0)
+                return double.PositiveInfinity;
             if (minimum * (ceiling / maximum) < floor && maximum > minimum)
-                limit = floor + (ceiling - floor) * ((highlight - minimum) / (maximum - minimum));
-            // A gain-limited channel must not darken every other channel to its achievable level.
-            return Math.Min(target, limit);
+                return floor + (ceiling - floor) * ((highlight - minimum) / (maximum - minimum));
+            return ceiling * (highlight / maximum);
+        }
+
+        static bool LowerTarget(ref double target, double minimum, double highlight, double limit, double floor)
+        {
+            // Only a channel whose highlight can reach the target at maximum gain (with Fit's shadow lift) may lower it.
+            // A gain-limited channel, such as sparse bubbles in red-free water, caps its own gain in Fit instead.
+            double reach = highlight * 2 + Math.Max(0, floor - minimum * 2);
+            if (reach < target || limit >= target)
+                return false;
+            target = limit;
+            return true;
         }
 
         (double Gain, double Luminosity) Fit(double minimum, double maximum, double highlight, double gain, double luminosity)
         {
             if (maximum <= 0)
                 return (gain, luminosity);
-            gain = Math.Min(2, target / highlight);
+            gain = Math.Min(2, Math.Min(target / highlight, peakCeiling / maximum));
             luminosity = 0;
             if (minimum * gain < shadowFloor)
             {
@@ -146,6 +173,117 @@ public static class ColorProcessor
             }
             return (Math.Clamp(gain, 0, 2), Math.Clamp(luminosity, 0, 1));
         }
+    }
+
+    /// <summary>
+    /// Sets the RGB gains so the visible pixels within <paramref name="radius"/> of (<paramref name="x"/>, <paramref name="y"/>)
+    /// render as a neutral gray at their current brightness. All other settings, including luminosity, are kept.
+    /// Returns null when the area is transparent or nearly black.
+    /// </summary>
+    public static NeutralFit? FitNeutral(byte[] source, int width, int height, CorrectionSettings settings, int x, int y, int radius = 2)
+    {
+        Validate(source, width, height, settings, CancellationToken.None);
+        ArgumentOutOfRangeException.ThrowIfNegative(radius);
+        if ((uint)x >= (uint)width)
+            throw new ArgumentOutOfRangeException(nameof(x));
+        if ((uint)y >= (uint)height)
+            throw new ArgumentOutOfRangeException(nameof(y));
+        var transform = new Transform(settings);
+        double red = 0, green = 0, blue = 0;
+        int visible = 0;
+        for (int row = Math.Max(0, y - radius); row <= Math.Min(height - 1, y + radius); row++)
+            for (int column = Math.Max(0, x - radius); column <= Math.Min(width - 1, x + radius); column++)
+            {
+                var pixel = source.AsSpan((row * width + column) * 4, 4);
+                if (pixel[3] == 0)
+                    continue;
+                transform.GetGradedPixel(pixel, out double r, out double g, out double b);
+                red += r;
+                green += g;
+                blue += b;
+                visible++;
+            }
+        if (visible == 0 || Math.Max(red, Math.Max(green, blue)) / visible < Linear[3])
+            return null;
+        red /= visible;
+        green /= visible;
+        blue /= visible;
+        // The highlight shoulder and sRGB encoding treat channels alike, so equal linear values stay gray.
+        double target = Luma(red * settings.RedGain + settings.RedLuminosity,
+            green * settings.GreenGain + settings.GreenLuminosity, blue * settings.BlueGain + settings.BlueLuminosity);
+        if (target <= 0)
+            target = Luma(red, green, blue);
+        bool limited = false;
+        var fitted = settings with
+        {
+            RedGain = Gain(red, settings.RedLuminosity),
+            GreenGain = Gain(green, settings.GreenLuminosity),
+            BlueGain = Gain(blue, settings.BlueLuminosity)
+        };
+        return new(fitted, limited);
+
+        double Gain(double value, double luminosity)
+        {
+            double gain = value > 0 ? (target - luminosity) / value : double.PositiveInfinity;
+            double clamped = Math.Clamp(gain, 0, 2);
+            limited |= clamped != gain;
+            return clamped;
+        }
+    }
+
+    private delegate T RowScan<T>(ReadOnlySpan<byte> pixels, T partial);
+
+    // Partial results must merge exactly in any order (integer counts and extrema) so threading cannot change a fit.
+    private static void ScanRows<T>(byte[] source, int width, int height, Func<T> create, RowScan<T> scan, Action<T> merge,
+        CancellationToken cancellationToken)
+    {
+        if (source.Length < ParallelThresholdBytes)
+        {
+            merge(scan(source, create()));
+            return;
+        }
+        var gate = new Lock();
+        Parallel.For(0, height, new ParallelOptions { CancellationToken = cancellationToken }, create,
+            (y, _, partial) => scan(source.AsSpan(y * width * 4, width * 4), partial),
+            partial =>
+            {
+                lock (gate)
+                    merge(partial);
+            });
+    }
+
+    private readonly record struct GradedRange(int Visible, double RedMinimum, double RedPeak,
+        double GreenMinimum, double GreenPeak, double BlueMinimum, double BluePeak)
+    {
+        internal static GradedRange Empty => new(0, double.PositiveInfinity, 0, double.PositiveInfinity, 0, double.PositiveInfinity, 0);
+
+        internal GradedRange Include(in Transform transform, ReadOnlySpan<byte> pixels, CancellationToken token)
+        {
+            int visible = Visible;
+            double redMinimum = RedMinimum, greenMinimum = GreenMinimum, blueMinimum = BlueMinimum;
+            double redPeak = RedPeak, greenPeak = GreenPeak, bluePeak = BluePeak;
+            for (int i = 0; i < pixels.Length; i += 4)
+            {
+                if ((i & 4095) == 0)
+                    token.ThrowIfCancellationRequested();
+                if (pixels[i + 3] == 0)
+                    continue;
+                visible++;
+                transform.GetGradedPixel(pixels.Slice(i, 4), out double r, out double g, out double b);
+                redPeak = Math.Max(redPeak, r);
+                greenPeak = Math.Max(greenPeak, g);
+                bluePeak = Math.Max(bluePeak, b);
+                redMinimum = Math.Min(redMinimum, r);
+                greenMinimum = Math.Min(greenMinimum, g);
+                blueMinimum = Math.Min(blueMinimum, b);
+            }
+            return new(visible, redMinimum, redPeak, greenMinimum, greenPeak, blueMinimum, bluePeak);
+        }
+
+        internal GradedRange Merge(GradedRange other) => new(Visible + other.Visible,
+            Math.Min(RedMinimum, other.RedMinimum), Math.Max(RedPeak, other.RedPeak),
+            Math.Min(GreenMinimum, other.GreenMinimum), Math.Max(GreenPeak, other.GreenPeak),
+            Math.Min(BlueMinimum, other.BlueMinimum), Math.Max(BluePeak, other.BluePeak));
     }
 
     internal static bool IsNeutral(CorrectionSettings settings)
@@ -166,7 +304,7 @@ public static class ColorProcessor
             return;
         }
         var transform = new Transform(settings);
-        if (source.Length < 16384)
+        if (source.Length < ParallelThresholdBytes)
         {
             transform.ProcessRow(source, destination, cancellationToken);
             return;
@@ -188,6 +326,13 @@ public static class ColorProcessor
     {
         settings.Validate();
         return new Transform(settings).ExportConstants();
+    }
+
+    /// <summary>Identifies the optional reconstruction and highlight paths that both CPU and shader take.</summary>
+    internal static int ExportBranches(CorrectionSettings settings)
+    {
+        settings.Validate();
+        return new Transform(settings).Branches;
     }
 
     internal static void Validate(byte[] source, int width, int height, CorrectionSettings settings, CancellationToken token)
@@ -215,7 +360,7 @@ public static class ColorProcessor
             double amount = settings.Strength * (1 - Math.Exp(-path / 18));
             redReconstruction = settings.RedReconstruction * (1 - Math.Exp(-path /
                 (settings.Water == WaterType.Green ? 12 : 18))) * (1 - settings.ArtificialLight);
-            reconstructionGreenWeight = settings.Water == WaterType.Green ? 0.3 : 0.7;
+            reconstructionGreenWeight = settings.EffectiveRedSourceGreen;
             redGain = Math.Exp(amount * 1.45 + settings.Warmth * 0.35 + settings.Tint * 0.12);
             greenGain = Math.Exp(amount * (settings.Water == WaterType.Green ? -0.16 : 0.16) - settings.Tint * 0.24);
             blueGain = Math.Exp(-amount * (settings.Water == WaterType.Green ? 0.02 : 0.13) - settings.Warmth * 0.35);
@@ -231,6 +376,9 @@ public static class ColorProcessor
             blueLuminosity = settings.BlueLuminosity;
             protectHighlights = settings.ProtectHighlights;
         }
+
+        // Matches the shader's C[534] > 0 and C[533] != 0 tests.
+        internal int Branches => (redReconstruction > 0 ? 1 : 0) | (protectHighlights ? 2 : 0);
 
         // The layout is shared with Shaders\ColorCorrection.hlsl in the app.
         internal double[] ExportConstants() =>

@@ -1,5 +1,7 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -538,6 +540,108 @@ internal static partial class Program
                 CheckLinkedRgb(window, true, nextFit.RedLuminosity * 100, nextFit.GreenLuminosity * 100, nextFit.BlueLuminosity * 100);
                 Check(editor.LinkRgbGains && editor.LinkRgbLuminosity,
                     "Opening the next media item lost linked editing.");
+            }
+            finally { window.Close(); }
+        });
+
+        await TestAsync("Pick neutral grays the clicked spot with a sight cursor and cancels with Esc, the toggle, or a media change", async () =>
+        {
+            // Left half has a moderate cast; the right half is black and cannot be balanced.
+            var pixels = new byte[40 * 30 * 4];
+            for (int i = 0; i < 40 * 30; i++)
+            {
+                if (i % 40 < 20)
+                    (pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]) = ((byte)175, (byte)150, (byte)110);
+                pixels[i * 4 + 3] = 255;
+            }
+            string path = Path.Combine(TemporaryDirectory, "pick-neutral.png");
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(new PhotoFrame(pixels, 40, 30, 96, 96).ToBitmap()));
+            using (var output = File.Create(path))
+                encoder.Save(output);
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                await editor.LoadAsync(path);
+                // Auto RGB on load already pushes red toward its limit; pick from neutral gains instead.
+                editor.Reset();
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                var toggle = (ToggleButton)window.FindName("PickNeutralButton");
+                var surface = (Border)window.FindName("PreviewSurface");
+                var edited = (Image)window.FindName("EditedPreviewImage");
+                var original = (Image)window.FindName("OriginalPreviewImage");
+                Point At(Image image, double u, double v)
+                    => image.TranslatePoint(new Point(image.ActualWidth * u, image.ActualHeight * v), window);
+                void Toggle() => ((IToggleProvider)new ToggleButtonAutomationPeer(toggle)).Toggle();
+                bool Escape(Window target)
+                {
+                    var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target)!, 0, Key.Escape)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                    target.RaiseEvent(key);
+                    return key.Handled;
+                }
+                bool CursorCleared() => !surface.ForceCursor
+                    && surface.ReadLocalValue(FrameworkElement.CursorProperty) == DependencyProperty.UnsetValue;
+                var gray = At(edited, 10.5 / 40, 15.5 / 30);
+                Check(editor.IsVerticalSplit && original.IsVisible && edited.IsVisible && !window.PickNeutralAt(gray),
+                    "A preview click picked a neutral point outside pick mode.");
+                var frame = PhotoService.Load(path, true);
+                var before = EditorSettings(editor);
+                var expected = ColorProcessor.FitNeutral(frame.Pixels, frame.Width, frame.Height, before, 10, 15);
+                Check(expected is { IsLimited: false }, "The pick-neutral fixture needs gains outside the slider range.");
+                Toggle();
+                Check(editor.IsPickingNeutral && toggle.IsChecked == true && editor.Status.StartsWith("Pick neutral: click")
+                    && surface.ReadLocalValue(FrameworkElement.CursorProperty) is Cursor && surface.ForceCursor,
+                    "Pick neutral did not enter pick mode with a forced sight cursor.");
+                Check(!window.PickNeutralAt(new Point(1, 1)) && editor.IsPickingNeutral,
+                    "A click outside the preview images left pick mode.");
+                Check(!window.PickNeutralAt(At(original, 30.5 / 40, 15.5 / 30)) && editor.IsPickingNeutral
+                    && editor.Status.Contains("too dark") && EditorSettings(editor) == before,
+                    "Picking a black spot changed the gains or left pick mode.");
+                Check(window.PickNeutralAt(gray) && !editor.IsPickingNeutral && toggle.IsChecked == false && CursorCleared()
+                    && Math.Abs(editor.RedGain - expected!.Settings.RedGain * 100) < 1e-8
+                    && Math.Abs(editor.GreenGain - expected.Settings.GreenGain * 100) < 1e-8
+                    && Math.Abs(editor.BlueGain - expected.Settings.BlueGain * 100) < 1e-8
+                    && editor.Status.Contains("now neutral"),
+                    $"Picking a neutral spot did not apply the fitted gains and leave pick mode; {editor.Status}");
+                await WaitForPreview(editor);
+                var preview = editor.EditedPreview!;
+                byte[] result = ReadPixels(preview);
+                int index = ((int)(preview.PixelHeight * 15.5 / 30) * preview.PixelWidth + (int)(preview.PixelWidth * 10.5 / 40)) * 4;
+                Check(Math.Abs(result[index + 2] - result[index + 1]) <= 1 && Math.Abs(result[index] - result[index + 1]) <= 1,
+                    $"The picked spot did not render neutral: B{result[index]} G{result[index + 1]} R{result[index + 2]}.");
+                var picked = EditorSettings(editor);
+                Toggle();
+                Check(Escape(window) && !editor.IsPickingNeutral && toggle.IsChecked == false && CursorCleared()
+                    && editor.Status == "Pick neutral cancelled; gains unchanged." && EditorSettings(editor) == picked,
+                    "Esc did not cancel pick mode without changing gains.");
+                Toggle();
+                Toggle();
+                Check(!editor.IsPickingNeutral && CursorCleared(), "Clicking Pick neutral again did not cancel it.");
+                Toggle();
+                var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                surface.RaiseEvent(click);
+                Check(click.Handled, "A pick-mode click on the preview could also start a scrub.");
+                ((Button)window.FindName("FloatAdjustmentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var floating = window.FloatingAdjustmentsWindow!;
+                editor.IsPickingNeutral = true;
+                Check(ReferenceEquals(Window.GetWindow(toggle), floating) && toggle.IsChecked == true
+                    && Escape(floating) && !editor.IsPickingNeutral,
+                    "Esc in floating adjustments did not cancel pick mode.");
+                Toggle();
+                window.UpdateLayout();
+                Check(window.PickNeutralAt(At(edited, 10.5 / 40, 15.5 / 30)) && !editor.IsPickingNeutral,
+                    "Pick neutral from floating adjustments could not use the main preview.");
+                floating.Close();
+                Toggle();
+                await editor.LoadAsync(path);
+                await WaitForPreview(editor);
+                Check(!editor.IsPickingNeutral && toggle.IsChecked == false && CursorCleared(),
+                    "Opening media left pick mode active.");
             }
             finally { window.Close(); }
         });

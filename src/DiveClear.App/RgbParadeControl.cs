@@ -28,12 +28,26 @@ public sealed class RgbParadeControl : FrameworkElement
     private double labelDpi;
     private bool pending;
     private bool updating;
+    private bool suspended;
     private int generation;
     internal RgbParade? Parade { get; private set; }
     internal BitmapSource? RenderedSource { get; private set; }
     internal long RenderedVersion { get; private set; }
     internal string? LastError { get; private set; }
     internal bool IsUpdating => updating;
+    // Set while another window hides this scope; keeps the last trace and resumes on release.
+    internal bool Suspended
+    {
+        get => suspended;
+        set
+        {
+            if (suspended == value)
+                return;
+            suspended = value;
+            if (!value)
+                Request();
+        }
+    }
 
     public BitmapSource? Source
     {
@@ -56,6 +70,7 @@ public sealed class RgbParadeControl : FrameworkElement
     public RgbParadeControl()
     {
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.LowQuality);
+        IsHitTestVisible = false;
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible)
@@ -88,7 +103,7 @@ public sealed class RgbParadeControl : FrameworkElement
     private void Request()
     {
         pending = Source is not null;
-        if (pending && IsVisible && !updating)
+        if (pending && IsVisible && !updating && !suspended)
             Update();
     }
 
@@ -97,11 +112,11 @@ public sealed class RgbParadeControl : FrameworkElement
         updating = true;
         try
         {
-            while (pending && IsVisible)
+            while (pending && IsVisible && !suspended)
             {
                 // Coalesce video frames and slider edits; scopes need not run at the decoder's frame rate.
                 await Task.Delay(67);
-                if (!IsVisible || Source is not { } source)
+                if (!IsVisible || suspended || Source is not { } source)
                     break;
                 pending = false;
                 int version = generation;
@@ -141,7 +156,7 @@ public sealed class RgbParadeControl : FrameworkElement
         finally
         {
             updating = false;
-            if (pending && IsVisible)
+            if (pending && IsVisible && !suspended)
                 Update();
         }
     }

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using DiveClear.App;
 
 namespace DiveClear.Tests;
@@ -9,6 +10,34 @@ internal static partial class Program
 {
     private static async Task RunMediaLayoutTests()
     {
+        await TestAsync("RGB parade remains a live display without hover input or image highlights; image inspection still works", async () =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                await editor.LoadAsync(CreateFixture("passive-parade.png", 80, 60));
+                await WaitForPreview(editor);
+                var chart = (RgbParadeControl)window.FindName("ParadeChart");
+                await CheckParadeMatchesPreview(chart, editor);
+                window.UpdateLayout();
+                chart.Cursor = Cursors.Arrow;
+                var point = chart.TranslatePoint(new Point(chart.ActualWidth / 2, chart.ActualHeight / 2), window);
+                Check(chart.IsVisible && !chart.IsHitTestVisible && window.InputHitTest(point) is not RgbParadeControl
+                    && window.FindName("ParadeHighlightImage") is null,
+                    "The parade still accepts hover input or retains an image highlight overlay.");
+                var image = (Image)window.FindName("EditedPreviewImage");
+                Check(window.PixelInspector.Inspect(image, InspectorPoint(window, image, 2, 1), false),
+                    "Removing parade highlights disabled inspection over the edited image.");
+                CheckInspectorPixel(window.PixelInspector.Inspection!.Current, editor.EditedPreview!, 2, 1);
+                Check(chart.Cursor == Cursors.Arrow, "Image inspection changed the parade cursor.");
+                editor.Exposure = 0.5;
+                await WaitForPreview(editor);
+                await CheckParadeMatchesPreview(chart, editor);
+            }
+            finally { window.Close(); }
+        });
         await TestAsync("Video metadata and grouped transport/keyframes use one compact row without clipping narrow windows", async () =>
         {
             string source = Path.Combine(TemporaryDirectory, "compact-video.mp4");
@@ -84,6 +113,7 @@ internal static partial class Program
                 var ribbon = (ListBox)window.FindName("MediaRibbon");
                 var preview = (Border)window.FindName("PreviewSurface");
                 var toggle = (Button)window.FindName("ToggleMediaRibbonButton");
+                var restore = (Button)window.FindName("RestoreMediaRibbonButton");
                 var floatingButton = (Button)window.FindName("FloatMediaRibbonButton");
                 var firstItem = editor.MediaItems[0];
                 double previewHeight = preview.ActualHeight;
@@ -93,11 +123,14 @@ internal static partial class Program
                 Check(!host.IsVisible && !panel.IsVisible && toggle.IsVisible && Equals(toggle.Content, "+")
                     && preview.ActualHeight >= previewHeight + 120,
                     "Hiding the complete ribbon did not free space or retain an accessible + control.");
+                Check(restore.IsVisible && Equals(restore.Content, "+ Show files")
+                    && restore.TranslatePoint(new Point(), window).X > window.ActualWidth / 2,
+                    "A hidden ribbon has no labeled bottom-right restore control.");
                 await editor.MoveMediaAsync(1);
                 Check(!host.IsVisible && editor.FileName == "b.png", "Hidden-ribbon navigation reopened it or selected the wrong file.");
-                Click(toggle);
+                Click(restore);
                 window.UpdateLayout();
-                Check(ribbon.IsVisible && ribbon.SelectedIndex == 1 && ReferenceEquals(ribbon.Items[0], firstItem),
+                Check(ribbon.IsVisible && !restore.IsVisible && ribbon.SelectedIndex == 1 && ReferenceEquals(ribbon.Items[0], firstItem),
                     "Restoring the ribbon lost its current selection or cached items.");
                 Click(floatingButton);
                 var floating = window.FloatingMediaRibbonWindow!;
@@ -118,10 +151,10 @@ internal static partial class Program
                 HoverPhotoTile((ListBoxItem)ribbon.ItemContainerGenerator.ContainerFromItem(firstItem));
                 await WaitForPhotoHover(window, "a.png");
                 Click(toggle);
-                Check(!floating.IsVisible && Equals(toggle.Content, "+"), "Floating hide did not update the main restore control.");
+                Check(!floating.IsVisible && restore.IsVisible && Equals(toggle.Content, "+"), "Floating hide did not update the main restore controls.");
                 CheckPhotoHoverHidden(window);
-                Click(toggle);
-                Check(floating.IsVisible && ReferenceEquals(window.FloatingMediaRibbonWindow, floating),
+                Click(restore);
+                Check(floating.IsVisible && !restore.IsVisible && ReferenceEquals(window.FloatingMediaRibbonWindow, floating),
                     "Restoring the floating ribbon created a replacement or failed to show it.");
                 Click((Button)window.FindName("DockMediaRibbonButton"));
                 window.UpdateLayout();
@@ -131,7 +164,7 @@ internal static partial class Program
                 Click(floatingButton);
                 floating = window.FloatingMediaRibbonWindow!;
                 await editor.LoadAsync(photo);
-                Check(window.FloatingMediaRibbonWindow is null && !floating.IsVisible && !panel.IsVisible,
+                Check(window.FloatingMediaRibbonWindow is null && !floating.IsVisible && !panel.IsVisible && !restore.IsVisible,
                     "Opening a standalone file left an empty floating ribbon behind.");
                 await editor.OpenFolderAsync(folder);
                 await editor.ThumbnailsLoaded;

@@ -22,7 +22,7 @@
             <StackPanel Grid.Column="2">
                 <TextBlock Text="Export size" Foreground="White" FontWeight="SemiBold" Margin="0,0,0,6"/>
                 <ComboBox x:Name="ResolutionChoice" SelectedValuePath="Tag" AutomationProperties.Name="Export size"
-                          ToolTip="Keeps aspect ratio and frame rate; portrait sizes are reversed. Smaller sources are not enlarged.">
+                          ToolTip="Only original size or smaller export sizes are available. Keeps aspect ratio and frame rate; portrait sizes are reversed.">
                     <ComboBoxItem Content="Original size" Tag="{x:Static local:VideoExportResolution.Original}"/>
                     <ComboBoxItem Content="4K UHD - up to 3840 x 2160" Tag="{x:Static local:VideoExportResolution.Uhd4K}"/>
                     <ComboBoxItem Content="1080p - up to 1920 x 1080" Tag="{x:Static local:VideoExportResolution.FullHd1080}"/>

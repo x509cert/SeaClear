@@ -22,7 +22,7 @@ internal static class ScalarColorProcessor
         double amount = settings.Strength * (1 - Math.Exp(-path / 18));
         double reconstruction = settings.RedReconstruction * (1 - Math.Exp(-path /
             (settings.Water == WaterType.Green ? 12 : 18))) * (1 - settings.ArtificialLight);
-        double greenWeight = settings.Water == WaterType.Green ? 0.3 : 0.7;
+        double greenWeight = settings.EffectiveRedSourceGreen;
         double redGain = Math.Exp(amount * 1.45 + settings.Warmth * 0.35 + settings.Tint * 0.12);
         double greenGain = Math.Exp(amount * (settings.Water == WaterType.Green ? -0.16 : 0.16) - settings.Tint * 0.24);
         double blueGain = Math.Exp(-amount * (settings.Water == WaterType.Green ? 0.02 : 0.13) - settings.Warmth * 0.35);

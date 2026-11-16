@@ -11,7 +11,9 @@ public partial class VideoExportOptionsControl : UserControl
         : FullChoice.IsChecked == true ? VideoVerificationMode.Full : VideoVerificationMode.Quick;
     internal VideoExportFormat SelectedFormat => CompressVideo.IsChecked == true
         ? (VideoExportFormat)CompressionCodec.SelectedValue : VideoExportFormat.Lossless;
-    internal VideoExportResolution SelectedResolution => (VideoExportResolution)ResolutionChoice.SelectedValue;
+    internal VideoExportResolution SelectedResolution
+        => ResolutionChoice.SelectedItem is ComboBoxItem { IsEnabled: true, Tag: VideoExportResolution resolution }
+            ? resolution : VideoExportResolution.Original;
 
     public VideoExportOptionsControl()
     {
@@ -25,7 +27,7 @@ public partial class VideoExportOptionsControl : UserControl
     }
 
     internal void Configure(VideoVerificationMode? mode = null, VideoExportFormat format = VideoExportFormat.H264,
-        VideoExportResolution resolution = VideoExportResolution.Original)
+        VideoExportResolution resolution = VideoExportResolution.Original, VideoInfo? video = null)
     {
         configuring = true;
         mode ??= VideoExportOptions.DefaultVerification(format);
@@ -35,7 +37,14 @@ public partial class VideoExportOptionsControl : UserControl
         QuickChoice.IsChecked = mode == VideoVerificationMode.Quick
             || mode == VideoVerificationMode.MetadataOnly && format == VideoExportFormat.Lossless;
         CompressionCodec.SelectedValue = format == VideoExportFormat.Hevc ? VideoExportFormat.Hevc : VideoExportFormat.H264;
-        ResolutionChoice.SelectedValue = resolution;
+        foreach (ComboBoxItem item in ResolutionChoice.Items)
+        {
+            bool available = video is null || VideoService.IsExportResolutionAvailable(video, (VideoExportResolution)item.Tag);
+            item.IsEnabled = available;
+            item.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        }
+        ResolutionChoice.SelectedValue = video is null || VideoService.IsExportResolutionAvailable(video, resolution)
+            ? resolution : VideoExportResolution.Original;
         configuring = false;
         UpdateDescriptions();
     }

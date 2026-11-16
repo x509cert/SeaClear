@@ -21,14 +21,15 @@ internal static partial class Program
         return crc;
     }
 
-    private sealed class ExportGpuStub(Action<byte[], byte[]> process) : IExportGpuProcessor
+    private sealed class ExportGpuStub(Action<byte[], byte[], CorrectionSettings> process) : IExportGpuProcessor
     {
+        internal ExportGpuStub(Action<byte[], byte[]> processPixels) : this((source, destination, _) => processPixels(source, destination)) { }
         internal int Calls { get; private set; }
         internal bool Disposed { get; private set; }
-        public void ProcessInto(byte[] source, byte[] destination, CancellationToken token)
+        public void ProcessInto(byte[] source, byte[] destination, CorrectionSettings settings, CancellationToken token)
         {
             Calls++;
-            process(source, destination);
+            process(source, destination, settings);
         }
         public void Dispose() => Disposed = true;
     }
@@ -131,6 +132,97 @@ internal static partial class Program
             Throws<OperationCanceledException>(() => canceling.ProcessInto(source, destination, during.Token));
             Check(canceledGpu.Calls == 1 && !canceledGpu.Disposed, "Cancellation was incorrectly treated as device failure.");
         });
+        Test("Keyframed GPU correction uses each frame's settings, copies neutral frames, and verifies newly reached paths", () =>
+        {
+            const int width = 33;
+            byte[] source = new byte[width * 4], destination = new byte[source.Length];
+            new Random(705).NextBytes(source);
+            var plain = new CorrectionSettings();
+            var brighter = plain with { Exposure = 0.4 };
+            var reconstructed = plain with { RedReconstruction = 0.8 };
+            var highlights = plain with { ProtectHighlights = true };
+            var neutral = CorrectionSettings.Neutral;
+            CorrectionSettings? initial = null;
+            List<CorrectionSettings> received = [];
+            var gpu = new ExportGpuStub((input, output, frameSettings) =>
+            {
+                received.Add(frameSettings);
+                ColorProcessor.ProcessInto(input, output, width, 1, frameSettings);
+            });
+            using var processor = new ExportFrameProcessor(width, 1, neutral, true, (_, _, settings) =>
+            {
+                initial = settings;
+                return gpu;
+            });
+            CorrectionSettings[] frames = [neutral, brighter, plain, neutral, reconstructed, highlights, brighter];
+            foreach (var frameSettings in frames)
+            {
+                processor.ProcessInto(source, destination, frameSettings, default);
+                Check(destination.SequenceEqual(ColorProcessor.Process(source, width, 1, frameSettings))
+                    && processor.Backend == (initial is null ? "SW (CPU)" : "HW (DirectX FP64; CPU-verified)"),
+                    "A keyframed frame was not corrected with its own settings or reported the wrong backend.");
+            }
+            Check(initial == brighter && received.SequenceEqual(frames.Where(settings => settings != neutral)) && !gpu.Disposed,
+                "The GPU started before the first graded frame, received stale settings, or processed a neutral frame.");
+            // The faulty path is reached only after another path was verified, as when a keyframe adds red reconstruction.
+            var faulty = new ExportGpuStub((input, output, frameSettings) =>
+            {
+                ColorProcessor.ProcessInto(input, output, width, 1, frameSettings);
+                if (frameSettings.RedReconstruction > 0)
+                    output[0] ^= 1;
+            });
+            using var checking = new ExportFrameProcessor(width, 1, plain, true, (_, _, _) => faulty);
+            foreach (var frameSettings in new[] { plain, brighter, reconstructed, plain })
+            {
+                checking.ProcessInto(source, destination, frameSettings, default);
+                Check(destination.SequenceEqual(ColorProcessor.Process(source, width, 1, frameSettings)),
+                    "A shader path first reached by a keyframe published unverified pixels.");
+            }
+            Check(faulty.Calls == 3 && faulty.Disposed && checking.Backend == "SW (CPU; DirectX fallback)"
+                && checking.VerificationIssue?.Contains("GPU pixels") == true,
+                "A mismatch in a newly reached shader path did not fall back permanently with a verification issue.");
+        });
+        Test("Lossy export transparency detection matches a scalar alpha scan at every length and pixel position", () =>
+        {
+            static bool ScalarHasTransparency(ReadOnlySpan<byte> pixels)
+            {
+                for (int alpha = 3; alpha < pixels.Length; alpha += 4)
+                    if (pixels[alpha] != 255)
+                        return true;
+                return false;
+            }
+            var random = new Random(706);
+            for (int count = 0; count <= 40; count++)
+            {
+                // Opaque black and white (0xFF000000, 0xFFFFFFFF) and translucent white (0xFEFFFFFF) bracket the packed-pixel range test.
+                byte[] opaque = new byte[count * 4];
+                for (int pixel = 0; pixel < count; pixel++)
+                {
+                    opaque.AsSpan(pixel * 4, 3).Fill(pixel % 2 == 0 ? (byte)0 : (byte)255);
+                    opaque[pixel * 4 + 3] = 255;
+                }
+                Check(!VideoService.HasTransparency(opaque) && !VideoService.HasTransparency([.. opaque, 0, 0, 0]),
+                    $"Opaque pixels or an incomplete trailing pixel were reported as transparent at {count} pixels.");
+                for (int pixel = 0; pixel < count; pixel++)
+                    foreach (var (color, alpha) in new (byte, byte)[] { (255, 254), (0, 0), (128, 127) })
+                    {
+                        byte[] pixels = (byte[])opaque.Clone();
+                        pixels.AsSpan(pixel * 4, 3).Fill(color);
+                        pixels[pixel * 4 + 3] = alpha;
+                        Check(VideoService.HasTransparency(pixels), $"Alpha {alpha} at pixel {pixel} of {count} was missed.");
+                    }
+                for (int trial = 0; trial < 20; trial++)
+                {
+                    byte[] pixels = new byte[count * 4];
+                    random.NextBytes(pixels);
+                    for (int alpha = 3; alpha < pixels.Length; alpha += 4)
+                        if (random.Next(4 * Math.Max(1, count)) != 0)
+                            pixels[alpha] = 255;
+                    Check(VideoService.HasTransparency(pixels) == ScalarHasTransparency(pixels),
+                        $"Random pixels disagreed with the scalar alpha scan at {count} pixels.");
+                }
+            }
+        });
         try
         {
             using var capability = new DirectXColorProcessor(1, 1, new());
@@ -218,6 +310,28 @@ internal static partial class Program
                     Check(boundary.SequenceEqual(ColorProcessor.Process(black, 255, 1, settings)), "GPU sRGB rounding boundary changed a byte.");
                 }
             }
+        });
+        Test("Production FP64 shader matches CPU when keyframed settings change between frames on one device", () =>
+        {
+            const int count = 513;
+            byte[] source = new byte[count * 4], actual = new byte[source.Length];
+            new Random(2974).NextBytes(source);
+            var first = new CorrectionSettings { RedReconstruction = 0.6, ProtectHighlights = true };
+            CorrectionSettings[] frames =
+            [
+                first, new CorrectionSettings(), first with { Exposure = -1.5, Warmth = 0.4 },
+                CorrectionSettings.Neutral with { Contrast = 0.5, Water = WaterType.Green }, first, new CorrectionSettings { Dehaze = 0.3 }
+            ];
+            using var gpu = new DirectXColorProcessor(count, 1, first);
+            foreach (var settings in frames)
+            {
+                gpu.ProcessInto(source, actual, settings, default);
+                Check(actual.SequenceEqual(ColorProcessor.Process(source, count, 1, settings)),
+                    "A per-frame settings change was not uploaded exactly to the GPU.");
+            }
+            gpu.ProcessInto(source, actual, default);
+            Check(actual.SequenceEqual(ColorProcessor.Process(source, count, 1, first)),
+                "The settings-free overload did not use the device's construction settings.");
         });
         if (Environment.GetCommandLineArgs().Contains("--export-large-gpu"))
             Test("Production FP64 shader dispatches beyond the 65535-group X limit without losing pixels", () =>
@@ -310,6 +424,22 @@ internal static partial class Program
                     : audio.Length == 1 && audio[0].GetProperty("sample_rate").GetString() == "48000",
                     "Silent export gained audio or high-rate audio was not converted to supported AAC.");
             }
+        });
+        await TestAsync("Lossy exports reject translucent video without replacing the destination or leaving a partial file", async () =>
+        {
+            string alpha = Path.Combine(TemporaryDirectory, "compressed-alpha.mov");
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=5:duration=0.4,format=argb,colorchannelmixer=aa=0.5",
+                    "-c:v", "qtrle", alpha]);
+            var video = await VideoService.ProbeAsync(alpha);
+            string output = Path.Combine(TemporaryDirectory, "compressed-alpha.mp4");
+            byte[] sentinel = [5, 4, 3];
+            await File.WriteAllBytesAsync(output, sentinel);
+            foreach (var settings in new[] { CorrectionSettings.Neutral, new CorrectionSettings() })
+                await ThrowsAsync<NotSupportedException>(() => VideoService.ExportAsync(video, output, settings, options: new(false, false)));
+            Check(File.ReadAllBytes(output).SequenceEqual(sentinel)
+                && Directory.GetFiles(TemporaryDirectory, "compressed-alpha.mp4.*.mp4").Length == 0,
+                "A translucent video replaced the destination or left a partial lossy export.");
         });
         await TestAsync("The format selector defaults to H.264 and snapshots the selection for Export and Save edited", async () =>
         {
@@ -498,6 +628,13 @@ internal static partial class Program
             var square = VideoService.SizeForExport(new("not-read.mp4", 4000, 4000, 2, 24), VideoExportResolution.Uhd4K);
             Check(wide.Width == 3840 && wide.Height == 1600 && square.Width == 2160 && square.Height == 2160,
                 "Non-16:9 footage was stretched or exceeded the selected size.");
+            foreach (var (width, height) in new[] { (1921, 1079), (1079, 1921), (1281, 719), (1921, 3), (3, 1921) })
+                foreach (var resolution in Enum.GetValues<VideoExportResolution>())
+                {
+                    var output = VideoService.SizeForExport(new("not-read.mp4", width, height, 2, 24), resolution);
+                    Check(output.Width > 0 && output.Height > 0 && output.Width <= width && output.Height <= height,
+                        "Codec-friendly rounding enlarged an odd source dimension.");
+                }
         });
         string source = Path.Combine(TemporaryDirectory, "resolution-source.mp4");
         await TestAsync("Real 4K, 1080p and 720p exports retain frames, audio and rotation in compressed and archival modes", async () =>
@@ -1025,6 +1162,383 @@ internal static partial class Program
             Console.WriteLine($"4K/30-frame verified complete export; GPU={options.UseDirectX}, NVENC={options.UseHardwareEncoding}: " +
                 $"median {timings.Order().ElementAt(1):F3}s; runs [{string.Join(", ", timings.Select(t => t.ToString("F3")))}]; " +
                 $"{new FileInfo(output).Length:N0} bytes; {backend}");
+        }
+    }
+
+    private static async Task RunExportPipelineTests()
+    {
+        await TestAsync("The export pipeline keeps frame order, overlaps stages, and cycles two buffers per side", async () =>
+        {
+            const int count = 200;
+            int read = 0, written = 0;
+            HashSet<byte[]> sources = new(ReferenceEqualityComparer.Instance), targets = new(ReferenceEqualityComparer.Instance);
+            var secondCorrected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await VideoService.RunFramePipelineAsync(8,
+                (buffer, _) =>
+                {
+                    if (read == count)
+                        return Task.FromResult(false);
+                    sources.Add(buffer);
+                    BitConverter.TryWriteBytes(buffer, read++);
+                    return Task.FromResult(true);
+                },
+                (source, target, _) =>
+                {
+                    targets.Add(target);
+                    source.CopyTo(target, 0);
+                    int index = BitConverter.ToInt32(source);
+                    if (index == 1)
+                        secondCorrected.TrySetResult();
+                    return index;
+                },
+                async (pixels, index, token) =>
+                {
+                    Check(index == written && BitConverter.ToInt32(pixels) == index, $"Frame {written} was written out of order or with another frame's pixels.");
+                    // A serial loop cannot correct the second frame while the first is still being written.
+                    if (index == 0)
+                        await secondCorrected.Task.WaitAsync(token);
+                    else if (index % 16 == 0)
+                        await Task.Delay(1, token);
+                    written++;
+                }, default).WaitAsync(TimeSpan.FromSeconds(30));
+            Check(written == count && sources.Count == 2 && targets.Count == 2,
+                "The pipeline dropped frames or did not cycle exactly two decoded and two corrected buffers.");
+        });
+        await TestAsync("A failing export pipeline stage stops the other stages and its exception is rethrown unchanged", async () =>
+        {
+            foreach (string failing in new[] { "read", "correct", "write" })
+            {
+                var thrown = new InvalidDataException(failing);
+                int reads = 0, corrections = 0, writes = 0;
+                Exception? caught = null;
+                try
+                {
+                    await VideoService.RunFramePipelineAsync(8,
+                        async (_, token) =>
+                        {
+                            if (++reads == 3 && failing == "read")
+                                throw thrown;
+                            // A later failure must also cancel a reader that is waiting for more input.
+                            if (reads > 3)
+                                await Task.Delay(Timeout.Infinite, token);
+                            return true;
+                        },
+                        (_, _, _) => ++corrections == 3 && failing == "correct" ? throw thrown : 0,
+                        async (_, _, _) =>
+                        {
+                            if (++writes == 3 && failing == "write")
+                                throw thrown;
+                            await Task.Yield();
+                        }, default).WaitAsync(TimeSpan.FromSeconds(20));
+                }
+                catch (Exception ex) { caught = ex; }
+                Check(ReferenceEquals(caught, thrown),
+                    $"A {failing} failure surfaced as {caught?.GetType().Name ?? "success"} instead of the original exception.");
+            }
+        });
+        await TestAsync("Canceling the export pipeline interrupts a blocked stage and reports the caller's cancellation", async () =>
+        {
+            using var cancellation = new CancellationTokenSource();
+            var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var run = VideoService.RunFramePipelineAsync(8,
+                async (_, token) =>
+                {
+                    waiting.TrySetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                    return true;
+                },
+                (_, _, _) => 0, (_, _, _) => Task.CompletedTask, cancellation.Token);
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            cancellation.Cancel();
+            OperationCanceledException? canceled = null;
+            try { await run.WaitAsync(TimeSpan.FromSeconds(20)); }
+            catch (OperationCanceledException ex) { canceled = ex; }
+            Check(canceled?.CancellationToken == cancellation.Token, "Cancellation did not stop the pipeline with the caller's token.");
+        });
+
+        string directory = Path.Combine(TemporaryDirectory, "hardware-decoding");
+        Directory.CreateDirectory(directory);
+        const string noisy = "testsrc2=size=640x360:rate=30:duration=1,noise=alls=12:allf=t+u";
+        async Task<VideoInfo> FixtureAsync(string name, params string[] arguments)
+        {
+            string path = Path.Combine(directory, name);
+            if (!File.Exists(path))
+                await RunVideoToolAsync("ffmpeg", ["-v", "error", .. arguments, path]);
+            return await VideoService.ProbeAsync(path);
+        }
+        Task<VideoInfo> FastFixtureAsync() => FixtureAsync("fast.mp4", "-f", "lavfi", "-i",
+            "testsrc2=size=1920x1080:rate=120:duration=0.25,noise=alls=12:allf=t+u",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart");
+        // Returns the decoded output hash and the number of decode attempts (2 when hardware decoding was retried in software).
+        async Task<((string Hash, long Bytes) Video, int Attempts)> ExportLosslessAsync(VideoInfo video, string name, bool hardware)
+        {
+            VideoService.UseHardwareDecoding = hardware;
+            int attempts = 0;
+            string output = Path.Combine(directory, name);
+            await VideoService.ExportAsync(video, output, new CorrectionSettings(),
+                options: new(false, false, VideoVerificationMode.Quick, VideoExportFormat.Lossless),
+                statusProgress: new InlineExportProgress(status =>
+                {
+                    if (status.Backend == "Detecting HW / SW...")
+                        attempts++;
+                }));
+            return (await VideoService.HashDecodedVideoAsync(output, 0, default), attempts);
+        }
+        async Task<List<(byte[] Pixels, double Position)>> PlaybackAsync(VideoInfo video, bool hardware)
+        {
+            VideoService.UseHardwareDecoding = hardware;
+            List<(byte[] Pixels, double Position)> frames = [];
+            await foreach (var (frame, position) in VideoService.ReadPlaybackAsync(video, 0.05))
+                frames.Add((frame.Pixels, position));
+            return frames;
+        }
+        static bool SameFrames(List<(byte[] Pixels, double Position)> actual, List<(byte[] Pixels, double Position)> expected)
+            => actual.Count == expected.Count && actual.Zip(expected).All(pair =>
+                pair.First.Position == pair.Second.Position && pair.First.Pixels.AsSpan().SequenceEqual(pair.Second.Pixels));
+
+        await TestAsync("Hardware-decoded exports match software decoding exactly for H.264, trimmed 10-bit HEVC, and rotated video", async () =>
+        {
+            var h264 = await FixtureAsync("h264.mp4", "-f", "lavfi", "-i", noisy, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p");
+            var hevc = await FixtureAsync("hevc10.mp4", "-f", "lavfi", "-i", noisy, "-c:v", "libx265", "-preset", "ultrafast",
+                "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error");
+            var rotated = await FixtureAsync("rotated.mov", "-display_rotation", "90", "-i", h264.Path, "-c", "copy");
+            Check(h264.PixelFormat == "yuv420p" && hevc.Codec == "hevc" && hevc.PixelFormat == "yuv420p10le"
+                && rotated.Width == 360 && rotated.Height == 640,
+                "The fixtures were not eligible H.264, 10-bit HEVC, and display-rotated sources.");
+            VideoService.HardwareDecodingFailed = false;
+            try
+            {
+                foreach (var video in new[] { h264, hevc with { TrimStartSeconds = 0.3, TrimEndSeconds = 0.8 }, rotated })
+                {
+                    var software = await ExportLosslessAsync(video, "software.mp4", hardware: false);
+                    var hardware = await ExportLosslessAsync(video, "hardware.mp4", hardware: true);
+                    Check(software.Attempts == 1 && hardware == software && !VideoService.HardwareDecodingFailed,
+                        $"Hardware decoding changed the exported pixels of {Path.GetFileName(video.Path)} or fell back to software.");
+                }
+            }
+            finally
+            {
+                VideoService.UseHardwareDecoding = true;
+                VideoService.HardwareDecodingFailed = false;
+            }
+        });
+        await TestAsync("Hardware-decoded playback above 1080p60 matches software frames and positions exactly, scaled and fullscreen", async () =>
+        {
+            var fast = await FastFixtureAsync();
+            VideoService.HardwareDecodingFailed = false;
+            try
+            {
+                // Fullscreen playback is unscaled, where FFmpeg converts NV12 and planar YUV to BGRA differently.
+                foreach (var video in new[] { fast, fast with { FullResolutionPreview = true } })
+                {
+                    var software = await PlaybackAsync(video, hardware: false);
+                    var hardware = await PlaybackAsync(video, hardware: true);
+                    Check(software.Count > 3 && SameFrames(hardware, software) && !VideoService.HardwareDecodingFailed,
+                        $"Hardware playback decoding at {video.PlaybackSize} changed frames or positions, or fell back to software.");
+                }
+            }
+            finally
+            {
+                VideoService.UseHardwareDecoding = true;
+                VideoService.HardwareDecodingFailed = false;
+            }
+        });
+        await TestAsync("Stopping hardware- or software-decoded playback mid-stream releases the source before disposal returns", async () =>
+        {
+            var fast = await FastFixtureAsync();
+            VideoService.HardwareDecodingFailed = false;
+            try
+            {
+                foreach (bool hardware in new[] { true, false })
+                {
+                    VideoService.UseHardwareDecoding = hardware;
+                    string source = Path.Combine(directory, $"release-{(hardware ? "hardware" : "software")}.mp4");
+                    File.Copy(fast.Path, source, overwrite: true);
+                    // The decoder is still running, blocked on the full pipe, so disposal must stop it.
+                    await using (var reader = VideoService.ReadPlaybackAsync(fast with { Path = source }, 0).GetAsyncEnumerator())
+                        Check(await reader.MoveNextAsync(), "Playback produced no frame.");
+                    // Review moves or recycles the original as soon as playback stops.
+                    File.Move(source, source + ".moved");
+                    File.Delete(source + ".moved");
+                }
+                Check(!VideoService.HardwareDecodingFailed, "Hardware playback decoding fell back to software.");
+            }
+            finally
+            {
+                VideoService.UseHardwareDecoding = true;
+                VideoService.HardwareDecodingFailed = false;
+            }
+        });
+        await TestAsync("A hardware decoder that cannot start or yields no frames falls back to identical software output for the session", async () =>
+        {
+            var h264 = await VideoService.ProbeAsync(Path.Combine(directory, "h264.mp4"));
+            var fast = await FastFixtureAsync();
+            var arguments = VideoService.HardwareDecodingArguments;
+            try
+            {
+                var software = await ExportLosslessAsync(h264, "software.mp4", hardware: false);
+                var softwarePlayback = await PlaybackAsync(fast, hardware: false);
+                // An unknown accelerator fails before FFmpeg opens its output; GPU-resident frames fail in the filters after it connects.
+                string[][] seams = [["-hwaccel", "bogus"], ["-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11"]];
+                foreach (string[] seam in seams)
+                {
+                    VideoService.HardwareDecodingArguments = seam;
+                    VideoService.HardwareDecodingFailed = false;
+                    var retried = await ExportLosslessAsync(h264, "fallback.mp4", hardware: true);
+                    Check(retried == (software.Video, 2) && VideoService.HardwareDecodingFailed,
+                        $"Export with {string.Join(' ', seam)} did not retry once in software with identical pixels.");
+                    var later = await ExportLosslessAsync(h264, "fallback.mp4", hardware: true);
+                    Check(later == software, "Hardware decoding was attempted again after it failed earlier in the session.");
+                    VideoService.HardwareDecodingFailed = false;
+                    var playback = await PlaybackAsync(fast, hardware: true);
+                    Check(SameFrames(playback, softwarePlayback) && VideoService.HardwareDecodingFailed,
+                        $"Playback with {string.Join(' ', seam)} did not fall back to identical software frames.");
+                }
+            }
+            finally
+            {
+                VideoService.UseHardwareDecoding = true;
+                VideoService.HardwareDecodingArguments = arguments;
+                VideoService.HardwareDecodingFailed = false;
+            }
+        });
+        await TestAsync("A source that software decoding also cannot read does not disable hardware decoding", async () =>
+        {
+            static int MediaDataOffset(byte[] file)
+            {
+                for (int offset = 0; offset + 8 <= file.Length;)
+                {
+                    if (file.AsSpan(offset + 4, 4).SequenceEqual("mdat"u8))
+                        return offset;
+                    uint size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(offset));
+                    if (size < 8)
+                        break;
+                    offset = checked(offset + (int)size);
+                }
+                throw new InvalidDataException("The MP4 fixture has no media data box.");
+            }
+            var fast = await FastFixtureAsync();
+            byte[] file = File.ReadAllBytes(fast.Path);
+            // Keep the metadata, so the clip still qualifies for hardware decoding, but drop every coded frame.
+            string truncated = Path.Combine(directory, "truncated.mp4");
+            File.WriteAllBytes(truncated, file[..(MediaDataOffset(file) + 8)]);
+            var broken = fast with { Path = truncated };
+            int attempts = 0;
+            VideoService.HardwareDecodingFailed = false;
+            try
+            {
+                await ThrowsAsync<InvalidDataException>(() => VideoService.ExportAsync(broken, Path.Combine(directory, "broken.mp4"),
+                    new CorrectionSettings(), options: new(false, false, VideoVerificationMode.Quick, VideoExportFormat.Lossless),
+                    statusProgress: new InlineExportProgress(status =>
+                    {
+                        if (status.Backend == "Detecting HW / SW...")
+                            attempts++;
+                    })));
+                await ThrowsAsync<InvalidDataException>(async () =>
+                {
+                    await foreach (var _ in VideoService.ReadPlaybackAsync(broken, 0)) { }
+                });
+                Check(attempts == 2 && !VideoService.HardwareDecodingFailed,
+                    "A source error was blamed on the hardware decoder, or the export did not try both decoders.");
+            }
+            finally { VideoService.HardwareDecodingFailed = false; }
+        });
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobAccounting
+    {
+        public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", SetLastError = true)]
+    private static extern nint CreateJobObject(nint attributes, nint name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(nint job, nint process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool QueryInformationJobObject(nint job, int informationClass, out JobAccounting information, int length, nint returnLength);
+
+    // Usage: --export-pipeline-benchmark [video]. Without a video, a noisy 4K H.264 clip is generated; flat
+    // synthetic patterns decode unrealistically fast in software.
+    private static async Task RunExportPipelineBenchmark()
+    {
+        string[] arguments = Environment.GetCommandLineArgs();
+        int option = Array.IndexOf(arguments, "--export-pipeline-benchmark");
+        string source;
+        if (option + 1 < arguments.Length && !arguments[option + 1].StartsWith("--", StringComparison.Ordinal))
+            source = Path.GetFullPath(arguments[option + 1]);
+        else
+        {
+            source = Path.Combine(TemporaryDirectory, "pipeline-benchmark-4k.mp4");
+            await RunVideoToolAsync("ffmpeg",
+            [
+                "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=30:duration=2,noise=alls=12:allf=t+u",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", source
+            ]);
+        }
+        var info = await VideoService.ProbeAsync(source);
+        var settings = new CorrectionSettings { ProtectHighlights = true };
+        var timeline = new CorrectionTimeline(
+        [
+            new(0, new CorrectionSettings { DepthMeters = 5 }),
+            new(info.DurationSeconds, new CorrectionSettings { DepthMeters = 25, RedReconstruction = 0.5, ProtectHighlights = true })
+        ]);
+        List<(string Name, VideoExportOptions Options, bool Decode)> cases = [];
+        foreach (bool decode in new[] { false, true })
+        {
+            cases.Add(("GPU correction", new VideoExportOptions(true, true), decode));
+            cases.Add(("GPU + keyframes", new VideoExportOptions(true, true) { Corrections = timeline }, decode));
+            cases.Add(("CPU correction", new VideoExportOptions(false, true), decode));
+        }
+        var timings = cases.Select(_ => new List<double>()).ToArray();
+        var processorSeconds = cases.Select(_ => new List<double>()).ToArray();
+        var totalProcessorSeconds = cases.Select(_ => new List<double>()).ToArray();
+        string[] backends = new string[cases.Count];
+        string output = Path.Combine(TemporaryDirectory, "pipeline-benchmark.mp4");
+        using var self = Process.GetCurrentProcess();
+        // FFmpeg child processes inherit the job, so its accounting includes decoding and encoding CPU time.
+        nint job = CreateJobObject(0, 0);
+        bool jobAccounting = job != 0 && AssignProcessToJobObject(job, self.Handle);
+        double JobProcessorSeconds() => jobAccounting
+            && QueryInformationJobObject(job, 1, out var accounting, Marshal.SizeOf<JobAccounting>(), 0)
+            ? TimeSpan.FromTicks(accounting.TotalUserTime + accounting.TotalKernelTime).TotalSeconds : double.NaN;
+        try
+        {
+            for (int run = -1; run < 3; run++)
+                for (int i = 0; i < (run < 0 ? 1 : cases.Count); i++)
+                {
+                    int index = i;
+                    var (_, options, decode) = cases[index];
+                    VideoService.UseHardwareDecoding = decode;
+                    self.Refresh();
+                    var started = self.TotalProcessorTime;
+                    double jobStarted = JobProcessorSeconds();
+                    var watch = Stopwatch.StartNew();
+                    await Task.Run(() => VideoService.ExportAsync(info, output, settings, options: options,
+                        stage: new InlineExportStage(stage => backends[index] = stage)));
+                    double elapsed = watch.Elapsed.TotalSeconds;
+                    self.Refresh();
+                    if (run < 0)
+                        continue;
+                    timings[index].Add(elapsed);
+                    processorSeconds[index].Add((self.TotalProcessorTime - started).TotalSeconds);
+                    totalProcessorSeconds[index].Add(JobProcessorSeconds() - jobStarted);
+                }
+        }
+        finally { VideoService.UseHardwareDecoding = true; }
+        double frames = Math.Round(info.DurationSeconds * info.FrameRate);
+        Console.WriteLine($"Export pipeline: {info.Width}x{info.Height} {info.Codec} {info.RateText} fps, {frames} frames, H.264 NVENC request; " +
+            "one warm-up, then three interleaved runs. CPU is SeaClear process time; total adds FFmpeg (NaN if job accounting is unavailable).");
+        for (int i = 0; i < cases.Count; i++)
+        {
+            double median = timings[i].Order().ElementAt(1);
+            string decode = cases[i].Decode ? "HW-eligible" : "SW";
+            Console.WriteLine($"  {cases[i].Name}; decode {decode}: median {median:F3}s ({frames / median:F1} fps); " +
+                $"CPU {processorSeconds[i].Order().ElementAt(1):F1}s, total {totalProcessorSeconds[i].Order().ElementAt(1):F1}s; " +
+                $"runs [{string.Join(", ", timings[i].Select(t => t.ToString("F3")))}]; {backends[i]}");
         }
     }
 }

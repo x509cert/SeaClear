@@ -4,10 +4,25 @@ namespace DiveClear.App;
 
 public static partial class VideoService
 {
+    internal static bool IsExportResolutionAvailable(VideoInfo video, VideoExportResolution resolution)
+        => resolution == VideoExportResolution.Original || ExportScale(video, resolution) <= 1;
+
     internal static VideoInfo SizeForExport(VideoInfo video, VideoExportResolution resolution)
     {
         if (resolution == VideoExportResolution.Original)
             return video;
+        double scale = ExportScale(video, resolution);
+        if (scale >= 1)
+            return video;
+        return video with
+        {
+            Width = Math.Min(video.Width, Math.Max(1, (int)Math.Round(video.Width * scale / 2) * 2)),
+            Height = Math.Min(video.Height, Math.Max(1, (int)Math.Round(video.Height * scale / 2) * 2))
+        };
+    }
+
+    private static double ExportScale(VideoInfo video, VideoExportResolution resolution)
+    {
         var (longEdge, shortEdge) = resolution switch
         {
             VideoExportResolution.Uhd4K => (3840, 2160),
@@ -15,15 +30,8 @@ public static partial class VideoService
             VideoExportResolution.Hd720 => (1280, 720),
             _ => throw new ArgumentOutOfRangeException(nameof(resolution))
         };
-        double scale = Math.Min((double)longEdge / Math.Max(video.Width, video.Height),
+        return Math.Min((double)longEdge / Math.Max(video.Width, video.Height),
             (double)shortEdge / Math.Min(video.Width, video.Height));
-        if (scale >= 1)
-            return video;
-        return video with
-        {
-            Width = Math.Max(1, (int)Math.Round(video.Width * scale / 2) * 2),
-            Height = Math.Max(1, (int)Math.Round(video.Height * scale / 2) * 2)
-        };
     }
 
     private static string[] EncoderArguments(VideoExportFormat format, bool hardware, bool oddDimensions)

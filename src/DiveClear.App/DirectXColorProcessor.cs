@@ -61,7 +61,9 @@ internal sealed class DirectXColorProcessor : IExportGpuProcessor
     private readonly List<nint> owned = new(16);
     private readonly int width, height, bytes;
     private readonly CorrectionSettings settings;
-    private nint device, context, input, output, staging;
+    private CorrectionSettings uploadedSettings;
+    private double[] uploadedConstants = [];
+    private nint device, context, input, parameters, output, staging;
     private bool disposed;
 
     // Slots follow the ID3D11Device and ID3D11DeviceContext COM vtables.
@@ -82,7 +84,7 @@ internal sealed class DirectXColorProcessor : IExportGpuProcessor
             throw new ArgumentOutOfRangeException(nameof(width));
         this.width = width;
         this.height = height;
-        this.settings = settings;
+        this.settings = uploadedSettings = settings;
         bytes = checked(width * height * 4);
         try
         {
@@ -102,9 +104,9 @@ internal sealed class DirectXColorProcessor : IExportGpuProcessor
             }
             finally { code.Free(); }
             input = MakeBuffer(bytes, 4, 8);
-            double[] constants = ColorProcessor.CreateExportConstants(settings);
-            nint parameters = MakeBuffer(constants.Length * sizeof(double), 8, 8);
-            Upload(parameters, constants);
+            uploadedConstants = ColorProcessor.CreateExportConstants(settings);
+            parameters = MakeBuffer(uploadedConstants.Length * sizeof(double), 8, 8);
+            Upload(parameters, uploadedConstants);
             uint[] table = new uint[SrgbEncoding.LookupTable.Length];
             for (int i = 0; i < table.Length; i++)
                 table[i] = SrgbEncoding.LookupTable[i];
@@ -203,12 +205,26 @@ internal sealed class DirectXColorProcessor : IExportGpuProcessor
     }
 
     public void ProcessInto(byte[] source, byte[] destination, CancellationToken token)
+        => ProcessInto(source, destination, settings, token);
+
+    public void ProcessInto(byte[] source, byte[] destination, CorrectionSettings frameSettings, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        ColorProcessor.Validate(source, width, height, settings, token);
+        ColorProcessor.Validate(source, width, height, frameSettings, token);
         ArgumentNullException.ThrowIfNull(destination);
         if (destination.Length != bytes || ReferenceEquals(source, destination))
             throw new ArgumentException("Use a separate destination buffer with the same length as the source.", nameof(destination));
+        if (!ReferenceEquals(frameSettings, uploadedSettings))
+        {
+            // Bit patterns, not double equality, so a change in the sign of zero still reaches the shader.
+            double[] constants = ColorProcessor.CreateExportConstants(frameSettings);
+            if (!MemoryMarshal.AsBytes(constants.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(uploadedConstants.AsSpan())))
+            {
+                Upload(parameters, constants);
+                uploadedConstants = constants;
+            }
+            uploadedSettings = frameSettings;
+        }
         Upload(input, source);
         uint groups = checked((uint)(((long)width * height + 511) / 512));
         Method<Dispatch>(context, 41)(context, Math.Min(groups, 65535u), (groups + 65534u) / 65535u, 1);

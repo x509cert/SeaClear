@@ -25,11 +25,26 @@ public partial class FullscreenWindow : Window
         ShowOriginal = editor.ShowOriginal;
         PixelInspector = new PixelInspector(this, editor);
         PixelInspector.Attach(FullscreenImage, () => ShowOriginal);
+        Loaded += (_, _) =>
+        {
+            editor.SetFullscreenOriginal(ShowOriginal);
+            editor.SetFullscreenVideoResolution(true);
+        };
+        Closed += (_, _) =>
+        {
+            editor.SetFullscreenOriginal(null);
+            editor.SetFullscreenVideoResolution(false);
+        };
     }
 
     private void Playback_Click(object sender, RoutedEventArgs e) => editor.TogglePlayback();
 
-    private void ToggleOriginal_Click(object sender, RoutedEventArgs e) => ShowOriginal = !ShowOriginal;
+    private void ToggleOriginal_Click(object sender, RoutedEventArgs e)
+    {
+        // Refresh a skipped original upload before the image binding switches to it.
+        editor.SetFullscreenOriginal(!ShowOriginal);
+        ShowOriginal = !ShowOriginal;
+    }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {

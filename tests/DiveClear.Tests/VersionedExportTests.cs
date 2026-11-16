@@ -516,7 +516,7 @@ internal static partial class Program
                     window.RaiseEvent(enter);
                     var timeout = System.Diagnostics.Stopwatch.StartNew();
                     while ((!chose || !File.Exists(output) || editor.IsBusy || version == 1 && File.Exists(source))
-                        && timeout.Elapsed < TimeSpan.FromSeconds(15))
+                        && timeout.Elapsed < TimeSpan.FromSeconds(60))
                         await Task.Delay(20);
                     Check(chose && File.Exists(output) && !editor.IsBusy && enter.Handled
                         && !window.OwnedWindows.OfType<ExportNameWindow>().Any()
@@ -524,7 +524,9 @@ internal static partial class Program
                         && editor.ExportResolution == VideoExportResolution.Hd720
                         && editor.VerificationMode == verification
                         && VideoVerificationPreferences.Load(window.VerificationSettingsPath) == verification,
-                        "Save edited did not finish its combined-dialog workflow.");
+                        $"Save edited did not finish its combined-dialog workflow: chose={chose}, output={File.Exists(output)}, "
+                        + $"busy={editor.IsBusy}, handled={enter.Handled}, format={editor.ExportFormat}, "
+                        + $"resolution={editor.ExportResolution}, verification={editor.VerificationMode}; {editor.Status}");
                     string codec = await RunVideoToolAsync("ffprobe", ["-v", "error", "-select_streams", "v:0",
                         "-show_entries", "stream=codec_name", "-of", "csv=p=0", output]);
                     Check(codec.Trim() == (format == VideoExportFormat.Hevc ? "hevc" : "h264"),

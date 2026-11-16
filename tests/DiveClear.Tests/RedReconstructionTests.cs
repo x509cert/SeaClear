@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using DiveClear.App;
 using DiveClear.Core;
 
@@ -43,6 +46,46 @@ internal static partial class Program
             Check(Red(settings with { DepthMeters = 60, Water = WaterType.Blue })
                 != Red(settings with { DepthMeters = 60, Water = WaterType.Green }),
                 "The two water types used the same reconstruction.");
+        });
+        Test("Red source steers Apply Red Filter between green and blue, defaults to the water type, and blends across keyframes", () =>
+        {
+            byte[] pixels = [200, 60, 0, 255, 40, 180, 10, 255];
+            var settings = CorrectionSettings.Neutral with { RedReconstruction = 1, DepthMeters = 30 };
+            foreach (var water in Enum.GetValues<WaterType>())
+            {
+                var legacy = settings with { Water = water };
+                var explicitSource = legacy with { RedSourceGreen = CorrectionSettings.DefaultRedSourceGreen(water) };
+                Check(legacy.RedSourceGreen is null && legacy.EffectiveRedSourceGreen == (water == WaterType.Green ? 0.3 : 0.7)
+                    && ColorProcessor.Process(pixels, 2, 1, explicitSource).SequenceEqual(ColorProcessor.Process(pixels, 2, 1, legacy))
+                    && ColorProcessor.CreateExportConstants(legacy)[^1] == legacy.EffectiveRedSourceGreen,
+                    $"The default red source changed the existing {water} water reconstruction.");
+            }
+            byte[] green = ColorProcessor.Process(pixels, 2, 1, settings with { RedSourceGreen = 1 });
+            byte[] blue = ColorProcessor.Process(pixels, 2, 1, settings with { RedSourceGreen = 0 });
+            Check(green[2] < blue[2] && green[6] > blue[6] && green[0] == blue[0] && green[1] == blue[1],
+                "Red source did not take the reconstructed red from the selected channel only.");
+            Check(ColorProcessor.CreateExportConstants(settings with { RedSourceGreen = 0.25 })[^1] == 0.25,
+                "The GPU constants did not carry the red source.");
+            var random = new Random(4417);
+            byte[] noise = new byte[33 * 3 * 4];
+            random.NextBytes(noise);
+            foreach (double share in new[] { 0, 0.45, 1 })
+            {
+                var mixed = settings with { RedSourceGreen = share, Strength = 0.4, Saturation = 0.2 };
+                Check(ColorProcessor.Process(noise, 33, 3, mixed).SequenceEqual(ScalarColorProcessor.Process(noise, 33, 3, mixed))
+                    && ColorProcessor.AutoFitRgb(noise, 33, 3, mixed).RedSourceGreen == share,
+                    $"Red source {share} broke the scalar contract or Auto RGB discarded it.");
+            }
+            Throws<ArgumentOutOfRangeException>(() => (settings with { RedSourceGreen = -0.1 }).Validate());
+            Throws<ArgumentOutOfRangeException>(() => (settings with { RedSourceGreen = 1.1 }).Validate());
+            Throws<ArgumentOutOfRangeException>(() => (settings with { RedSourceGreen = double.NaN }).Validate());
+            var blended = new CorrectionTimeline([new(0, settings with { RedSourceGreen = 0.2 }), new(2, settings with { RedSourceGreen = 0.6 })]);
+            var defaulted = new CorrectionTimeline([new(0, settings), new(2, settings with { RedSourceGreen = 0.1 })]);
+            var untouched = new CorrectionTimeline([new(0, settings), new(2, settings with { Strength = 0.5 })]);
+            Check(Math.Abs(blended.Evaluate(1, settings).RedSourceGreen!.Value - 0.4) < 1e-12
+                && Math.Abs(defaulted.Evaluate(1, settings).RedSourceGreen!.Value - 0.4) < 1e-12
+                && untouched.Evaluate(1, settings).RedSourceGreen is null,
+                "Keyframes did not blend the red source from the effective values or invented one for legacy keyframes.");
         });
         Test("Apply Red Filter and Auto RGB retain settings and match the scalar contract at SIMD and parallel boundaries", () =>
         {
@@ -202,7 +245,7 @@ internal static partial class Program
                         .SequenceEqual(new[] { "Red luminosity (%)", "Green luminosity (%)", "Blue luminosity (%)" })
                     && FindVisuals<AdjustmentControl>(groups[3]).Select(value => value.Label)
                         .SequenceEqual(new[] { "Color recovery (%)", editor.DistanceLabel, "Dive light / strobe (%)",
-                            "Apply Red Filter (%)", "Warmth", "Tint", "Saturation", "Exposure (EV)", "Contrast", "Haze reduction (%)" })
+                            "Apply Red Filter (%)", "Red source: green (%)", "Warmth", "Tint", "Saturation", "Exposure (EV)", "Contrast", "Haze reduction (%)" })
                     && FindVisuals<ComboBox>(groups[4]).Contains((ComboBox)window.FindName("VideoExportFormat"))
                     && FindVisuals<Button>(groups[4]).Contains((Button)window.FindName("VerificationOptions")),
                     "The adjustment groups separated related settings or included unrelated controls.");
@@ -219,6 +262,24 @@ internal static partial class Program
                 Check(editor.RedReconstruction == 70
                     && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings)),
                     "The reconstruction slider did not update the bound photo preview.");
+                var sourceControl = FindVisuals<AdjustmentControl>(window).Single(value => value.Label == "Red source: green (%)");
+                Check(editor.RedSourceGreen == 70 && sourceControl.Value == 70 && sourceControl.NeutralValue == 70,
+                    "Red source did not start at the blue-water default.");
+                editor.WaterIndex = (int)WaterType.Green;
+                await WaitForPreview(editor);
+                Check(editor.RedSourceGreen == 30 && sourceControl.Value == 30 && sourceControl.NeutralValue == 30,
+                    "The default red source did not follow the water type.");
+                FindVisuals<Slider>(sourceControl).Single().SetCurrentValue(Slider.ValueProperty, 90d);
+                editor.WaterIndex = (int)WaterType.Blue;
+                await WaitForPreview(editor);
+                Check(editor.RedSourceGreen == 90 && sourceControl.NeutralValue == 70 && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(
+                        frame.Pixels, frame.Width, frame.Height, settings with { RedSourceGreen = 0.9 })),
+                    "A chosen red source did not reach the preview, changing the water type replaced it, or its default stopped following the water type.");
+                sourceControl.ResetToNeutral();
+                await WaitForPreview(editor);
+                Check(editor.RedSourceGreen == 70 && sourceControl.Value == 70
+                    && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings)),
+                    "Resetting the red source did not return it to the water-type default.");
                 string output = Path.Combine(TemporaryDirectory, "red-reconstruction-photo-export.png");
                 await editor.ExportAsync(output);
                 Check(PhotoService.Load(output, false).Pixels.SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings)),
@@ -234,6 +295,67 @@ internal static partial class Program
                 await editor.LoadAsync(CreateFixture("red-reconstruction-next.png", 32, 24));
                 await WaitForPreview(editor);
                 Check(editor.RedReconstruction == 0, "Apply Red Filter carried to the next asset.");
+            }
+            finally { window.Close(); }
+        });
+        await TestAsync("Adjustment sections collapse to their headers, keep header tools and bindings, and work while floating", async () =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                string[] names = ["DiveConditions", "RgbGain", "RgbLuminosity", "ColorCorrection", "VideoExport"];
+                var groups = names.Select(name => (Border)window.FindName(name + "Group")).ToArray();
+                var toggles = names.Select(name => (ToggleButton)window.FindName(name + "Toggle")).ToArray();
+                var contents = names.Select(name => (FrameworkElement)window.FindName(name + "Content")).ToArray();
+                var sectionStyle = (Style)window.FindResource("SectionToggle");
+                Check(FindVisuals<ToggleButton>((FrameworkElement)window.FindName("AdjustmentsPanel"))
+                        .Where(toggle => toggle.Style == sectionStyle).SequenceEqual(toggles)
+                    && toggles.Select((toggle, i) => FindVisuals<ToggleButton>(groups[i]).Contains(toggle)).All(inGroup => inGroup),
+                    "Each adjustment group needs one section toggle, and the scope view must have none.");
+                static void Toggle(ToggleButton toggle) => ((IToggleProvider)new ToggleButtonAutomationPeer(toggle)).Toggle();
+                Check(toggles.All(toggle => toggle.IsEnabled && toggle.IsChecked == true)
+                    && contents.All(content => content.IsVisible && !content.IsEnabled),
+                    "Sections did not start expanded, or section headers were disabled before media opened.");
+                Toggle(toggles[0]);
+                window.UpdateLayout();
+                Check(!contents[0].IsVisible, "A section could not collapse before media opened.");
+                Toggle(toggles[0]);
+                await editor.LoadAsync(CreateFixture("collapsible-sections.png", 32, 24));
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                double[] expanded = groups.Select(group => group.ActualHeight).ToArray();
+                foreach (var toggle in toggles)
+                    Toggle(toggle);
+                window.UpdateLayout();
+                var tools = new[] { (FrameworkElement)window.FindName("PickNeutralButton"), (FrameworkElement)window.FindName("AutoRgbButton"),
+                    RgbLinkOption(window, true) };
+                Check(contents.All(content => !content.IsVisible) && toggles.All(toggle => toggle.IsVisible && toggle.IsChecked == false)
+                    && groups.Select((group, i) => group.ActualHeight < expanded[i] / 2).All(smaller => smaller)
+                    && tools.All(tool => tool.IsVisible && tool.IsEnabled)
+                    && ((FrameworkElement)window.FindName("ParadeChart")).IsVisible
+                    && ((FrameworkElement)window.FindName("ScopeSelector")).IsVisible,
+                    "Collapsed sections kept their settings visible, or hid header tools or the scope.");
+                editor.Warmth = 25;
+                await WaitForPreview(editor);
+                Toggle(toggles[3]);
+                window.UpdateLayout();
+                Check(contents[3].IsVisible
+                    && FindVisuals<AdjustmentControl>(contents[3]).Single(control => control.Label == "Warmth").Value == 25,
+                    "A collapsed section lost a correction made while it was hidden.");
+                ((Button)window.FindName("FloatAdjustmentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var floating = window.FloatingAdjustmentsWindow!;
+                floating.UpdateLayout();
+                Check(ReferenceEquals(Window.GetWindow(toggles[1]), floating) && !contents[1].IsVisible && contents[3].IsVisible,
+                    "Floating adjustments did not keep each section's collapsed state.");
+                Toggle(toggles[1]);
+                floating.UpdateLayout();
+                Check(contents[1].IsVisible, "A section could not expand in floating adjustments.");
+                floating.Close();
+                window.UpdateLayout();
+                Check(contents[1].IsVisible && !contents[2].IsVisible && contents[3].IsVisible,
+                    "Docking the adjustments lost section states.");
             }
             finally { window.Close(); }
         });

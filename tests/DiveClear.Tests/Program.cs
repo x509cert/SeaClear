@@ -62,6 +62,16 @@ internal static partial class Program
                     await RunVideoTrimTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--fullscreen-playback-benchmark"))
+                {
+                    await RunFullscreenPlaybackBenchmark();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--fullscreen-only"))
+                {
+                    await RunFullscreenResolutionTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--media-layout-only"))
                 {
                     await RunMediaLayoutTests();
@@ -130,9 +140,15 @@ internal static partial class Program
                     RunBufferReuseTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--export-pipeline-only"))
+                {
+                    await RunExportPipelineTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--export-only"))
                 {
                     RunExportFrameTests();
+                    await RunExportPipelineTests();
                     await RunLosslessExportTests();
                     await RunVerificationModeTests();
                     await RunCompressedExportTests();
@@ -151,6 +167,11 @@ internal static partial class Program
                     await RunExportBenchmark();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--export-pipeline-benchmark"))
+                {
+                    await RunExportPipelineBenchmark();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--verification-benchmark"))
                 {
                     await RunVerificationBenchmark();
@@ -164,6 +185,7 @@ internal static partial class Program
                     return;
                 RunBufferReuseTests();
                 RunExportFrameTests();
+                await RunExportPipelineTests();
                 await RunLosslessExportTests();
                 await RunVerificationModeTests();
                 await RunCompressedExportTests();
@@ -173,6 +195,7 @@ internal static partial class Program
                 await RunAttributionTests();
                 await RunVideoTests();
                 await RunVideoTrimTests();
+                await RunFullscreenResolutionTests();
                 await RunMediaLayoutTests();
                 await RunPlaybackStallTests();
                 await RunPresentationTests();
@@ -687,6 +710,26 @@ internal static partial class Program
                 && output[i * 4 + 2] <= 242 && output[i * 4 + 3] == 255) && pixels.SequenceEqual(original),
                 "Underwater fitting clipped highlights or changed the original.");
         });
+        Test("Auto RGB keeps cyan footage bright when sparse bubbles are the only red highlights", () =>
+        {
+            foreach (bool dimRed in new[] { false, true })
+            {
+                // 16 of 4096 pixels (under the 0.5% above the highlight percentile) are bright bubbles.
+                byte[] pixels = Enumerable.Range(0, 4096).SelectMany(i => i % 256 == 0
+                    ? new byte[] { 255, 255, 230, 255 }
+                    : new byte[] { (byte)(110 + i % 111), (byte)(90 + i % 101), (byte)(dimRed ? 18 + i % 23 : 0), 255 }).ToArray();
+                byte[] original = (byte[])pixels.Clone();
+                var fitted = ColorProcessor.AutoFitRgb(pixels, 64, 64, CorrectionSettings.Neutral);
+                byte[] output = ColorProcessor.Process(pixels, 64, 64, fitted);
+                Check(Enumerable.Range(0, 4096).Average(i => (output[i * 4] + output[i * 4 + 1]) / 2.0) > 100,
+                    "Sparse red bubbles collapsed the populated green and blue channels to black.");
+                Check(output[2] == 242 && Enumerable.Range(0, 4096).All(i => output[i * 4] <= 242 && output[i * 4 + 1] <= 242
+                    && output[i * 4 + 2] <= 242 && output[i * 4 + 3] == 255) && pixels.SequenceEqual(original),
+                    "Bubble fitting exceeded or missed the red peak ceiling, clipped highlights, or changed the original.");
+                Check(ColorProcessor.Process(pixels, 64, 64, ColorProcessor.AutoFitRgb(pixels, 64, 64, fitted)).SequenceEqual(output),
+                    "Repeating a bubble-limited fit changed the image.");
+            }
+        });
         Test("Auto RGB does not pull positive shadows down to black or include transparent shadow extrema", () =>
         {
             byte[] visible = Enumerable.Range(80, 141).SelectMany(i => new byte[] { (byte)i, (byte)i, (byte)i, 255 }).ToArray();
@@ -791,6 +834,68 @@ internal static partial class Program
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
             Throws<OperationCanceledException>(() => ColorProcessor.AutoFitRgb(dark, 1, 1, new(), cancellation.Token));
+        });
+        Test("Pick neutral grays the sampled area within its channel range, keeps other settings, and flags gain limits", () =>
+        {
+            var settings = CorrectionSettings.Neutral with
+            {
+                DepthMeters = 20,
+                Strength = 0.4,
+                Exposure = 0.3,
+                Contrast = 0.1,
+                Saturation = 0.2,
+                RedLuminosity = 0.01,
+                BlueLuminosity = -0.005,
+                ProtectHighlights = true
+            };
+            byte[] source = new byte[5 * 5 * 4];
+            for (int i = 0; i < source.Length; i += 4)
+            {
+                source[i] = 175; source[i + 1] = 150; source[i + 2] = 110; source[i + 3] = 255;
+            }
+            byte[] original = (byte[])source.Clone();
+            var fit = ColorProcessor.FitNeutral(source, 5, 5, settings, 2, 2)!;
+            byte[] before = ColorProcessor.Process(source, 5, 5, settings);
+            byte[] after = ColorProcessor.Process(source, 5, 5, fit.Settings);
+            Check(!fit.IsLimited && source.SequenceEqual(original)
+                && fit.Settings with { RedGain = 1, GreenGain = 1, BlueGain = 1 } == settings,
+                "Pick neutral changed the source or non-gain settings, or flagged an ordinary area.");
+            Check(before[..3].Max() - before[..3].Min() > 4
+                && Math.Abs(after[2] - after[1]) <= 1 && Math.Abs(after[0] - after[1]) <= 1
+                && after[1] >= before[..3].Min() - 1 && after[1] <= before[..3].Max() + 1,
+                "Pick neutral did not render the area as gray at its current brightness.");
+            var corner = ColorProcessor.FitNeutral(source, 5, 5, settings, 0, 4)!;
+            Check(!corner.IsLimited && Math.Abs(corner.Settings.RedGain - fit.Settings.RedGain) < 1e-12
+                && Math.Abs(corner.Settings.GreenGain - fit.Settings.GreenGain) < 1e-12
+                && Math.Abs(corner.Settings.BlueGain - fit.Settings.BlueGain) < 1e-12,
+                "A uniform area clipped at the frame edge fitted differently.");
+            byte[] cyan = [200, 150, 2, 255];
+            var weak = ColorProcessor.FitNeutral(cyan, 1, 1, CorrectionSettings.Neutral, 0, 0)!;
+            var rebuilt = ColorProcessor.FitNeutral(cyan, 1, 1, CorrectionSettings.Neutral with { RedReconstruction = 1, DepthMeters = 30 }, 0, 0)!;
+            byte[] rebuiltPixel = ColorProcessor.Process(cyan, 1, 1, rebuilt.Settings);
+            Check(weak.IsLimited && weak.Settings.RedGain == 2 && !rebuilt.IsLimited
+                && Math.Abs(rebuiltPixel[2] - rebuiltPixel[1]) <= 1 && Math.Abs(rebuiltPixel[0] - rebuiltPixel[1]) <= 1,
+                "Pick neutral did not flag missing red, or failed once Apply Red Filter supplied it.");
+            byte[] edge = [185, 150, 95, 255, 20, 240, 250, 0];
+            Check(ColorProcessor.FitNeutral([90, 120, 160, 0], 1, 1, settings, 0, 0) is null
+                && ColorProcessor.FitNeutral([2, 2, 2, 255], 1, 1, CorrectionSettings.Neutral, 0, 0) is null
+                && ColorProcessor.FitNeutral(edge, 2, 1, settings, 0, 0, 1) == ColorProcessor.FitNeutral(edge, 2, 1, settings, 0, 0, 0),
+                "Pick neutral fitted a transparent or black area, or averaged in transparent neighbors.");
+            Throws<ArgumentOutOfRangeException>(() => ColorProcessor.FitNeutral(source, 5, 5, settings, 5, 0));
+            Throws<ArgumentOutOfRangeException>(() => ColorProcessor.FitNeutral(source, 5, 5, settings, 0, -1));
+            Throws<ArgumentOutOfRangeException>(() => ColorProcessor.FitNeutral(source, 5, 5, settings, 0, 0, -1));
+            Throws<ArgumentException>(() => ColorProcessor.FitNeutral(source, 4, 5, settings, 0, 0));
+        });
+        Test("Parallel Auto RGB row scans match a single-row scan of the same pixels", () =>
+        {
+            byte[] pixels = new byte[256 * 256 * 4];
+            new Random(1907).NextBytes(pixels);
+            for (int i = 3; i < pixels.Length; i += 28)
+                pixels[i] = 0;
+            var settings = CorrectionSettings.Neutral with { Strength = 0.6, RedReconstruction = 0.5, Dehaze = 0.2, Exposure = 0.4 };
+            var fitted = ColorProcessor.AutoFitRgb(pixels, 256, 256, settings);
+            Check(fitted.ProtectHighlights && fitted == ColorProcessor.AutoFitRgb(pixels, pixels.Length / 4, 1, settings),
+                "Splitting Auto RGB statistics across rows changed the fitted correction.");
         });
         Test("All slider extremes produce valid pixels", () =>
         {
@@ -1159,6 +1264,7 @@ internal static partial class Program
                     editor.PropertyChanged -= ObserveFrame;
                     window.Close();
                     await editor.ThumbnailsLoaded;
+                    await WaitForReleaseAsync(source);
                 }
             });
     }
@@ -2355,7 +2461,7 @@ internal static partial class Program
             {
                 listener.Flush();
                 Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
-                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 18,
+                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 19,
                     "Not all interactive adjustment and timeline sliders were rendered.");
             });
             Test("RGB chart renders all three channels and handles an empty histogram", () =>
@@ -4365,14 +4471,19 @@ internal static partial class Program
             Check(editor.OriginalPreview!.PixelWidth == 640, "Live playback did not use bounded frames.");
             ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 1;
             int samples = editor.HistogramCalculations;
+            int changes = editor.ImageChangeCalculations;
             long firstVersion = editor.PreviewVersion;
             var sampling = Stopwatch.StartNew();
             await WaitForPlaybackFrame(editor, 1.2);
             int sampled = editor.HistogramCalculations - samples;
+            int changed = editor.ImageChangeCalculations - changes;
             long displayed = editor.PreviewVersion - firstVersion;
             Check(sampled > 0 && sampled <= Math.Ceiling(sampling.Elapsed.TotalSeconds * 10) + 2
                 && (displayed < 15 || sampled < displayed),
                 "Visible playback histograms were not throttled independently of display frames.");
+            Check(changed > 0 && changed <= Math.Ceiling(sampling.Elapsed.TotalSeconds * 10) + 2
+                && (displayed < 15 || changed < displayed),
+                "Playback RGB change readouts were not throttled independently of display frames.");
             ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 0;
             editor.PausePlayback();
             double paused = editor.FramePosition;
@@ -4852,6 +4963,24 @@ internal static partial class Program
     {
         try { await test(); passed++; Console.WriteLine($"PASS {name}"); }
         catch (Exception ex) { failures++; Console.WriteLine($"FAIL {name}: {ex.Message}"); }
+    }
+
+    // Closing the editor stops playback without waiting for FFmpeg to exit; wait until a fixture can be deleted.
+    private static async Task WaitForReleaseAsync(string path)
+    {
+        var released = Stopwatch.StartNew();
+        while (released.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            try
+            {
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
+                return;
+            }
+            catch (IOException)
+            {
+                await Task.Delay(20);
+            }
+        }
     }
 
     private static void Check(bool condition, string message)

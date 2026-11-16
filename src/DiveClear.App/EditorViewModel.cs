@@ -33,6 +33,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private int scopeIndex;
     private bool scopesVisible = true;
     private int histogramCalculations;
+    private int imageChangeCalculations;
+    private bool mainPreviewCovered;
+    private bool? fullscreenOriginal;
+    private bool originalBitmapStale;
     private CancellationTokenSource? previewCancellation;
     private bool previewPending;
     private VideoInfo? video;
@@ -40,10 +44,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private CancellationTokenSource? loadCancellation;
     private CancellationTokenSource? exportCancellation;
     private CancellationTokenSource? autoRgbCancellation;
+    private CancellationTokenSource? analysisCancellation;
     private CancellationTokenSource? playbackCancellation;
     private Task playbackTask = Task.CompletedTask;
     private readonly Func<string, Task> recycleFile;
     private bool playing;
+    private bool fullscreenVideoResolution;
     private int rotationDegrees;
     private ComparisonMode comparison;
     private bool seekPending;
@@ -57,6 +63,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private bool showOriginal;
     private bool linkRgbGains;
     private bool linkRgbLuminosity;
+    private bool pickingNeutral;
     private bool busy;
     private bool rendering;
     private bool disposed;
@@ -95,6 +102,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public ReadOnlyObservableCollection<CorrectionKeyframe> CorrectionKeyframes { get; }
     public bool CanSetCorrectionKeyframe => CanEdit && IsVideo && !IsPlaying && !IsSeeking;
     public bool CanRemoveCorrectionKeyframe => CanSetCorrectionKeyframe && KeyframeAtCurrentPosition() >= 0;
+    public bool CanAnalyzeClip => CanEdit && IsVideo && !IsSeeking;
+    public bool IsAnalyzingClip => analysisCancellation is not null;
+    /// <summary>The Analyze clip button starts analysis or, while it runs, cancels it.</summary>
+    public bool CanToggleClipAnalysis => IsAnalyzingClip || CanAnalyzeClip;
+    public string AnalyzeClipLabel => IsAnalyzingClip ? "Cancel analysis" : "Analyze clip";
     public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos); }
     public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
     internal bool IsRefreshingMediaItems { get; private set; }
@@ -182,6 +194,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public BitmapSource? Preview => ShowOriginal ? originalBitmap : correctedBitmap ?? originalBitmap;
     public BitmapSource? OriginalPreview => originalBitmap;
     public BitmapSource? EditedPreview => correctedBitmap ?? originalBitmap;
+    internal VideoInfo? SourceVideo => video;
     public long PreviewVersion => previewVersion;
     public int ScopeIndex
     {
@@ -197,6 +210,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
     }
     internal int HistogramCalculations => histogramCalculations;
+    internal int ImageChangeCalculations => imageChangeCalculations;
+    // The playback frame behind the original preview; it stays current while uploads are skipped.
+    internal PhotoFrame? OriginalFrame => original;
     internal bool ScopesVisible
     {
         get => scopesVisible;
@@ -205,10 +221,48 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             if (scopesVisible == value)
                 return;
             scopesVisible = value;
+            RefreshShownOriginal();
             Notify(nameof(VisibleHistogram));
         }
     }
     private bool IsHistogramActive => scopesVisible && scopeIndex == 1;
+    // Set by the main window while a fullscreen window hides its previews and docked scopes.
+    internal bool MainPreviewCovered
+    {
+        get => mainPreviewCovered;
+        set
+        {
+            if (mainPreviewCovered == value)
+                return;
+            mainPreviewCovered = value;
+            RefreshShownOriginal();
+        }
+    }
+    // Playback uploads the original bitmap only while something can display it.
+    private bool OriginalPreviewShown => fullscreenOriginal == true || (ShowOriginal && scopesVisible)
+        || (!mainPreviewCovered && (ShowOriginal || IsSplit));
+
+    // Null when no fullscreen window is open; otherwise whether it displays the original.
+    internal void SetFullscreenOriginal(bool? showing)
+    {
+        fullscreenOriginal = showing;
+        RefreshShownOriginal();
+    }
+
+    private void RefreshShownOriginal()
+    {
+        if (originalBitmapStale && OriginalPreviewShown)
+            EnsureOriginalPreview();
+    }
+
+    private void EnsureOriginalPreview()
+    {
+        if (disposed || !originalBitmapStale || original is null)
+            return;
+        originalBitmapStale = false;
+        originalBitmap = original.UpdateBitmap(originalBitmap);
+        NotifyFrames(updateHistogram: false);
+    }
     public ComparisonMode Comparison
     {
         get => comparison;
@@ -219,6 +273,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             comparison = value;
             if (IsSplit)
                 ShowOriginal = false;
+            RefreshShownOriginal();
             Notify(); Notify(nameof(IsSplit)); Notify(nameof(IsVerticalSplit));
         }
     }
@@ -334,9 +389,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     }
     public bool HasMissingRed => ImageChange.Red.Original <= 1
         && Math.Max(ImageChange.Green.Original, ImageChange.Blue.Original) >= 10;
-    public bool IsBusy { get => busy; private set { busy = value; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); NotifyKeyframeControls(); } }
+    public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); NotifyKeyframeControls(); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
-    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
+    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
     public int UnitIndex
     {
@@ -351,9 +406,33 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public double Depth { get => feet ? DepthUnits.ToFeet(settings.DepthMeters) : settings.DepthMeters; set => Update(settings with { DepthMeters = Math.Clamp(feet ? DepthUnits.ToMeters(value) : value, 0, 60) }, nameof(Depth)); }
     public double DepthMeters { get => settings.DepthMeters; set => Update(settings with { DepthMeters = value }); }
     public string DepthLabel => $"{Depth:F1} {(feet ? "ft" : "m")}  /  {(feet ? settings.DepthMeters : DepthUnits.ToFeet(settings.DepthMeters)):F1} {(feet ? "m" : "ft")}";
-    public int WaterIndex { get => (int)settings.Water; set => Update(settings with { Water = (WaterType)value }); }
+    public int WaterIndex
+    {
+        get => (int)settings.Water;
+        set
+        {
+            var previous = settings;
+            Update(settings with { Water = (WaterType)value });
+            if (previous.EffectiveRedSourceGreen != settings.EffectiveRedSourceGreen)
+                Notify(nameof(RedSourceGreen));
+            if (previous.Water != settings.Water)
+                Notify(nameof(RedSourceGreenDefault));
+        }
+    }
     public double Strength { get => settings.Strength * 100; set => Update(settings with { Strength = value / 100 }); }
     public double RedReconstruction { get => settings.RedReconstruction * 100; set => Update(settings with { RedReconstruction = value / 100 }); }
+    public double RedSourceGreen
+    {
+        get => settings.EffectiveRedSourceGreen * 100;
+        set
+        {
+            // A binding echo of the default must not pin it, or the source would stop following the water type.
+            if (settings.RedSourceGreen is null && value == RedSourceGreen)
+                return;
+            Update(settings with { RedSourceGreen = value / 100 });
+        }
+    }
+    public double RedSourceGreenDefault => CorrectionSettings.DefaultRedSourceGreen(settings.Water) * 100;
     public double Distance { get => settings.DistanceMeters; set => Update(settings with { DistanceMeters = value }); }
     public string DistanceLabel => $"Subject distance ({(feet ? "ft" : "m")})";
     public string DistanceValueText => $"{(feet ? DepthUnits.ToFeet(settings.DistanceMeters) : settings.DistanceMeters):0.#}";
@@ -552,6 +631,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         CancelPreview();
         CancelSeek();
         bool loadingVideo = VideoService.IsVideo(path);
+        bool fullResolution = fullscreenVideoResolution;
         bool loadedSuccessfully = false;
         Status = loadingVideo ? "Loading first video frame..." : "Loading photo...";
         byte[]? correctedPixels = null;
@@ -563,7 +643,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             {
                 VideoInfo? info = loadingVideo ? await VideoService.ProbeAsync(path, cancellation.Token) : null;
                 var frame = info is null ? PhotoService.Load(path, preview: true)
-                    : await VideoService.ReadFrameAsync(info, 0, preview: true, cancellation.Token);
+                    : await VideoService.ReadFrameAsync(fullResolution ? info with { FullResolutionPreview = true } : info,
+                        0, preview: true, cancellation.Token);
                 var fitted = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height,
                     CorrectionSettings.Neutral, cancellation.Token);
                 correctedPixels = RentCorrectionBuffer(frame.Pixels.Length);
@@ -574,7 +655,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 details += $" | {Path.GetExtension(path).TrimStart('.').ToUpperInvariant()} | {new FileInfo(path).Length / 1048576.0:0.##} MB";
                 return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, Video: info,
                     Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
-                    ImageChange: RgbImageChange.Calculate(frame.Pixels, corrected.Pixels, cancellation.Token), Settings: fitted, Metadata: details,
+                    ImageChange: CalculateImageChange(frame.Pixels, corrected.Pixels, cancellation.Token), Settings: fitted, Metadata: details,
                     SourceWidth: info?.Width ?? photoDetails.Width, SourceHeight: info?.Height ?? photoDetails.Height,
                     PreviouslyEditedBySeaClear: info?.PreviouslyEditedBySeaClear ?? photoDetails.PreviouslyEditedBySeaClear);
             }, cancellation.Token);
@@ -587,6 +668,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             sourcePixelWidth = loaded.SourceWidth;
             sourcePixelHeight = loaded.SourceHeight;
             originalBitmap = loaded.Frame.UpdateBitmap(originalBitmap);
+            originalBitmapStale = false;
             originalHistogram = loaded.Histogram;
             correctedBitmap = loaded.Corrected.UpdateBitmap(correctedBitmap);
             correctedHistogram = loaded.CorrectedHistogram;
@@ -996,6 +1078,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         original = null;
         ImageChange = RgbImageChange.Empty;
         originalBitmap = correctedBitmap = null;
+        originalBitmapStale = false;
         originalHistogram = correctedHistogram = null;
         video = null;
         sourcePath = null;
@@ -1029,6 +1112,29 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             playbackTask = PlayAsync();
     }
 
+    private VideoInfo PreviewVideo(VideoInfo source)
+        => fullscreenVideoResolution ? source with { FullResolutionPreview = true } : source;
+
+    internal void SetFullscreenVideoResolution(bool enabled)
+    {
+        if (disposed || fullscreenVideoResolution == enabled)
+            return;
+        fullscreenVideoResolution = enabled;
+        if (video is null || IsBusy)
+            return;
+        bool resume = IsPlaying || resumeAfterSeek;
+        double position = IsSeeking ? videoPosition : framePosition;
+        PausePlayback();
+        CancelSeek();
+        CancelPreview();
+        videoPosition = position;
+        Notify(nameof(VideoPosition));
+        if (resume)
+            StartPlayback();
+        else
+            QueueSeek();
+    }
+
     public void PausePlayback()
     {
         bool wasPlaying = IsPlaying;
@@ -1041,9 +1147,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             return;
         videoPosition = framePosition;
         Notify(nameof(VideoPosition));
+        // Hidden playback may skip original uploads; a paused frame is always fully current.
+        EnsureOriginalPreview();
         if (!IsBusy && !disposed)
         {
-            if (video is not null && original is not null && (original.Width, original.Height) != video.PreviewSize)
+            if (video is not null && original is not null && (original.Width, original.Height) != PreviewVideo(video).PreviewSize)
                 QueueSeek();
             else
                 QueuePreview();
@@ -1056,7 +1164,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             return;
         CancelSeek();
         CancelPreview();
-        var sourceVideo = video;
+        var sourceVideo = PreviewVideo(video);
         double start = videoPosition >= VideoMaximum ? VideoMinimum : videoPosition;
         var cancellation = new CancellationTokenSource();
         playbackCancellation = cancellation;
@@ -1068,6 +1176,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         byte[]? retainedPixels = null;
         byte[] correctedPixels = RentCorrectionBuffer(first.Length);
         long lastHistogram = 0;
+        long lastImageChange = 0;
         double frameInterval = 1 / sourceVideo.PlaybackRate;
         double nextFrameDue = 0;
         int diagnosticsRun = PlaybackDiagnostics.Start(frameInterval * 1000);
@@ -1103,6 +1212,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 bool sampleHistogram = IsHistogramActive
                     && (lastHistogram == 0 || Stopwatch.GetElapsedTime(lastHistogram).TotalMilliseconds >= 100);
                 bool sampleOriginal = sampleHistogram && ShowOriginal;
+                // RGB readouts and the missing-red banner need only a coarse refresh, and none while hidden.
+                bool sampleImageChange = (!mainPreviewCovered || scopesVisible)
+                    && (lastImageChange == 0 || Stopwatch.GetElapsedTime(lastImageChange).TotalMilliseconds >= 100);
                 long workRequested = Stopwatch.GetTimestamp();
                 var result = await Task.Run(() =>
                 {
@@ -1112,7 +1224,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     var editedHistogram = sampleHistogram && !sampleOriginal ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null;
                     return (Corrected: corrected,
                         OriginalHistogram: sourceHistogram, CorrectedHistogram: editedHistogram,
-                        ImageChange: RgbImageChange.Calculate(frame.Pixels, corrected.Pixels, cancellation.Token),
+                        ImageChange: sampleImageChange ? CalculateImageChange(frame.Pixels, corrected.Pixels, cancellation.Token) : null,
                         StartedAt: workStarted, FinishedAt: Stopwatch.GetTimestamp());
                 }, cancellation.Token);
                 dispatch += PlaybackDiagnostics.Milliseconds(result.FinishedAt, Stopwatch.GetTimestamp());
@@ -1123,13 +1235,19 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 original = frame;
                 retainedPixels = frame.Pixels;
                 long originalUploadStarted = Stopwatch.GetTimestamp();
-                originalBitmap = frame.UpdateBitmap(originalBitmap);
+                originalBitmapStale = !OriginalPreviewShown;
+                if (!originalBitmapStale)
+                    originalBitmap = frame.UpdateBitmap(originalBitmap);
                 long editedUploadStarted = Stopwatch.GetTimestamp();
                 correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
                 long presentedAt = Stopwatch.GetTimestamp();
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
-                ImageChange = result.ImageChange;
+                if (result.ImageChange is not null)
+                {
+                    ImageChange = result.ImageChange;
+                    lastImageChange = Stopwatch.GetTimestamp();
+                }
                 if (sampleHistogram)
                     lastHistogram = Stopwatch.GetTimestamp();
                 videoPosition = framePosition = position;
@@ -1173,6 +1291,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             {
                 playbackCancellation = null;
                 IsPlaying = false;
+                EnsureOriginalPreview();
                 if (!IsBusy && !disposed)
                 {
                     if (original is not null && (original.Width, original.Height) != sourceVideo.PreviewSize)
@@ -1225,6 +1344,63 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             autoRgbCancellation = null;
             IsBusy = false;
         }
+    }
+
+    private const string PickNeutralPrompt = "Pick neutral: click something in the image that should be white or gray. Esc cancels.";
+
+    /// <summary>While set, the next preview click picks a neutral reference for <see cref="PickNeutral"/>. Busy work or a media change ends it.</summary>
+    public bool IsPickingNeutral
+    {
+        get => pickingNeutral;
+        set
+        {
+            bool next = value && CanEdit && !disposed;
+            if (pickingNeutral != next)
+            {
+                pickingNeutral = next;
+                if (next)
+                {
+                    PausePlayback();
+                    Status = PickNeutralPrompt;
+                }
+                else if (Status == PickNeutralPrompt)
+                    Status = "Pick neutral cancelled; gains unchanged.";
+            }
+            // Always notify so a rejected toggle binding returns to the real state.
+            Notify();
+        }
+    }
+
+    /// <summary>
+    /// Sets the RGB gains so a 5x5 area at normalized frame position (<paramref name="u"/>, <paramref name="v"/>) renders
+    /// neutral gray at its current brightness, then leaves pick mode. Returns false when nothing was applied.
+    /// </summary>
+    public bool PickNeutral(double u, double v)
+    {
+        if (!CanEdit || original is null || disposed || !double.IsFinite(u) || !double.IsFinite(v))
+            return false;
+        var frame = original;
+        int x = Math.Min((int)(Math.Clamp(u, 0, 1) * frame.Width), frame.Width - 1);
+        int y = Math.Min((int)(Math.Clamp(v, 0, 1) * frame.Height), frame.Height - 1);
+        var fit = ColorProcessor.FitNeutral(frame.Pixels, frame.Width, frame.Height, settings, x, y);
+        if (fit is null)
+        {
+            Status = "Pick neutral: that spot is too dark or transparent. Click a brighter white or gray area, or press Esc.";
+            return false;
+        }
+        Update(fit.Settings, nameof(RedGain));
+        Notify(nameof(GreenGain)); Notify(nameof(BlueGain));
+        pickingNeutral = false;
+        Notify(nameof(IsPickingNeutral));
+        if (ShowOriginal)
+            ShowOriginal = false;
+        string result = !fit.IsLimited ? "The picked spot is now neutral."
+            : fit.Settings.RedGain >= 2 && settings.RedReconstruction < 1
+                ? "Red reached 200%, so the spot stays slightly cyan; raise Apply Red Filter and pick again."
+                : "A channel reached its 0% or 200% limit, so the spot is only partly neutral.";
+        Status = $"Pick neutral: gain R {RedGain:0.#}%, G {GreenGain:0.#}%, B {BlueGain:0.#}%. {result}"
+            + (correctionKeyframes.Count > 0 ? " Set keyframe to keep it at this frame." : "");
+        return true;
     }
 
     private string AutoRgbStatus => $"Auto RGB: gain R {RedGain:0.###}%, G {GreenGain:0.###}%, B {BlueGain:0.###}%; "
@@ -1289,6 +1465,99 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         QueuePreview();
     }
 
+    /// <summary>
+    /// Fits Auto RGB to frames across the retained range and replaces the keyframes in that range with the condensed fits, so
+    /// color follows depth and lighting changes. Other keyframed settings are kept. Cancelling leaves the keyframes unchanged.
+    /// </summary>
+    public async Task AnalyzeClipAsync()
+    {
+        if (!CanAnalyzeClip || video is null || disposed)
+            return;
+        PausePlayback();
+        var source = video with { FullResolutionPreview = false };
+        double first = VideoMinimum, last = VideoMaximum, halfFrame = 0.5 / source.FrameRate;
+        bool InRange(CorrectionKeyframe keyframe) => keyframe.Seconds >= first - halfFrame && keyframe.Seconds <= last + halfFrame;
+        var timeline = correctionTimeline;
+        var current = settings;
+        using var cancellation = new CancellationTokenSource();
+        analysisCancellation = cancellation;
+        IsBusy = true;
+        NotifyClipAnalysis();
+        try
+        {
+            // Existing keyframe times stay required so keyframed depth, water, and grading keep their timing.
+            var samples = ClipAnalysis.PlanSamples(first, last, source.FrameRate,
+                correctionKeyframes.Where(InRange).Select(keyframe => keyframe.Seconds));
+            var bases = Array.ConvertAll(samples, sample => timeline?.Evaluate(sample.Seconds, current) ?? current);
+            var fits = new CorrectionSettings[samples.Length];
+            string ProgressStatus(int done) => $"Analyzing clip: {done} of {samples.Length} frames fitted. Esc cancels.";
+            Status = ProgressStatus(0);
+            IProgress<int> progress = new Progress<int>(done =>
+            {
+                if (ReferenceEquals(analysisCancellation, cancellation) && !cancellation.IsCancellationRequested)
+                    Status = ProgressStatus(done);
+            });
+            int completed = 0;
+            // Each sample is an independent FFmpeg seek, so a few can decode at once without starving playback-sized work.
+            await Parallel.ForEachAsync(Enumerable.Range(0, samples.Length), new ParallelOptions
+            {
+                CancellationToken = cancellation.Token,
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 4, 1, 4)
+            }, async (i, token) =>
+            {
+                var frame = await VideoService.ReadFrameAsync(source, samples[i].Seconds, preview: true, token).ConfigureAwait(false);
+                fits[i] = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height, bases[i], token);
+                progress.Report(Interlocked.Increment(ref completed));
+            });
+            if (disposed)
+                return;
+            var keyframes = ClipAnalysis.BuildKeyframes(samples, fits);
+            var outside = correctionKeyframes.Where(keyframe => !InRange(keyframe)).ToList();
+            updatingCorrectionKeyframes = true;
+            try
+            {
+                correctionKeyframes.Clear();
+                foreach (var keyframe in outside.Concat(keyframes).OrderBy(keyframe => keyframe.Seconds))
+                    correctionKeyframes.Add(keyframe);
+            }
+            finally { updatingCorrectionKeyframes = false; }
+            RebuildCorrectionTimeline();
+            ApplyCorrectionTimeline(framePosition);
+            if (ShowOriginal)
+                ShowOriginal = false;
+            QueuePreview();
+            Status = $"Analyze clip: {Count(keyframes.Length, "keyframe")} from Auto RGB fits of {Count(samples.Length, "frame")}, "
+                + $"about every {ClipAnalysis.SampleInterval(first, last):0.#} s. Ctrl+Z restores the loaded correction.";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!disposed)
+                Status = "Clip analysis cancelled; keyframes unchanged.";
+        }
+        catch (Exception ex) when (IsPhotoError(ex))
+        {
+            if (!disposed)
+                Status = $"Could not analyze clip; keyframes unchanged: {ex.Message}";
+        }
+        finally
+        {
+            analysisCancellation = null;
+            IsBusy = false;
+            NotifyClipAnalysis();
+        }
+
+        static string Count(int count, string noun) => $"{count} {noun}{(count == 1 ? "" : "s")}";
+    }
+
+    public void CancelClipAnalysis() => analysisCancellation?.Cancel();
+
+    private void NotifyClipAnalysis()
+    {
+        Notify(nameof(IsAnalyzingClip));
+        Notify(nameof(AnalyzeClipLabel));
+        Notify(nameof(CanToggleClipAnalysis));
+    }
+
     public void GoToCorrectionKeyframe(CorrectionKeyframe keyframe)
     {
         if (!CanScrub || updatingCorrectionKeyframes || !correctionKeyframes.Contains(keyframe) || disposed)
@@ -1333,15 +1602,52 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var evaluated = correctionTimeline.Evaluate(seconds, settings);
         if (settings != evaluated)
         {
+            var previous = settings;
             settings = evaluated;
-            Notify(string.Empty);
+            NotifySettingsChanged(previous);
         }
+    }
+
+    // Keyframed playback changes settings every frame; refreshing every binding would stall the UI thread.
+    private void NotifySettingsChanged(CorrectionSettings previous)
+    {
+        if (previous.DepthMeters != settings.DepthMeters)
+        {
+            Notify(nameof(Depth)); Notify(nameof(DepthMeters)); Notify(nameof(DepthLabel));
+        }
+        if (previous.DistanceMeters != settings.DistanceMeters)
+        {
+            Notify(nameof(Distance)); Notify(nameof(DistanceValueText));
+        }
+        if (previous.Water != settings.Water)
+        {
+            Notify(nameof(WaterIndex)); Notify(nameof(RedSourceGreenDefault));
+        }
+        if (previous.Strength != settings.Strength) Notify(nameof(Strength));
+        if (previous.RedReconstruction != settings.RedReconstruction) Notify(nameof(RedReconstruction));
+        if (previous.EffectiveRedSourceGreen != settings.EffectiveRedSourceGreen) Notify(nameof(RedSourceGreen));
+        if (previous.ArtificialLight != settings.ArtificialLight) Notify(nameof(ArtificialLight));
+        if (previous.Warmth != settings.Warmth) Notify(nameof(Warmth));
+        if (previous.Tint != settings.Tint) Notify(nameof(Tint));
+        if (previous.Exposure != settings.Exposure) Notify(nameof(Exposure));
+        if (previous.Contrast != settings.Contrast) Notify(nameof(Contrast));
+        if (previous.Saturation != settings.Saturation) Notify(nameof(Saturation));
+        if (previous.Dehaze != settings.Dehaze) Notify(nameof(Dehaze));
+        if (previous.RedGain != settings.RedGain) Notify(nameof(RedGain));
+        if (previous.GreenGain != settings.GreenGain) Notify(nameof(GreenGain));
+        if (previous.BlueGain != settings.BlueGain) Notify(nameof(BlueGain));
+        if (previous.RedLuminosity != settings.RedLuminosity) Notify(nameof(RedLuminosity));
+        if (previous.GreenLuminosity != settings.GreenLuminosity) Notify(nameof(GreenLuminosity));
+        if (previous.BlueLuminosity != settings.BlueLuminosity) Notify(nameof(BlueLuminosity));
+        if (previous.ProtectHighlights != settings.ProtectHighlights) Notify(nameof(ProtectHighlights));
     }
 
     private void NotifyKeyframeControls()
     {
         Notify(nameof(CanSetCorrectionKeyframe));
         Notify(nameof(CanRemoveCorrectionKeyframe));
+        Notify(nameof(CanAnalyzeClip));
+        Notify(nameof(CanToggleClipAnalysis));
     }
 
     internal double SnapVideoCutPosition(double seconds)
@@ -1469,6 +1775,14 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         Update(next, property);
     }
 
+    /// <summary>Returns Apply Red Filter's source mix to the water-type default.</summary>
+    internal void ResetRedSource()
+    {
+        if (!CanEdit || disposed)
+            return;
+        Update(settings with { RedSourceGreen = null }, nameof(RedSourceGreen));
+    }
+
     private void Update(CorrectionSettings next, [CallerMemberName] string name = "")
     {
         next.Validate();
@@ -1516,7 +1830,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 {
                     var result = PhotoService.CorrectInto(frame, destination, snapshot, cancellation.Token);
                     return (Frame: result, Histogram: needHistogram ? CalculateHistogram(result.Pixels, cancellation.Token) : null,
-                        ImageChange: RgbImageChange.Calculate(frame.Pixels, result.Pixels, cancellation.Token));
+                        ImageChange: CalculateImageChange(frame.Pixels, result.Pixels, cancellation.Token));
                 }, cancellation.Token);
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
@@ -1553,7 +1867,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             return;
         var cancellation = new CancellationTokenSource();
         seekCancellation = cancellation;
-        var sourceVideo = video;
+        var sourceVideo = PreviewVideo(video);
         IsSeeking = true;
         bool succeeded = false;
         var (width, height) = sourceVideo.PreviewSize;
@@ -1580,7 +1894,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     return (Source: source, Corrected: corrected,
                         OriginalHistogram: needOriginalHistogram ? CalculateHistogram(source.Pixels, cancellation.Token) : null,
                         CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
-                        ImageChange: RgbImageChange.Calculate(source.Pixels, corrected.Pixels, cancellation.Token));
+                        ImageChange: CalculateImageChange(source.Pixels, corrected.Pixels, cancellation.Token));
                 }, cancellation.Token);
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
@@ -1592,6 +1906,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 CancelPreview();
                 original = result.Source;
                 originalBitmap = result.Source.UpdateBitmap(originalBitmap);
+                originalBitmapStale = false;
                 correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
@@ -1680,6 +1995,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         return RgbHistogram.Calculate(pixels, token);
     }
 
+    private RgbImageChange CalculateImageChange(byte[] source, byte[] corrected, CancellationToken token)
+    {
+        Interlocked.Increment(ref imageChangeCalculations);
+        return RgbImageChange.Calculate(source, corrected, token);
+    }
+
     private void NotifyFrames(bool updateHistogram = true)
     {
         previewVersion++;
@@ -1706,6 +2027,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         loadCancellation?.Cancel();
         exportCancellation?.Cancel();
         autoRgbCancellation?.Cancel();
+        analysisCancellation?.Cancel();
         thumbnailCancellation?.Cancel();
     }
 }

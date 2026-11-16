@@ -136,29 +136,19 @@ internal sealed class PixelInspector : IDisposable
     internal bool Inspect(Image image, Point ownerPoint, bool average)
     {
         if (disposed || !image.IsVisible || editor.IsBusy || !images.TryGetValue(image, out var original)
-            || image.Source is not BitmapSource displayed
-            || editor.OriginalPreview is not { } source || editor.EditedPreview is not { } edited)
+            || editor.OriginalFrame is not { } source || editor.EditedPreview is not { } edited
+            || !TryGetBitmapPosition(image, owner.TranslatePoint(ownerPoint, image), out double u, out double v))
         {
             Hide();
             return false;
         }
-        var point = owner.TranslatePoint(ownerPoint, image);
-        double scale = Math.Min(image.ActualWidth / displayed.Width, image.ActualHeight / displayed.Height);
-        double width = displayed.Width * scale, height = displayed.Height * scale;
-        double left = (image.ActualWidth - width) / 2, top = (image.ActualHeight - height) / 2;
-        if (!(width > 0 && height > 0) || point.X < left || point.Y < top
-            || point.X >= left + width || point.Y >= top + height)
-        {
-            Hide();
-            return false;
-        }
-        double u = (point.X - left) / width, v = (point.Y - top) / height;
         bool originalFirst = original();
-        var current = Sample(originalFirst ? source : edited, u, v, average,
-            originalFirst ? "ORIGINAL (hovered)" : "EDITED (hovered)");
-        var other = Sample(originalFirst ? edited : source, u, v, average,
-            originalFirst ? "EDITED (matching)" : "ORIGINAL (matching)");
-        var inspection = new PixelInspection(current, other, average);
+        // Hidden playback can skip original bitmap uploads, so read original pixels from the current frame.
+        var sourceReading = Sample(source, u, v, average, originalFirst ? "ORIGINAL (hovered)" : "ORIGINAL (matching)");
+        var editedReading = Sample(edited, u, v, average, originalFirst ? "EDITED (matching)" : "EDITED (hovered)");
+        var inspection = originalFirst
+            ? new PixelInspection(sourceReading, editedReading, average)
+            : new PixelInspection(editedReading, sourceReading, average);
         if (inspection != Inspection)
         {
             Inspection = inspection;
@@ -185,6 +175,26 @@ internal sealed class PixelInspector : IDisposable
     {
         popup.HorizontalOffset = point.X + 18;
         popup.VerticalOffset = point.Y + 18;
+    }
+
+    /// <summary>
+    /// Maps <paramref name="point"/>, in <paramref name="image"/> coordinates, to a normalized bitmap position.
+    /// Returns false outside the uniformly fitted bitmap.
+    /// </summary>
+    internal static bool TryGetBitmapPosition(Image image, Point point, out double u, out double v)
+    {
+        u = v = 0;
+        if (image.Source is not BitmapSource displayed)
+            return false;
+        double scale = Math.Min(image.ActualWidth / displayed.Width, image.ActualHeight / displayed.Height);
+        double width = displayed.Width * scale, height = displayed.Height * scale;
+        double left = (image.ActualWidth - width) / 2, top = (image.ActualHeight - height) / 2;
+        if (!(width > 0 && height > 0) || point.X < left || point.Y < top
+            || point.X >= left + width || point.Y >= top + height)
+            return false;
+        u = (point.X - left) / width;
+        v = (point.Y - top) / height;
+        return true;
     }
 
     internal static byte[] CreateSightCursorData()
@@ -247,16 +257,35 @@ internal sealed class PixelInspector : IDisposable
 
     private PixelReading Sample(BitmapSource bitmap, double u, double v, bool average, string label)
     {
-        int x = Math.Clamp((int)(u * bitmap.PixelWidth), 0, bitmap.PixelWidth - 1);
-        int y = Math.Clamp((int)(v * bitmap.PixelHeight), 0, bitmap.PixelHeight - 1);
-        int radius = average ? 1 : 0;
-        int left = Math.Max(0, x - radius), top = Math.Max(0, y - radius);
-        var area = new Int32Rect(left, top,
-            Math.Min(bitmap.PixelWidth - 1, x + radius) - left + 1,
-            Math.Min(bitmap.PixelHeight - 1, y + radius) - top + 1);
+        var area = SampleArea(bitmap.PixelWidth, bitmap.PixelHeight, u, v, average, out int x, out int y);
         if (bitmap.Format != PixelFormats.Bgra32)
             bitmap = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
         bitmap.CopyPixels(area, sampleBuffer, area.Width * 4, 0);
+        return Average(area, x, y, label);
+    }
+
+    private PixelReading Sample(PhotoFrame frame, double u, double v, bool average, string label)
+    {
+        var area = SampleArea(frame.Width, frame.Height, u, v, average, out int x, out int y);
+        for (int row = 0; row < area.Height; row++)
+            frame.Pixels.AsSpan(((area.Y + row) * frame.Width + area.X) * 4, area.Width * 4)
+                .CopyTo(sampleBuffer.AsSpan(row * area.Width * 4));
+        return Average(area, x, y, label);
+    }
+
+    private static Int32Rect SampleArea(int pixelWidth, int pixelHeight, double u, double v, bool average, out int x, out int y)
+    {
+        x = Math.Clamp((int)(u * pixelWidth), 0, pixelWidth - 1);
+        y = Math.Clamp((int)(v * pixelHeight), 0, pixelHeight - 1);
+        int radius = average ? 1 : 0;
+        int left = Math.Max(0, x - radius), top = Math.Max(0, y - radius);
+        return new Int32Rect(left, top,
+            Math.Min(pixelWidth - 1, x + radius) - left + 1,
+            Math.Min(pixelHeight - 1, y + radius) - top + 1);
+    }
+
+    private PixelReading Average(Int32Rect area, int x, int y, string label)
+    {
         int red = 0, green = 0, blue = 0, count = area.Width * area.Height;
         for (int i = 0; i < count * 4; i += 4)
         {
