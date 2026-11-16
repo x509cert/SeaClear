@@ -538,17 +538,29 @@ internal static partial class Program
                     && promptWindow.PromptTextLabel.TranslatePoint(new Point(0, promptWindow.PromptTextLabel.ActualHeight), promptWindow).Y
                         <= promptWindow.PromptText.TranslatePoint(new Point(), promptWindow).Y,
                     "The outlook and labeled full prompt were not arranged separately on the right.");
-                foreach (var (verdict, likelihood, expected) in new[]
+                foreach (var (verdict, likelihood, expected, color) in new[]
                 {
-                    (RestorationVerdict.Good, 95, "Good (95%)"),
-                    (RestorationVerdict.Fair, 60, "Fair (60%)"),
-                    (RestorationVerdict.Poor, 40, "Poor (40%)"),
-                    (RestorationVerdict.VeryPoor, 20, "Very poor (20%)")
+                    (RestorationVerdict.Good, 95, "Good (95%)", "#55DD98"),
+                    (RestorationVerdict.Fair, 60, "Fair (60%)", "#F6C761"),
+                    (RestorationVerdict.Poor, 40, "Poor (40%)", "#F6C761"),
+                    (RestorationVerdict.VeryPoor, 20, "Very poor (20%)", "#FF6A75"),
+                    (RestorationVerdict.Good, 100, "Good (100%)", "#55DD98"),
+                    (RestorationVerdict.Good, 75, "Good (75%)", "#55DD98"),
+                    (RestorationVerdict.Good, 74, "Good (74%)", "#F6C761"),
+                    (RestorationVerdict.VeryPoor, 34, "Very poor (34%)", "#F6C761"),
+                    (RestorationVerdict.VeryPoor, 33, "Very poor (33%)", "#FF6A75"),
+                    (RestorationVerdict.VeryPoor, 0, "Very poor (0%)", "#FF6A75")
                 })
                 {
                     promptWindow.ShowPrompt(new(prompt with { Outlook = prompt.Outlook with { Verdict = verdict, Likelihood = likelihood } }, null));
                     Check(promptWindow.RestorationOutlookLabel.Text == $"Restoration Outlook - {expected}",
                         "The restoration heading did not refresh for the new potential: " + promptWindow.RestorationOutlookLabel.Text);
+                    promptWindow.UpdateLayout();
+                    Color expectedColor = (Color)ColorConverter.ConvertFromString(color);
+                    Check(promptWindow.RestorationOutlookLabel.Foreground is SolidColorBrush labelBrush && labelBrush.Color == expectedColor
+                        && promptWindow.PromptHeadline.Foreground is SolidColorBrush headlineBrush && headlineBrush.Color == expectedColor
+                        && promptWindow.RestorationOutlookText.BorderBrush is SolidColorBrush borderBrush && borderBrush.Color == expectedColor,
+                        $"The outlook heading, headline or border had the wrong color at {likelihood}%.");
                 }
                 promptWindow.ShowPrompt(new(prompt, null));
                 promptWindow.CopyTextButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

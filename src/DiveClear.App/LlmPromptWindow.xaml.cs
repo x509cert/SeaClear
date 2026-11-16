@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using DiveClear.Core;
 
 namespace DiveClear.App;
@@ -27,6 +28,12 @@ public partial class LlmPromptWindow : Window
             _ => "Very poor"
         };
         RestorationOutlookLabel.Text = $"Restoration Outlook - {potential} ({Prompt.Outlook.Likelihood}%)";
+        RestorationOutlookLabel.Foreground = (Brush)FindResource(Prompt.Outlook.Likelihood switch
+        {
+            >= 75 => "GoodOutlookBrush",
+            <= 33 => "LowOutlookBrush",
+            _ => "MiddleOutlookBrush"
+        });
         RestorationOutlookText.Text = Prompt.RestorationSummary.ReplaceLineEndings(Environment.NewLine);
         RestorationOutlookText.ScrollToHome();
         PromptText.Text = Prompt.Markdown.ReplaceLineEndings(Environment.NewLine);
