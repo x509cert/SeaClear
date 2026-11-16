@@ -132,6 +132,10 @@
                                 ToolTip="Hide the file ribbon" AutomationProperties.Name="Hide file ribbon"
                                 AutomationProperties.AutomationId="ToggleMediaRibbon"/>
                     </StackPanel>
+                    <Button x:Name="LlmPromptButton" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
+                        IsEnabled="{Binding CanToggleLlmPrompt}" MinWidth="96" Margin="0,0,8,0"
+                        ToolTip="Copy a color-correction prompt for an LLM: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
+                        AutomationProperties.Name="LLM prompt" AutomationProperties.AutomationId="LlmPrompt"/>
                     <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}"
                         ToolTip="Open a folder of photos and videos (Ctrl+Shift+O)"
                         AutomationProperties.Name="Open folder" AutomationProperties.AutomationId="OpenFolder"/>

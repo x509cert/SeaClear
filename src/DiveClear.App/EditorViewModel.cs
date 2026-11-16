@@ -45,6 +45,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private CancellationTokenSource? exportCancellation;
     private CancellationTokenSource? autoRgbCancellation;
     private CancellationTokenSource? analysisCancellation;
+    private CancellationTokenSource? llmPromptCancellation;
     private CancellationTokenSource? playbackCancellation;
     private Task playbackTask = Task.CompletedTask;
     private readonly Func<string, Task> recycleFile;
@@ -107,6 +108,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>The Analyze clip button starts analysis or, while it runs, cancels it.</summary>
     public bool CanToggleClipAnalysis => IsAnalyzingClip || CanAnalyzeClip;
     public string AnalyzeClipLabel => IsAnalyzingClip ? "Cancel analysis" : "Analyze clip";
+    public bool CanGatherLlmPrompt => CanEdit && !IsSeeking && sourcePath is not null;
+    public bool IsGatheringLlmPrompt => llmPromptCancellation is not null;
+    /// <summary>The LLM prompt button gathers a prompt or, while one is being gathered, cancels it.</summary>
+    public bool CanToggleLlmPrompt => IsGatheringLlmPrompt || CanGatherLlmPrompt;
+    public string LlmPromptLabel => IsGatheringLlmPrompt ? "Cancel prompt" : "LLM prompt";
     public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos); }
     public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
     internal bool IsRefreshingMediaItems { get; private set; }
@@ -1558,6 +1564,82 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         Notify(nameof(CanToggleClipAnalysis));
     }
 
+    /// <summary>
+    /// Gathers a color-correction prompt for an LLM about the photo, or about the middle frame of the video's retained range, and
+    /// copies it to the clipboard. Returns null when gathering is cancelled or fails; the status explains why.
+    /// </summary>
+    internal async Task<LlmPromptResult?> GatherLlmPromptAsync()
+    {
+        if (!CanGatherLlmPrompt || original is null || sourcePath is null || disposed)
+            return null;
+        PausePlayback();
+        var request = new LlmPromptRequest
+        {
+            Path = sourcePath,
+            MediaSummary = metadata,
+            SourceWidth = sourcePixelWidth,
+            SourceHeight = sourcePixelHeight,
+            RotationDegrees = rotationDegrees,
+            // A video's frame buffers are reused by seeking and playback, so the service reads its own frames instead.
+            Photo = video is null ? original with { Pixels = original.Pixels.ToArray() } : null,
+            Video = video,
+            PreviouslyEdited = PreviouslyEditedBySeaClear,
+            Feet = feet,
+            Settings = settings,
+            Loaded = loadedCorrection,
+            Keyframes = correctionKeyframes.ToArray()
+        };
+        using var cancellation = new CancellationTokenSource();
+        llmPromptCancellation = cancellation;
+        IsBusy = true;
+        NotifyLlmPrompt();
+        try
+        {
+            Status = "Gathering LLM prompt... Esc cancels.";
+            IProgress<string> progress = new Progress<string>(text =>
+            {
+                if (ReferenceEquals(llmPromptCancellation, cancellation) && !cancellation.IsCancellationRequested)
+                    Status = text;
+            });
+            var prompt = await LlmPromptService.GatherAsync(request, progress, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (disposed)
+                return null;
+            string? error = LlmPromptClipboard.Copy(prompt, LlmPromptParts.All);
+            Status = error is null
+                ? $"LLM prompt copied to the clipboard (text, HTML, and images A + B). {prompt.Headline}."
+                : $"LLM prompt ready, but the clipboard could not be set: {error}";
+            return new(prompt, error);
+        }
+        // A cancelled FFmpeg read can fault instead of observing the token, so any failure after Esc counts as cancelled.
+        catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
+        {
+            if (!disposed)
+                Status = "LLM prompt cancelled.";
+        }
+        catch (Exception ex) when (IsPhotoError(ex))
+        {
+            if (!disposed)
+                Status = $"Could not gather the LLM prompt: {ex.Message}";
+        }
+        finally
+        {
+            llmPromptCancellation = null;
+            IsBusy = false;
+            NotifyLlmPrompt();
+        }
+        return null;
+    }
+
+    public void CancelLlmPrompt() => llmPromptCancellation?.Cancel();
+
+    private void NotifyLlmPrompt()
+    {
+        Notify(nameof(IsGatheringLlmPrompt));
+        Notify(nameof(LlmPromptLabel));
+        Notify(nameof(CanToggleLlmPrompt));
+    }
+
     public void GoToCorrectionKeyframe(CorrectionKeyframe keyframe)
     {
         if (!CanScrub || updatingCorrectionKeyframes || !correctionKeyframes.Contains(keyframe) || disposed)
@@ -1648,6 +1730,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         Notify(nameof(CanRemoveCorrectionKeyframe));
         Notify(nameof(CanAnalyzeClip));
         Notify(nameof(CanToggleClipAnalysis));
+        Notify(nameof(CanGatherLlmPrompt));
+        Notify(nameof(CanToggleLlmPrompt));
     }
 
     internal double SnapVideoCutPosition(double seconds)
@@ -2028,6 +2112,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         exportCancellation?.Cancel();
         autoRgbCancellation?.Cancel();
         analysisCancellation?.Cancel();
+        llmPromptCancellation?.Cancel();
         thumbnailCancellation?.Cancel();
     }
 }

@@ -85,6 +85,22 @@ Reconstruction applies to photo/video previews, scopes, fullscreen, Export, and 
 
 An **almost no red** notice with a red exclamation icon above the preview suggests the **Apply Red Filter** option in Adjustments when the displayed source averages at most 1/255 red and at least 10/255 green or blue. It ignores fully transparent pixels and avoids warning on black or very dark frames. The notice follows the original preview, including video playback and seeks, not the corrected colors. It does not enable reconstruction automatically.
 
+## LLM prompt
+
+Click **LLM prompt** at the top right of the header, beside **Open folder**, or press **Ctrl+Shift+L**, to build a color-correction prompt for the current photo or video. The prompt is based on a color-correction advisor brief for an LLM. Paste it into a chat with an LLM that accepts images and ask how to improve the shot. While SeaClear gathers the data, the button reads **Cancel prompt**; click it or press **Esc** to stop.
+
+The prompt contains:
+
+- **Restoration likelihood first**: a heuristic estimate (5-95%, good / fair / poor / very poor) of how much post-processing can achieve, with the reasons. Red that is absent or weak, an 8-bit source, clipped or crushed pixels, dark or flat exposure, and red noise lower the score. For a video, the prompt also gives the range across the sampled frames and the weakest frame. The score comes from channel statistics only. It cannot see focus, motion blur, backscatter, or the subject, so the LLM is asked to confirm or revise it.
+- **Image A**: the original, uncorrected preview of a photo, or the middle frame of a video's retained (trimmed) range.
+- **Image B**: the RGB parade of image A.
+- **Inputs**: depth, distance, and media type as metadata. Per-channel mean, p1, p50, p99, and clipping, plus luma, noise, and channel ratios, are measured at up to 4096 pixels on the long edge. For a video, the statistics come from 5 frames at 10%, 30%, 50%, 70%, and 90% of the retained range. Camera and capture metadata are included: the photo EXIF exposure, bit depth, and software, or the video codec, profile, bit depth, color tags, and device tags.
+- **SeaClear's current state**: every adjustment in SeaClear units, what differs from the Auto RGB values that were applied when the file loaded, trims, rotation, and the video correction keyframes.
+- **A detailed description of SeaClear's tools**: their ranges, units, and processing order, so the advice uses controls that exist.
+- **The response format**: a JSON object with SeaClear settings per keyframe, the LLM's own outlook, step-by-step SeaClear instructions, and anything beyond SeaClear.
+
+The clipboard receives the prompt as Markdown text, as HTML with images A and B embedded, and as one combined A + B picture (bitmap and PNG). Rich editors and chat apps that accept HTML get the text and both images in one paste; plain-text targets get the Markdown. The **SeaClear | LLM prompt** window shows the prompt and the combined picture. If one paste doesn't carry everything, use **Copy all**, **Copy text**, or **Copy images A + B**. The prompt names the file but leaves out its folder, GPS or location tags, and capture dates.
+
 ## Fullscreen
 
 Press **F12** or click the fullscreen button above the preview to show the current photo or video against a black background. Fullscreen videos decode at their original resolution for both playback and paused frames, including original/edited comparison; large videos can play more slowly because more pixels must be processed. The editor returns to smaller preview frames after fullscreen closes. Videos start playing if paused and continue looping. Use **P**, **Space**, or the onscreen Play/Stop button to stop or resume in fullscreen. Stop keeps the current frame. **Escape** or **F12** returns to the editor without changing its comparison layout, corrections, rotation, or playback state.

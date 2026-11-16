@@ -1,0 +1,795 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using DiveClear.App;
+using DiveClear.Core;
+using ComTypes = System.Runtime.InteropServices.ComTypes;
+
+namespace DiveClear.Tests;
+
+internal static partial class Program
+{
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint GlobalLock(nint handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalUnlock(nint handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nuint GlobalSize(nint handle);
+
+    [DllImport("ole32.dll")]
+    private static extern void ReleaseStgMedium(ref ComTypes.STGMEDIUM medium);
+
+    private static async Task RunLlmPromptTests()
+    {
+        Test("Image statistics match a direct calculation with and without hidden pixels", () =>
+        {
+            var random = new Random(1234);
+            foreach (bool hidden in new[] { false, true })
+            {
+                const int width = 37, height = 23;
+                var pixels = new byte[width * height * 4];
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    for (int channel = 0; channel < 3; channel++)
+                    {
+                        double roll = random.NextDouble();
+                        pixels[i + channel] = roll < 0.1 ? (byte)0 : roll < 0.2 ? (byte)255 : (byte)random.Next(256);
+                    }
+                    pixels[i + 3] = (byte)random.Next(1, 256);
+                    if (hidden && random.NextDouble() < 0.1)
+                    {
+                        // Hidden pixels are bright so counting any of them would move every statistic.
+                        pixels[i] = pixels[i + 1] = pixels[i + 2] = 250;
+                        pixels[i + 3] = 0;
+                    }
+                }
+                CheckStatisticsAgainstReference(pixels, width, height, hidden ? "hidden" : "opaque");
+            }
+
+            var tiny = ImageStatistics.Calculate(StatisticsImage(2, 2, (x, y) => (x * 50, y * 60, 9)), 2, 2);
+            Check(double.IsNaN(tiny.RedNoise) && double.IsNaN(tiny.GreenNoise) && double.IsNaN(tiny.BlueNoise),
+                "An image without a full 3x3 neighborhood reported noise.");
+            var constantRed = ImageStatistics.Calculate(StatisticsImage(8, 8, (x, y) => (100, x * 20, y * 30)), 8, 8);
+            Check(double.IsNaN(constantRed.RedGreenCorrelation) && double.IsNaN(constantRed.RedBlueCorrelation)
+                && double.IsFinite(constantRed.GreenBlueCorrelation) && constantRed.Red.StandardDeviation == 0,
+                "A constant channel did not give NaN correlations and zero spread.");
+            Throws<ArgumentNullException>(() => ImageStatistics.Calculate(null!, 1, 1));
+            Throws<ArgumentException>(() => ImageStatistics.Calculate(new byte[12], 2, 2));
+            Throws<ArgumentException>(() => ImageStatistics.Calculate([], 0, 1));
+            Throws<ArgumentException>(() => ImageStatistics.Calculate(new byte[16], 2, 2));
+        });
+
+        Test("Image statistics estimate Gaussian noise and the outlook penalizes noisy, flat red", () =>
+        {
+            var random = new Random(77);
+            double Gaussian() => Math.Sqrt(-2 * Math.Log(1 - random.NextDouble())) * Math.Cos(2 * Math.PI * random.NextDouble());
+            int Noisy() => Math.Clamp((int)Math.Round(128 + 6 * Gaussian()), 0, 255);
+            var noisy = ImageStatistics.Calculate(StatisticsImage(200, 200, (_, _) => (Noisy(), Noisy(), Noisy())), 200, 200);
+            Check(noisy.RedNoise is >= 5.4 and <= 6.6 && noisy.GreenNoise is >= 5.4 and <= 6.6 && noisy.BlueNoise is >= 5.4 and <= 6.6,
+                $"Noise estimates were {noisy.RedNoise:0.00}, {noisy.GreenNoise:0.00}, {noisy.BlueNoise:0.00} for a sigma of 6.");
+            var flat = ImageStatistics.Calculate(StatisticsImage(20, 20, (_, _) => (90, 120, 150)), 20, 20);
+            Check(flat.RedNoise == 0 && flat.GreenNoise == 0 && flat.BlueNoise == 0, "A flat image reported noise.");
+            var outlook = RestorationOutlook.Assess(noisy);
+            Check(outlook.Likelihood == 50 && outlook.Verdict == RestorationVerdict.Poor
+                && outlook.Reasons.Count(reason => reason.StartsWith("Red is noisy relative to its signal", StringComparison.Ordinal)) == 1
+                && outlook.Reasons.All(reason => Regex.IsMatch(reason, @" \(-\d+\)$")),
+                $"Noisy flat gray scored {outlook.Likelihood}: {string.Join("; ", outlook.Reasons)}");
+        });
+
+        Test("Restoration outlook scores red, clipping, bit depth, and notes", () =>
+        {
+            var good = RestorationOutlook.Assess(RampStatistics(x => (x * 3 / 4, x, x)));
+            Check(good.Likelihood == 95 && good.Verdict == RestorationVerdict.Good && good.Notes.Count == 0
+                && good.Reasons.SequenceEqual(["All three channels hold usable signal without significant clipping, crushed shadows, or noise"]),
+                $"A usable cyan image scored {good.Likelihood}: {string.Join("; ", good.Reasons)}");
+            void Expect(Func<int, (int, int, int)> color, int likelihood, RestorationVerdict verdict, int eightBit, RestorationVerdict eightBitVerdict,
+                string name)
+            {
+                var statistics = RampStatistics(color);
+                var unknown = RestorationOutlook.Assess(statistics);
+                var deep = RestorationOutlook.Assess(statistics, 10);
+                var shallow = RestorationOutlook.Assess(statistics, 8);
+                Check(unknown.Likelihood == likelihood && unknown.Verdict == verdict && deep.Likelihood == likelihood
+                    && shallow.Likelihood == eightBit && shallow.Verdict == eightBitVerdict
+                    && shallow.Reasons.Any(reason => reason.StartsWith("8-bit source", StringComparison.Ordinal)),
+                    $"{name} scored {unknown.Likelihood}/{shallow.Likelihood} at 8 bits: {string.Join("; ", shallow.Reasons)}");
+            }
+            Expect(x => (5, x, x), 60, RestorationVerdict.Fair, 50, RestorationVerdict.Poor, "Absent red");
+            Expect(x => (x / 5, x, x), 80, RestorationVerdict.Good, 70, RestorationVerdict.Fair, "Weak red");
+            Expect(x => (5, x, Math.Min(255, x + 60)), 40, RestorationVerdict.Poor, 30, RestorationVerdict.VeryPoor, "Absent red with clipped blue");
+            var clipped = RestorationOutlook.Assess(RampStatistics(x => (5, x, Math.Min(255, x + 60))));
+            Check(clipped.Reasons.Any(reason => reason.StartsWith("B is clipped at 255 in 23.8% of pixels", StringComparison.Ordinal)),
+                "The clipping reason did not name the channel and percent.");
+            var gray = RampStatistics(x => (x, x, x));
+            var plain = RestorationOutlook.Assess(gray);
+            var edited = RestorationOutlook.Assess(gray, previouslyEdited: true);
+            Check(plain.Likelihood == 95 && plain.Notes.Count == 1 && plain.Notes[0].StartsWith("Red is close to green and blue (R/G mean ratio 1.00)", StringComparison.Ordinal)
+                && edited.Notes.Count == 2 && edited.Notes[1].StartsWith("This file was already exported by SeaClear", StringComparison.Ordinal),
+                "Neutral or previously edited images did not get their notes.");
+            Throws<ArgumentNullException>(() => RestorationOutlook.Assess(null!));
+        });
+
+        Test("Video capture details keep device tags, drop location and dates, and read bit depth", () =>
+        {
+            foreach (var (format, bits) in new[] { ("yuv420p", 8), ("nv12", 8), ("", 8), ("yuv420p10le", 10), ("p010le", 10),
+                ("yuv444p12le", 12), ("rgb48le", 16), ("rgba64be", 16), ("gray", 8) })
+                Check(VideoService.BitsPerChannel(format) == bits, $"{format} did not read as {bits} bits.");
+            const string json = """
+                {"streams":[{"codec_name":"hevc","profile":"Main 10","pix_fmt":"yuv420p10le","bit_rate":"N/A","color_range":"tv",
+                  "color_space":"bt709","color_primaries":"bt709","color_transfer":"bt709",
+                  "tags":{"language":"eng","handler_name":"GoPro H.265","encoder":"GoPro","location":"+12.34-056.78/","creation_time":"2024-01-01T00:00:00Z"}}],
+                 "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","bit_rate":"60000000",
+                  "tags":{"major_brand":"mp41","Encoder":"GoPro","firmware":"H21.01.01.10.00","com.apple.quicktime.location.ISO6709":"+12.34-056.78/",
+                    "creation_time":"2024-01-01T00:00:00Z","com.apple.quicktime.make":"  GoPro  "}}}
+                """;
+            var details = VideoService.ParseCaptureDetails(json)!;
+            Check(details is
+            {
+                Codec: "hevc", Profile: "Main 10", PixelFormat: "yuv420p10le", BitsPerChannel: 10, BitRate: 60_000_000,
+                ColorRange: "tv", ColorSpace: "bt709", ColorPrimaries: "bt709", ColorTransfer: "bt709", Container: "mov,mp4,m4a,3gp,3g2,mj2"
+            }
+                && details.Tags.Select(tag => $"{tag.Key}={tag.Value}").SequenceEqual(
+                    ["handler_name=GoPro H.265", "encoder=GoPro", "firmware=H21.01.01.10.00", "com.apple.quicktime.make=GoPro"]),
+                "Capture details were wrong: " + string.Join("; ", details.Tags.Select(tag => $"{tag.Key}={tag.Value}")));
+            var raw = VideoService.ParseCaptureDetails("""{"streams":[{"pix_fmt":"yuv420p","bits_per_raw_sample":"10","bit_rate":"0"}]}""")!;
+            Check(raw.BitsPerChannel == 10 && raw.BitRate is null && raw.Container == "" && raw.Tags.Count == 0,
+                "bits_per_raw_sample did not override the pixel format, or a missing format was not empty.");
+            var zero = VideoService.ParseCaptureDetails("""{"streams":[{"pix_fmt":"yuv420p12le","bits_per_raw_sample":"0"}]}""")!;
+            Check(zero.BitsPerChannel == 12, "An invalid bits_per_raw_sample replaced the pixel format's depth.");
+            Check(VideoService.ParseCaptureDetails("{}") is null && VideoService.ParseCaptureDetails("""{"streams":[]}""") is null,
+                "Missing streams did not give null.");
+        });
+
+        Test("Prompt documents render Markdown, ASCII HTML, and CF_HTML exactly", () =>
+        {
+            var document = new PromptDocument(
+            [
+                new PromptHeading(2, "Title"),
+                new PromptTable(["a|b", "c"], [["1", "2"]]),
+                new PromptCode("x<y"),
+                new PromptParagraph("**bold** `c**d` & \u0001é"),
+                new PromptList(["one", "two"], Numbered: true),
+                new PromptImage("a", "Caption \"A\""),
+                new PromptImage("missing", "Never shown")
+            ]);
+            Check(document.ToMarkdown() == "## Title\n\n| a\\|b | c |\n| --- | --- |\n| 1 | 2 |\n\n```\nx<y\n```\n\n**bold** `c**d` & \u0001é\n\n1. one\n2. two",
+                "Markdown was wrong: " + document.ToMarkdown());
+            var images = new Dictionary<string, PromptImageData> { ["a"] = new("image/png", [1, 2, 3], 1200, 900) };
+            string html = document.ToHtml(images);
+            const string expected = "<h2>Title</h2>\r\n"
+                + "<table border=\"1\" cellpadding=\"4\" style=\"border-collapse:collapse\">\r\n<tr><th>a|b</th><th>c</th></tr>\r\n<tr><td>1</td><td>2</td></tr>\r\n</table>\r\n"
+                + "<pre>x&lt;y</pre>\r\n<p><b>bold</b> <code>c**d</code> &amp;  &#xE9;</p>\r\n<ol>\r\n<li>one</li>\r\n<li>two</li>\r\n</ol>\r\n"
+                + "<p><img src=\"data:image/png;base64,AQID\" width=\"800\" alt=\"Caption &quot;A&quot;\"><br><i>Caption &quot;A&quot;</i></p>\r\n";
+            Check(html == expected, "HTML was wrong: " + html);
+            Throws<ArgumentNullException>(() => document.ToHtml(null!));
+
+            string clipboard = PromptDocument.ToClipboardHtml(html);
+            int Offset(string name) => int.Parse(Regex.Match(clipboard, name + @":(\d{10})\r\n").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            Check(clipboard.StartsWith("Version:0.9\r\n", StringComparison.Ordinal) && clipboard[Offset("StartHTML")..].StartsWith("<html>", StringComparison.Ordinal)
+                && Offset("EndHTML") == clipboard.Length && clipboard[Offset("StartFragment")..Offset("EndFragment")] == html
+                && clipboard[..Offset("StartFragment")].EndsWith("<!--StartFragment-->", StringComparison.Ordinal)
+                && clipboard[Offset("EndFragment")..].StartsWith("<!--EndFragment-->", StringComparison.Ordinal),
+                "CF_HTML offsets did not slice the fragment.");
+            Throws<ArgumentException>(() => PromptDocument.ToClipboardHtml("é"));
+            Throws<ArgumentNullException>(() => PromptDocument.ToClipboardHtml(null!));
+        });
+
+        Test("LLM prompt settings JSON uses the response keys and SeaClear units", () =>
+        {
+            var settings = CorrectionSettings.Neutral with
+            {
+                Warmth = -0.25,
+                RedGain = 1.234,
+                BlueLuminosity = -0.0123,
+                ProtectHighlights = true,
+                Water = WaterType.Green,
+                Exposure = -0.004
+            };
+            using var json = JsonDocument.Parse(LlmPromptBuilder.SettingsJson(settings));
+            var root = json.RootElement;
+            var keys = new List<string>();
+            void Flatten(JsonElement element, string prefix)
+            {
+                foreach (var property in element.EnumerateObject())
+                {
+                    if (property.Value.ValueKind == JsonValueKind.Object)
+                        Flatten(property.Value, prefix + property.Name + ".");
+                    else
+                        keys.Add(prefix + property.Name);
+                }
+            }
+            Flatten(root, "");
+            Check(keys.Count == LlmPromptBuilder.Controls.Count && keys.Order().SequenceEqual(LlmPromptBuilder.Controls.Select(control => control.Key).Order()),
+                "Settings JSON keys did not match the described controls: " + string.Join(", ", keys));
+            Check(root.GetProperty("warmth").GetDouble() == -25 && root.GetProperty("rgb_gain").GetProperty("r").GetDouble() == 123.4
+                && root.GetProperty("rgb_luminosity").GetProperty("b").GetDouble() == -1.23 && root.GetProperty("water_type").GetString() == "green"
+                && root.GetProperty("protect_highlights").GetBoolean() && root.GetProperty("red_source_green").ValueKind == JsonValueKind.Null
+                && root.GetProperty("depth_m").GetDouble() == 15 && root.GetProperty("exposure_ev").GetRawText() == "0",
+                "Settings JSON values were wrong: " + root.GetRawText());
+            using var mixed = JsonDocument.Parse(LlmPromptBuilder.SettingsJson(settings with { RedSourceGreen = 0.5 }));
+            Check(mixed.RootElement.GetProperty("red_source_green").GetDouble() == 50, "An explicit red source was not reported.");
+            Throws<ArgumentNullException>(() => LlmPromptBuilder.SettingsJson(null!));
+
+            foreach (var (value, decimals, text) in new[] { (-0.04, 1, "0"), (2.25, 1, "2.3"), (-2.25, 1, "-2.3"), (1.5, 0, "2"), (100.0, 2, "100"), (0.125, 3, "0.125") })
+                Check(LlmPromptBuilder.Number(value, decimals) == text, $"Number({value}, {decimals}) was {LlmPromptBuilder.Number(value, decimals)}.");
+            Check(LlmPromptBuilder.Clock(-1) == "00:00:00.000" && LlmPromptBuilder.Clock(3661.5) == "01:01:01.500", "Clock formatting was wrong.");
+        });
+
+        Test("LLM prompt for a photo leads with the outlook and describes capture, state, and units", () =>
+        {
+            var good = RampStatistics(x => (x * 3 / 4, x, x));
+            var input = new LlmPromptInput
+            {
+                FileName = "épave|`x`.jpg",
+                MediaSummary = "4000 x 3000 | Taken 2024-01-01 09:00 | GoPro HERO10",
+                SourceWidth = 4000,
+                SourceHeight = 3000,
+                PhotoDetails = new PhotoCaptureInfo(12, "auto", true, "HERO10 FW 1.0"),
+                Feet = true,
+                Frames = [PromptFrame(null, good)],
+                ImageWidth = 1600,
+                ImageHeight = 1200,
+                Current = CorrectionSettings.Neutral with { Warmth = 0.2 },
+                Loaded = CorrectionSettings.Neutral
+            };
+            var document = LlmPromptBuilder.Build(input);
+            string markdown = document.ToMarkdown();
+            var headings = markdown.Split('\n').Where(line => line.StartsWith("#", StringComparison.Ordinal)).ToArray();
+            Check(headings.SequenceEqual(["# SeaClear color-correction request: `épave|'x'.jpg`", "## Restoration outlook (read this first)",
+                "## Attached images", "## Your role", "## Inputs", "## Current SeaClear state", "## What SeaClear can do", "## Response format"]),
+                "Headings were wrong: " + string.Join(" / ", headings));
+            Check(markdown.IndexOf("## ", StringComparison.Ordinal) == markdown.IndexOf("## Restoration outlook", StringComparison.Ordinal)
+                && markdown.Contains("**Likelihood that post-processing can produce a good, natural-looking result: 95% (good).**", StringComparison.Ordinal),
+                "The outlook did not come first.");
+            CheckContains(markdown, "photo prompt",
+                "depth_m: unknown\nsubject_distance_m: unknown\nlighting: MIXED (EXIF says the flash fired; check whether it lit the subject)\ncamera_white_balance: auto (EXIF)\nmedia_type: IMAGE",
+                "SeaClear's media summary: `4000 x 3000 | GoPro HERO10`",
+                "Source: 12 bits per channel. SeaClear edits and exports 8 bits per channel.",
+                "Flash fired (EXIF).", "Software (EXIF): HERO10 FW 1.0.",
+                "**Image A** is the original, uncorrected photo: 8-bit sRGB, 1600 x 1200 pixels, downscaled from the 4000 x 3000 source.",
+                "frame 1/1 (image A): timestamp_s=0 measured_at=256x4 pixels=1024",
+                "seaclear_reading: red_channel=usable cast=cyan outlook=95% (good)",
+                "At image A: `{", "\"warmth\": 20,", "Light path at image A: `15 * (1 - 0) + 2 = 17` m.", "Display unit: feet.",
+                "Set Depth to 49.2 ft (15 m)", "For this photo, return exactly one keyframe with `timestamp_s` 0.");
+            Check(!markdown.Contains("Taken", StringComparison.Ordinal) && !markdown.Contains("data:", StringComparison.Ordinal)
+                && !markdown.Contains("Correction keyframes", StringComparison.Ordinal) && !markdown.Contains("Weakest", StringComparison.Ordinal),
+                "The photo prompt included the capture date, image data, or video-only text.");
+            Check(LlmPromptBuilder.Headline(input) == "Restoration likelihood 95% (good) | red usable, cyan cast"
+                && LlmPromptBuilder.ImageACaption(input) == "Image A: original photo, 1600 x 1200", "The photo headline or caption was wrong.");
+            var images = new Dictionary<string, PromptImageData>
+            {
+                ["a"] = new("image/jpeg", [1, 2, 3], 1600, 1200),
+                ["b"] = new("image/png", [4, 5], 640, 240)
+            };
+            string html = document.ToHtml(images);
+            Check(Ascii.IsValid(html) && html.Contains("<h1>SeaClear color-correction request: <code>&#xE9;pave|&#39;x&#39;.jpg</code></h1>", StringComparison.Ordinal)
+                && html.Contains("src=\"data:image/jpeg;base64,AQID\" width=\"800\" alt=\"Image A: original photo, 1600 x 1200\"", StringComparison.Ordinal)
+                && html.Contains("src=\"data:image/png;base64,BAU=\" width=\"640\"", StringComparison.Ordinal)
+                && html.IndexOf("data:image/jpeg", StringComparison.Ordinal) < html.IndexOf("<h2>Your role</h2>", StringComparison.Ordinal),
+                "The photo HTML did not embed both images in the Attached images section.");
+
+            var rotated = LlmPromptBuilder.Build(new LlmPromptInput
+            {
+                FileName = "r.png",
+                SourceWidth = 256,
+                SourceHeight = 4,
+                RotationDegrees = 90,
+                Frames = [PromptFrame(null, good)],
+                ImageWidth = 4,
+                ImageHeight = 256,
+                Current = CorrectionSettings.Neutral,
+                Loaded = CorrectionSettings.Neutral
+            }).ToMarkdown();
+            CheckContains(rotated, "rotated photo prompt", "measured_at=4x256", "SeaClear rotates this file 90 degrees clockwise",
+                "full resolution.", "At image A: the same as the loaded correction.", "Display unit: meters.", "lighting: unknown",
+                "camera_white_balance: unknown");
+
+            Throws<ArgumentNullException>(() => LlmPromptBuilder.Build(null!));
+            Throws<ArgumentException>(() => LlmPromptBuilder.Build(new LlmPromptInput
+            {
+                FileName = "x",
+                SourceWidth = 1,
+                SourceHeight = 1,
+                Frames = [],
+                ImageWidth = 1,
+                ImageHeight = 1,
+                Current = CorrectionSettings.Neutral,
+                Loaded = CorrectionSettings.Neutral
+            }));
+            Throws<ArgumentException>(() => LlmPromptBuilder.Headline(new LlmPromptInput
+            {
+                FileName = "x",
+                SourceWidth = 1,
+                SourceHeight = 1,
+                Frames = [PromptFrame(null, good)],
+                ImageFrame = 1,
+                ImageWidth = 1,
+                ImageHeight = 1,
+                Current = CorrectionSettings.Neutral,
+                Loaded = CorrectionSettings.Neutral
+            }));
+        });
+
+        Test("LLM prompt for a video reports the frame range, weakest frame, stream, trim, and keyframes", () =>
+        {
+            var keyframes = Enumerable.Range(0, 30)
+                .Select(i => new CorrectionKeyframe(i, CorrectionSettings.Neutral with { DepthMeters = i == 0 ? 10 : 20 })).ToArray();
+            var input = new LlmPromptInput
+            {
+                FileName = "clip.mp4",
+                SourceWidth = 1920,
+                SourceHeight = 1080,
+                Video = new VideoInfo(@"C:\dives\clip.mp4", 1920, 1080, 30, 30) { TrimStartSeconds = 1 },
+                VideoDetails = new VideoCaptureDetails("hevc", "Main 10", "yuv420p10le", 10, 60_000_000, "tv", "bt709", "bt709", "bt709",
+                    "mov,mp4,m4a,3gp,3g2,mj2", [new("make", "GoPro")]),
+                Frames =
+                [
+                    PromptFrame(1, RampStatistics(x => (x * 3 / 4, x, x)), 10),
+                    PromptFrame(15, RampStatistics(x => (5, x, x)), 10),
+                    PromptFrame(29, RampStatistics(x => (5, x, Math.Min(255, x + 60))), 10)
+                ],
+                ImageFrame = 1,
+                ImageWidth = 1600,
+                ImageHeight = 900,
+                Current = CorrectionSettings.Neutral with { DepthMeters = 12 },
+                Loaded = CorrectionSettings.Neutral,
+                Keyframes = keyframes
+            };
+            string markdown = LlmPromptBuilder.Build(input).ToMarkdown();
+            CheckContains(markdown, "video prompt",
+                "result: 60% (fair) for image A, the frame at 00:00:15.000, and 40% to 95% across the 3 sampled frames.**",
+                "Weakest sampled frame, 3 of 3 at 00:00:29.000: 40% (poor):",
+                "depth_m: 12 at image A (10 to 20 across SeaClear keyframes, set by the user)\nsubject_distance_m: unknown\nlighting: unknown",
+                "media_type: VIDEO",
+                "Video stream: hevc (Main 10), yuv420p10le, 10 bits per channel, 60 Mbit/s, color range tv, color space bt709, primaries bt709, transfer bt709, container mov,mp4,m4a,3gp,3g2,mj2.",
+                "Device and encoder tags: make = GoPro.", "Duration 00:00:30.000 at 30 fps.",
+                "Trimmed in SeaClear: exports keep only 00:00:01.000 to 00:00:30.000.",
+                "The source has 10 bits per channel, so SeaClear's result has less tonal precision than the source.",
+                "**Image A** is the original, uncorrected frame at 00:00:15.000 (15 s from the start of the source), the middle of the retained range 00:00:01.000 to 00:00:29.967",
+                "frame 1/3: timestamp_s=1 ", "frame 2/3 (image A): timestamp_s=15 ", "frame 3/3: timestamp_s=29 ",
+                "Inputs has statistics for 3 frames sampled across that range.",
+                "Correction keyframes (30, at source times):", "... and 6 more, up to 29 s.", "Display unit: meters.",
+                "For this video, return one keyframe per frame in `<channel_stats>` (3)", "Set Depth to 15 m");
+            int listed = markdown.Split('\n').Count(line => Regex.IsMatch(line, @"^- `\d+ s`: `\{"));
+            Check(listed == LlmPromptBuilder.MaximumListedKeyframes, $"{listed} keyframes were listed.");
+            Check(LlmPromptBuilder.Headline(input) == "Restoration likelihood 60% (fair) for image A; 40-95% across 3 sampled frames | red absent, cyan cast"
+                && LlmPromptBuilder.ImageACaption(input) == "Image A: original frame at 00:00:15.000, 1600 x 900",
+                "Video headline was " + LlmPromptBuilder.Headline(input));
+
+            var single = LlmPromptBuilder.Build(new LlmPromptInput
+            {
+                FileName = "clip.mp4",
+                SourceWidth = 1920,
+                SourceHeight = 1080,
+                Video = input.Video,
+                Frames = [input.Frames[0]],
+                ImageWidth = 1600,
+                ImageHeight = 900,
+                Current = CorrectionSettings.Neutral,
+                Loaded = CorrectionSettings.Neutral
+            }).ToMarkdown();
+            CheckContains(single, "unkeyed video prompt", "Correction keyframes: none, so one correction applies to the whole video.",
+                "depth_m: unknown", "Duration 00:00:30.000 at 30 fps.");
+            Check(!single.Contains("Video stream:", StringComparison.Ordinal) && !single.Contains("Weakest", StringComparison.Ordinal),
+                "A video without probe details or weaker frames described them.");
+        });
+
+        await TestAsync("LLM prompt gathers a photo, copies rich clipboard data, and shows the prompt window", async () =>
+        {
+            string path = CreateFixture("llm-prompt.png", 64, 48);
+            var copies = new List<IDataObject>();
+            var sink = LlmPromptClipboard.Sink;
+            LlmPromptClipboard.Sink = copies.Add;
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                var button = (Button)window.FindName("LlmPromptButton");
+                Check(!button.IsEnabled && (string)button.Content == "LLM prompt" && !editor.CanGatherLlmPrompt,
+                    "LLM prompt was available without media.");
+
+                var adjustments = FindLogical<AdjustmentControl>(window).ToArray();
+                var ranged = LlmPromptBuilder.Controls.Where(control => control.Minimum is not null).ToArray();
+                Check(adjustments.Length == ranged.Length, $"{adjustments.Length} adjustment controls for {ranged.Length} described ranges.");
+                for (int i = 0; i < ranged.Length; i++)
+                {
+                    var control = ranged[i];
+                    var live = adjustments[i];
+                    string label = control.Key == "subject_distance_m" ? editor.DistanceLabel : control.Label;
+                    Check(live.Label == label && live.Minimum == control.Minimum && live.Maximum == control.Maximum
+                        && (control.Neutral is null || live.NeutralValue == control.Neutral),
+                        $"The prompt describes {control.Label} as {control.Minimum} to {control.Maximum} (no change {control.Neutral}), but the pane has "
+                        + $"{live.Label} {live.Minimum} to {live.Maximum} (no change {live.NeutralValue}).");
+                }
+
+                await editor.LoadAsync(path);
+                await WaitForPreview(editor);
+                Check(button.IsEnabled && editor.CanGatherLlmPrompt, "LLM prompt was unavailable for a photo.");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await window.LlmPromptTask;
+                const string headline = "Restoration likelihood 30% (very poor) | red absent, blue cast";
+                Check(editor.Status == $"LLM prompt copied to the clipboard (text, HTML, and images A + B). {headline}." && !editor.IsBusy
+                    && !editor.IsGatheringLlmPrompt && copies.Count == 1, "Gathering did not copy once and report the headline: " + editor.Status);
+                var promptWindow = window.PromptWindow ?? throw new InvalidOperationException("The prompt window did not open.");
+                var prompt = promptWindow.Prompt!;
+                Check(prompt.Headline == headline && prompt.Outlook.Likelihood == 30 && prompt.FileName == "llm-prompt.png",
+                    "The gathered prompt had the wrong outlook: " + prompt.Headline);
+                CheckContains(prompt.Markdown, "gathered photo prompt", "media_type: IMAGE",
+                    "frame 1/1 (image A): timestamp_s=0 measured_at=64x48 pixels=3072", "camera_white_balance: unknown",
+                    "Source: 8 bits per channel.", "Display unit: feet", "64 x 48 pixels, full resolution.");
+                Check(!prompt.Markdown.Contains(TemporaryDirectory, StringComparison.OrdinalIgnoreCase)
+                    && !prompt.ClipboardHtml.Contains(TemporaryDirectory, StringComparison.OrdinalIgnoreCase),
+                    "The prompt exposed the file's folder.");
+
+                CheckClipboardData(copies[0], prompt, LlmPromptParts.All);
+                CheckOleClipboard(prompt);
+                CheckClipboardData(LlmPromptClipboard.CreateData(prompt, LlmPromptParts.Text), prompt, LlmPromptParts.Text);
+                CheckClipboardData(LlmPromptClipboard.CreateData(prompt, LlmPromptParts.Image), prompt, LlmPromptParts.Image);
+                Throws<ArgumentNullException>(() => LlmPromptClipboard.CreateData(null!, LlmPromptParts.All));
+
+                var jpeg = Regex.Match(prompt.ClipboardHtml, "src=\"data:image/jpeg;base64,([A-Za-z0-9+/=]+)\" width=\"(\\d+)\"");
+                var png = Regex.Match(prompt.ClipboardHtml, "src=\"data:image/png;base64,([A-Za-z0-9+/=]+)\" width=\"(\\d+)\"");
+                Check(jpeg.Success && jpeg.Groups[2].Value == "64" && png.Success && png.Groups[2].Value == "800",
+                    "The HTML did not embed image A as JPEG and image B as PNG.");
+                var imageA = Decode(Convert.FromBase64String(jpeg.Groups[1].Value));
+                var aPixels = ReadPixels(imageA);
+                int center = (24 * 64 + 32) * 4;
+                Check(imageA.PixelWidth == 64 && imageA.PixelHeight == 48 && Math.Abs(aPixels[center] - 170) <= 3
+                    && Math.Abs(aPixels[center + 1] - 140) <= 3 && Math.Abs(aPixels[center + 2] - 65) <= 3,
+                    "Image A was not the uncorrected photo.");
+                var parade = Decode(Convert.FromBase64String(png.Groups[1].Value));
+                Check(parade.PixelWidth == 960 && parade.PixelHeight == 360, $"Image B was {parade.PixelWidth} x {parade.PixelHeight}.");
+                CheckParadeTraces(ReadPixels(parade), parade.PixelWidth, parade.PixelHeight, [65, 140, 170]);
+                Check(prompt.Composite.PixelWidth == 992 && prompt.Composite.IsFrozen
+                    && Decode(prompt.CompositePng).PixelWidth == 992, "The combined image had the wrong size.");
+
+                Check(promptWindow.IsVisible && promptWindow.Title == "SeaClear | LLM prompt | llm-prompt.png"
+                    && promptWindow.PromptTitle.Text == "LLM prompt for llm-prompt.png" && promptWindow.PromptHeadline.Text == headline
+                    && promptWindow.PromptText.Text == prompt.Markdown.ReplaceLineEndings(Environment.NewLine)
+                    && ReferenceEquals(promptWindow.CompositePreview.Source, prompt.Composite)
+                    && promptWindow.CopyStatus.Text.StartsWith("Prompt text, formatted prompt, and images A + B copied to the clipboard at", StringComparison.Ordinal),
+                    "The prompt window did not show the gathered prompt.");
+                promptWindow.CopyTextButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(copies.Count == 2 && copies[1].GetDataPresent(DataFormats.UnicodeText) && !copies[1].GetDataPresent(DataFormats.Html)
+                    && !copies[1].GetDataPresent("PNG") && promptWindow.CopyStatus.Text.StartsWith("Prompt text copied", StringComparison.Ordinal),
+                    "Copy text did not copy only the text.");
+                promptWindow.CopyImageButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(copies.Count == 3 && !copies[2].GetDataPresent(DataFormats.UnicodeText) && copies[2].GetDataPresent("PNG")
+                    && promptWindow.CopyStatus.Text.StartsWith("Images A + B copied", StringComparison.Ordinal),
+                    "Copy images did not copy only the images.");
+
+                LlmPromptClipboard.Sink = _ => throw new ExternalException("Clipboard busy");
+                promptWindow.CopyAllButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(promptWindow.CopyStatus.Text == "Could not copy to the clipboard: Clipboard busy Try again, or select the text and press Ctrl+C.",
+                    "A clipboard failure was not reported: " + promptWindow.CopyStatus.Text);
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await window.LlmPromptTask;
+                Check(editor.Status == "LLM prompt ready, but the clipboard could not be set: Clipboard busy"
+                    && ReferenceEquals(window.PromptWindow, promptWindow) && promptWindow.CopyStatus.Text.StartsWith("Could not copy", StringComparison.Ordinal),
+                    "A failed automatic copy did not keep the prompt window and report the error: " + editor.Status);
+
+                var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(promptWindow)!, 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                promptWindow.RaiseEvent(escape);
+                Check(escape.Handled && window.PromptWindow is null && !promptWindow.IsVisible, "Esc did not close the prompt window.");
+            }
+            finally
+            {
+                LlmPromptClipboard.Sink = sink;
+                window.Close();
+            }
+        });
+
+        string videoPath = Path.Combine(TemporaryDirectory, "llm-prompt.mkv");
+        await RunVideoToolAsync("ffmpeg",
+        [
+            "-v", "error", "-filter_complex",
+            "color=c=0x406080:size=64x48:rate=10:duration=1[a];color=c=0x806040:size=64x48:rate=10:duration=1[b];[a][b]concat=n=2:v=1:a=0[v]",
+            "-map", "[v]", "-c:v", "ffv1", videoPath
+        ]);
+        await TestAsync("LLM prompt samples video frames around the middle frame, follows keyframes, and cancels cleanly", async () =>
+        {
+            var copies = new List<IDataObject>();
+            var sink = LlmPromptClipboard.Sink;
+            LlmPromptClipboard.Sink = copies.Add;
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                var button = (Button)window.FindName("LlmPromptButton");
+                void Click() => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                bool Escape()
+                {
+                    var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                    window.RaiseEvent(key);
+                    return key.Handled;
+                }
+                await editor.LoadAsync(videoPath);
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                editor.SetCorrectionKeyframe();
+                editor.VideoPosition = editor.VideoMaximum;
+                await WaitForPreview(editor);
+                editor.Warmth = 40;
+                editor.SetCorrectionKeyframe();
+                Check(editor.CorrectionKeyframes.Count == 2, "The keyframes were not set.");
+
+                Click();
+                Check(editor.IsGatheringLlmPrompt && editor.IsBusy && (string)button.Content == "Cancel prompt" && button.IsEnabled,
+                    "Gathering did not offer cancellation.");
+                Check(Escape(), "Esc did not cancel gathering.");
+                await window.LlmPromptTask;
+                Check(editor.Status == "LLM prompt cancelled." && copies.Count == 0 && window.PromptWindow is null && !editor.IsBusy
+                    && (string)button.Content == "LLM prompt", "Esc did not cancel cleanly: " + editor.Status);
+                Click();
+                Click();
+                await window.LlmPromptTask;
+                Check(editor.Status == "LLM prompt cancelled." && copies.Count == 0 && window.PromptWindow is null,
+                    "Cancel prompt did not cancel cleanly: " + editor.Status);
+                Check(!Escape(), "Esc was consumed with nothing to cancel.");
+
+                Click();
+                await window.LlmPromptTask;
+                const string headline = "Restoration likelihood 30% (very poor) for image A | red absent, no strong cast";
+                var prompt = window.PromptWindow?.Prompt ?? throw new InvalidOperationException("No prompt window: " + editor.Status);
+                Check(copies.Count == 1 && prompt.Headline == headline
+                    && editor.Status == $"LLM prompt copied to the clipboard (text, HTML, and images A + B). {headline}.",
+                    "The video prompt was not copied: " + editor.Status);
+                var times = Regex.Matches(prompt.Markdown, @"^frame \d/5(?: \(image A\))?: timestamp_s=([\d.]+) ", RegexOptions.Multiline)
+                    .Select(match => match.Groups[1].Value).ToArray();
+                Check(times.SequenceEqual(["0.2", "0.6", "1", "1.3", "1.7"])
+                    && prompt.Markdown.Contains("frame 3/5 (image A): timestamp_s=1 measured_at=64x48 pixels=3072", StringComparison.Ordinal),
+                    "Sampled times were " + string.Join(", ", times));
+                double[] first = Means(prompt.Markdown, 1), middle = Means(prompt.Markdown, 3);
+                Check(Near(first, [64, 96, 128]) && Near(middle, [128, 96, 64]),
+                    $"Frame means were {string.Join("/", first)} and {string.Join("/", middle)}.");
+                CheckContains(prompt.Markdown, "gathered video prompt", "media_type: VIDEO", "Video stream: ffv1", "\"warmth\": 21.1,",
+                    "Correction keyframes (2, at source times):", "and the same for all 5 sampled frames",
+                    "seaclear_reading: red_channel=absent cast=blue", "seaclear_reading: red_channel=absent cast=none");
+                Check(prompt.ClipboardHtml.Contains("Image A: original frame at 00:00:01.000, 64 x 48", StringComparison.Ordinal),
+                    "The HTML caption did not name the middle frame.");
+                var jpeg = Regex.Match(prompt.ClipboardHtml, "src=\"data:image/jpeg;base64,([A-Za-z0-9+/=]+)\"");
+                var imageA = ReadPixels(Decode(Convert.FromBase64String(jpeg.Groups[1].Value)));
+                int center = (24 * 64 + 32) * 4;
+                Check(Math.Abs(imageA[center + 2] - 128) <= 4 && Math.Abs(imageA[center] - 64) <= 4, "Image A was not the middle frame.");
+            }
+            finally
+            {
+                LlmPromptClipboard.Sink = sink;
+                window.Close();
+                await WaitForReleaseAsync(videoPath);
+            }
+        });
+
+        static double[] Means(string markdown, int frame)
+        {
+            var lines = markdown.Split('\n');
+            int start = Array.FindIndex(lines, line => line.StartsWith($"frame {frame}/", StringComparison.Ordinal));
+            return lines.Skip(start + 1).Take(3)
+                .Select(line => double.Parse(Regex.Match(line, @"mean=([\d.]+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))
+                .ToArray();
+        }
+
+        static bool Near(double[] actual, double[] expected) => actual.Length == expected.Length
+            && actual.Zip(expected).All(pair => Math.Abs(pair.First - pair.Second) <= 4);
+    }
+
+    private static byte[] StatisticsImage(int width, int height, Func<int, int, (int R, int G, int B)> color)
+    {
+        var pixels = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                var (r, g, b) = color(x, y);
+                int i = (y * width + x) * 4;
+                pixels[i] = (byte)b;
+                pixels[i + 1] = (byte)g;
+                pixels[i + 2] = (byte)r;
+                pixels[i + 3] = 255;
+            }
+        return pixels;
+    }
+
+    // Identical rows of a 0-255 ramp: exact percentiles and zero noise.
+    private static ImageStatistics RampStatistics(Func<int, (int R, int G, int B)> color)
+        => ImageStatistics.Calculate(StatisticsImage(256, 4, (x, _) => color(x)), 256, 4);
+
+    private static LlmPromptFrame PromptFrame(double? seconds, ImageStatistics statistics, int? bits = null)
+        => new(seconds, statistics, RestorationOutlook.Assess(statistics, bits));
+
+    private static void CheckContains(string text, string name, params string[] parts)
+    {
+        foreach (string part in parts)
+            Check(text.Contains(part, StringComparison.Ordinal), $"The {name} did not contain \"{part}\".");
+    }
+
+    private static IEnumerable<T> FindLogical<T>(DependencyObject root) where T : DependencyObject
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            if (child is T match)
+                yield return match;
+            foreach (var nested in FindLogical<T>(child))
+                yield return nested;
+        }
+    }
+
+    private static BitmapSource Decode(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+        var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+        converted.Freeze();
+        return converted;
+    }
+
+    private static void CheckStatisticsAgainstReference(byte[] pixels, int width, int height, string name)
+    {
+        var statistics = ImageStatistics.Calculate(pixels, width, height);
+        var visible = Enumerable.Range(0, width * height).Where(i => pixels[i * 4 + 3] != 0).ToArray();
+        int[] red = visible.Select(i => (int)pixels[i * 4 + 2]).ToArray();
+        int[] green = visible.Select(i => (int)pixels[i * 4 + 1]).ToArray();
+        int[] blue = visible.Select(i => (int)pixels[i * 4]).ToArray();
+        int[] luma = Enumerable.Range(0, visible.Length).Select(i => (2126 * red[i] + 7152 * green[i] + 722 * blue[i] + 5000) / 10000).ToArray();
+        double n = visible.Length;
+        static bool Close(double actual, double expected, double tolerance)
+            => double.IsNaN(expected) ? double.IsNaN(actual) : Math.Abs(actual - expected) <= tolerance;
+        void Channel(string channel, ChannelStatistics actual, int[] values)
+        {
+            double mean = values.Average();
+            double deviation = Math.Sqrt(values.Sum(value => (value - mean) * (value - mean)) / n);
+            var sorted = values.Order().ToArray();
+            int Percentile(double fraction) => sorted[Math.Max(1, (int)Math.Ceiling(fraction * n - 1e-9)) - 1];
+            Check(actual.P1 == Percentile(0.01) && actual.P5 == Percentile(0.05) && actual.P50 == Percentile(0.5)
+                && actual.P95 == Percentile(0.95) && actual.P99 == Percentile(0.99)
+                && Close(actual.Mean, mean, 1e-9) && Close(actual.StandardDeviation, deviation, 1e-9)
+                && Close(actual.ClippedPercent, values.Count(value => value == 255) * 100 / n, 1e-9)
+                && Close(actual.ZeroPercent, values.Count(value => value == 0) * 100 / n, 1e-9),
+                $"{name} {channel} statistics differed from the reference: {actual}.");
+        }
+        double Correlation(int[] x, int[] y)
+        {
+            double mx = x.Average(), my = y.Average();
+            double sx = x.Sum(v => (v - mx) * (v - mx)), sy = y.Sum(v => (v - my) * (v - my));
+            return sx == 0 || sy == 0 ? double.NaN : Math.Clamp(x.Zip(y).Sum(pair => (pair.First - mx) * (pair.Second - my)) / Math.Sqrt(sx * sy), -1, 1);
+        }
+        double Noise(int offset)
+        {
+            var residuals = new List<int>();
+            for (int y = 1; y < height - 1; y++)
+                for (int x = 1; x < width - 1; x++)
+                {
+                    bool opaque = true;
+                    int residual = 0;
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int i = ((y + dy) * width + x + dx) * 4;
+                            opaque &= pixels[i + 3] != 0;
+                            residual += (dx == 0 ? -2 : 1) * (dy == 0 ? -2 : 1) * pixels[i + offset];
+                        }
+                    if (opaque)
+                        residuals.Add(Math.Abs(residual));
+                }
+            if (residuals.Count == 0)
+                return double.NaN;
+            residuals.Sort();
+            return residuals[Math.Max(1, (int)Math.Ceiling(0.5 * residuals.Count - 1e-9)) - 1] / (0.6745 * 6);
+        }
+        Channel("red", statistics.Red, red);
+        Channel("green", statistics.Green, green);
+        Channel("blue", statistics.Blue, blue);
+        Channel("luma", statistics.Luma, luma);
+        Check(statistics.Width == width && statistics.Height == height && statistics.PixelCount == visible.Length
+            && Close(statistics.CrushedPercent, luma.Count(value => value <= 3) * 100 / n, 1e-9)
+            && Close(statistics.RedDominantPercent, Enumerable.Range(0, visible.Length).Count(i => red[i] > green[i] + 16 && red[i] > blue[i] + 16) * 100 / n, 1e-9),
+            $"{name} counts differed from the reference.");
+        Check(Close(statistics.RedGreenCorrelation, Correlation(red, green), 1e-9) && Close(statistics.RedBlueCorrelation, Correlation(red, blue), 1e-9)
+            && Close(statistics.GreenBlueCorrelation, Correlation(green, blue), 1e-9),
+            $"{name} correlations differed from the reference.");
+        Check(Close(statistics.RedNoise, Noise(2), 1e-12) && Close(statistics.GreenNoise, Noise(1), 1e-12) && Close(statistics.BlueNoise, Noise(0), 1e-12),
+            $"{name} noise {statistics.RedNoise}/{statistics.GreenNoise}/{statistics.BlueNoise} differed from {Noise(2)}/{Noise(1)}/{Noise(0)}.");
+        Check(Close(statistics.RedToGreen, red.Average() / green.Average(), 1e-12), $"{name} R/G ratio differed.");
+    }
+
+    // Every bright, saturated red, green, or blue pixel of image B must sit in its channel's panel at the level of that channel.
+    private static void CheckParadeTraces(byte[] pixels, int width, int height, int[] levels)
+    {
+        const double left = 44, top = 34;
+        double plotWidth = width - 56, plotHeight = height - 64;
+        var counts = new int[3];
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                int i = (y * width + x) * 4;
+                int b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
+                int channel = r >= 100 && r >= 3 * g && r >= 3 * b ? 0
+                    : g >= 100 && g >= 3 * r && g >= 3 * b ? 1
+                    : b >= 100 && b >= 3 * r && b >= 3 * g ? 2 : -1;
+                if (channel < 0)
+                    continue;
+                int panel = (int)((x - left) / (plotWidth / 3));
+                double expected = top + (255.5 - levels[channel]) / 256 * plotHeight;
+                Check(panel == channel && Math.Abs(y + 0.5 - expected) <= 2,
+                    $"A channel {channel} trace pixel at ({x}, {y}) was outside its panel or level (expected y {expected:0.0}).");
+                counts[channel]++;
+            }
+        Check(counts.All(count => count >= 100), "Image B traces were missing: " + string.Join(", ", counts));
+    }
+
+    private static void CheckClipboardData(IDataObject data, LlmPrompt prompt, LlmPromptParts parts)
+    {
+        bool text = parts != LlmPromptParts.Image, html = parts == LlmPromptParts.All, image = parts != LlmPromptParts.Text;
+        Check(data.GetDataPresent(DataFormats.UnicodeText) == text && data.GetDataPresent(DataFormats.Html) == html
+            && data.GetDataPresent("PNG") == image && data.GetDataPresent(DataFormats.Bitmap) == image,
+            $"The {parts} clipboard data had the wrong formats: {string.Join(", ", data.GetFormats(false))}.");
+        if (text)
+            Check((string)data.GetData(DataFormats.UnicodeText) == prompt.Markdown.ReplaceLineEndings("\r\n"), "The clipboard text was not the CRLF markdown.");
+        if (html)
+            Check((string)data.GetData(DataFormats.Html) == prompt.ClipboardHtml, "The clipboard HTML was not the CF_HTML prompt.");
+        if (image)
+            Check(((MemoryStream)data.GetData("PNG")).ToArray().SequenceEqual(prompt.CompositePng) && data.GetData(DataFormats.Bitmap) is BitmapSource,
+                "The clipboard images were not the combined image.");
+    }
+
+    // Reads the formats the way a pasting application does, through OLE, without touching the shared clipboard.
+    private static void CheckOleClipboard(LlmPrompt prompt)
+    {
+        var data = (ComTypes.IDataObject)LlmPromptClipboard.CreateData(prompt, LlmPromptParts.All);
+        static string Trim(string value) => value.IndexOf('\0') is int end and >= 0 ? value[..end] : value;
+        Check(Trim(Encoding.Unicode.GetString(ReadHGlobal(data, DataFormats.UnicodeText))) == prompt.Markdown.ReplaceLineEndings("\r\n"),
+            "OLE CF_UNICODETEXT was not the CRLF markdown.");
+        Check(Trim(Encoding.UTF8.GetString(ReadHGlobal(data, DataFormats.Html))) == prompt.ClipboardHtml, "OLE HTML Format was not the CF_HTML prompt.");
+        var png = ReadHGlobal(data, "PNG");
+        Check(png.Length >= prompt.CompositePng.Length && png.AsSpan(0, prompt.CompositePng.Length).SequenceEqual(prompt.CompositePng),
+            "OLE PNG was not the combined image.");
+        var request = new ComTypes.FORMATETC
+        {
+            cfFormat = 2,
+            dwAspect = ComTypes.DVASPECT.DVASPECT_CONTENT,
+            lindex = -1,
+            tymed = ComTypes.TYMED.TYMED_GDI
+        };
+        data.GetData(ref request, out var medium);
+        try { Check(medium.unionmember != 0, "OLE CF_BITMAP was empty."); }
+        finally { ReleaseStgMedium(ref medium); }
+    }
+
+    private static byte[] ReadHGlobal(ComTypes.IDataObject data, string format)
+    {
+        var request = new ComTypes.FORMATETC
+        {
+            cfFormat = unchecked((short)DataFormats.GetDataFormat(format).Id),
+            dwAspect = ComTypes.DVASPECT.DVASPECT_CONTENT,
+            lindex = -1,
+            tymed = ComTypes.TYMED.TYMED_HGLOBAL
+        };
+        data.GetData(ref request, out var medium);
+        try
+        {
+            nint pointer = GlobalLock(medium.unionmember);
+            Check(pointer != 0, $"Could not lock the {format} memory.");
+            try
+            {
+                var bytes = new byte[checked((int)GlobalSize(medium.unionmember))];
+                Marshal.Copy(pointer, bytes, 0, bytes.Length);
+                return bytes;
+            }
+            finally { GlobalUnlock(medium.unionmember); }
+        }
+        finally { ReleaseStgMedium(ref medium); }
+    }
+}

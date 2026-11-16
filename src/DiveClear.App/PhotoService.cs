@@ -30,6 +30,9 @@ public sealed record PhotoFrame(byte[] Pixels, int Width, int Height, double Dpi
     }
 }
 
+/// <summary>Capture details of a photo; null fields are unknown.</summary>
+internal sealed record PhotoCaptureInfo(int? BitsPerChannel, string? WhiteBalance, bool? FlashFired, string? Software);
+
 public static class PhotoService
 {
     public const int PreviewSize = 1600;
@@ -141,6 +144,48 @@ public static class PhotoService
             }
         }
         return (string.Join(" | ", parts), ExportMetadata.ReadPhotoAttribution(metadata), width, height);
+    }
+
+    /// <summary>Capture details for describing the source to an LLM. Location and GPS tags are never read.</summary>
+    internal static PhotoCaptureInfo ReadCaptureInfo(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var decoder = BitmapDecoder.Create(stream,
+            BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+        var frame = decoder.Frames[0];
+        int? bits = null;
+        string? whiteBalance = null, software = null;
+        bool? flashFired = null;
+        try
+        {
+            var masks = frame.Format.Masks;
+            if (masks.Count > 0)
+                bits = masks[0].Mask.Sum(value => System.Numerics.BitOperations.PopCount(value));
+            if (frame.Metadata is BitmapMetadata metadata)
+            {
+                object? Query(params string[] queries)
+                {
+                    foreach (string query in queries)
+                    {
+                        if (metadata.ContainsQuery(query) && metadata.GetQuery(query) is { } value)
+                            return value;
+                    }
+                    return null;
+                }
+                if (Query("/app1/ifd/exif/{ushort=41987}", "/ifd/exif/{ushort=41987}") is ushort balance)
+                    whiteBalance = balance switch { 0 => "auto", 1 => "manual", _ => null };
+                if (Query("/app1/ifd/exif/{ushort=37385}", "/ifd/exif/{ushort=37385}") is ushort flash)
+                    flashFired = (flash & 1) != 0;
+                if (Query("/app1/ifd/{ushort=305}", "/ifd/{ushort=305}") is string name && !string.IsNullOrWhiteSpace(name))
+                    software = name.Trim();
+            }
+        }
+        catch (Exception ex) when (ex is NotSupportedException or ArgumentException or FormatException or InvalidOperationException
+            or System.Runtime.InteropServices.COMException)
+        {
+            // Optional EXIF fields must not prevent describing an otherwise decodable photo.
+        }
+        return new(bits, whiteBalance, flashFired, software);
     }
 
     public static void Export(string sourcePath, string destinationPath, CorrectionSettings settings,

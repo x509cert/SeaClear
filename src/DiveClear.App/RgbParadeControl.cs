@@ -163,8 +163,14 @@ public sealed class RgbParadeControl : FrameworkElement
 
     private static RgbParade Calculate(byte[] pixels, int width, int height, int[] bins, byte[] raster, int rotation)
     {
-        const int rasterWidth = RgbParade.Columns * 3;
         var parade = RgbParade.CalculateInto(pixels, width, height, bins, rotation);
+        Rasterize(parade, raster);
+        return parade;
+    }
+
+    /// <summary>Draws the parade into a <see cref="RasterWidth"/> x 256 BGRA32 buffer, level 255 at the top.</summary>
+    internal static void Rasterize(RgbParade parade, byte[] raster)
+    {
         Array.Clear(raster);
         double scale = Math.Log(1.0 + parade.PeakCount);
         for (int channel = 0; channel < 3; channel++)
@@ -175,14 +181,15 @@ public sealed class RgbParadeControl : FrameworkElement
                     if (count == 0)
                         continue;
                     double intensity = 0.2 + 0.8 * Math.Log(1.0 + count) / scale;
-                    int offset = ((255 - level) * rasterWidth + channel * RgbParade.Columns + column) * 4;
+                    int offset = ((255 - level) * RasterWidth + channel * RgbParade.Columns + column) * 4;
                     raster[offset] = (byte)((channel == 2 ? 255 : 65) * intensity);
                     raster[offset + 1] = (byte)((channel == 1 ? 255 : 65) * intensity);
                     raster[offset + 2] = (byte)((channel == 0 ? 255 : 65) * intensity);
                     raster[offset + 3] = 255;
                 }
-        return parade;
     }
+
+    internal const int RasterWidth = RgbParade.Columns * 3;
 
     protected override void OnRender(DrawingContext context)
     {

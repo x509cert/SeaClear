@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     public static RoutedUICommand RestoreCorrectionCommand { get; } = new("Restore loaded correction", nameof(RestoreCorrectionCommand),
         typeof(MainWindow), new InputGestureCollection { new KeyGesture(Key.Z, ModifierKeys.Control) });
     private DiagnosticsWindow? diagnosticsWindow;
+    private LlmPromptWindow? promptWindow;
     private FullscreenWindow? fullscreenWindow;
     private Window? adjustmentsWindow;
     private Window? mediaRibbonWindow;
@@ -33,6 +34,9 @@ public partial class MainWindow : Window
     internal PixelInspector PixelInspector { get; }
     internal Window? FloatingAdjustmentsWindow => adjustmentsWindow;
     internal Window? FloatingMediaRibbonWindow => mediaRibbonWindow;
+    internal LlmPromptWindow? PromptWindow => promptWindow;
+    /// <summary>The last LLM prompt gathering started from this window.</summary>
+    internal Task LlmPromptTask { get; private set; } = Task.CompletedTask;
     internal string VerificationSettingsPath { get; set; } = VideoVerificationPreferences.DefaultPath;
     private bool verificationConfigured;
 
@@ -528,6 +532,34 @@ public partial class MainWindow : Window
         else
             await Editor.AnalyzeClipAsync();
     }
+
+    private async void LlmPrompt_Click(object sender, RoutedEventArgs e) => await ToggleLlmPrompt();
+
+    private Task ToggleLlmPrompt()
+    {
+        if (Editor.IsGatheringLlmPrompt)
+        {
+            Editor.CancelLlmPrompt();
+            return Task.CompletedTask;
+        }
+        return Editor.CanGatherLlmPrompt ? LlmPromptTask = GatherLlmPromptAsync() : Task.CompletedTask;
+    }
+
+    private async Task GatherLlmPromptAsync()
+    {
+        var result = await Editor.GatherLlmPromptAsync();
+        if (result is null || isClosing)
+            return;
+        if (promptWindow is null)
+        {
+            promptWindow = new LlmPromptWindow { Owner = this };
+            promptWindow.Closed += (_, _) => promptWindow = null;
+        }
+        promptWindow.ShowPrompt(result);
+        promptWindow.Show();
+        promptWindow.Activate();
+    }
+
     private void CorrectionKeyframeChoice_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (e.AddedItems.Count > 0 && e.AddedItems[0] is DiveClear.Core.CorrectionKeyframe keyframe)
@@ -841,13 +873,15 @@ public partial class MainWindow : Window
         }
     }
 
-    // Esc stops clip analysis or Pick neutral, unless an open dropdown should close instead.
+    // Esc stops clip analysis, LLM prompt gathering, or Pick neutral, unless an open dropdown should close instead.
     private bool CancelEditorTool(KeyEventArgs e)
     {
         if (e.Key != Key.Escape || Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true } or ComboBoxItem)
             return false;
         if (Editor.IsAnalyzingClip)
             Editor.CancelClipAnalysis();
+        else if (Editor.IsGatheringLlmPrompt)
+            Editor.CancelLlmPrompt();
         else if (Editor.IsPickingNeutral)
             Editor.IsPickingNeutral = false;
         else
@@ -927,6 +961,12 @@ public partial class MainWindow : Window
         else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.S)
         {
             Export_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.L)
+        {
+            if (!e.IsRepeat)
+                LlmPrompt_Click(this, new RoutedEventArgs());
             e.Handled = true;
         }
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Delete or Key.Space or Key.Enter

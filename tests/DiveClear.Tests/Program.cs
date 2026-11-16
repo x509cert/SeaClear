@@ -97,6 +97,11 @@ internal static partial class Program
                     await RunCorrectionKeyframeTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--llm-prompt-only"))
+                {
+                    await RunLlmPromptTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--red-reconstruction-only"))
                 {
                     RunRedReconstructionCoreTests();
@@ -204,6 +209,7 @@ internal static partial class Program
                 await RunLinkedRgbTests();
                 await RunRedReconstructionEditorTests();
                 await RunCorrectionKeyframeTests();
+                await RunLlmPromptTests();
                 await RunPixelInspectorTests();
                 await RunPhotoHoverTests();
                 await RunFolderTests();
