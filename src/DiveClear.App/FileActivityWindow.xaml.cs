@@ -89,12 +89,17 @@ public partial class FileActivityWindow : Window
         if (EntryOf(sender) is not { } entry)
             return;
         entry.Refresh();
-        if (!Directory.Exists(entry.Folder))
+        if (entry.State != FileActivityState.Recycled && !Directory.Exists(entry.Folder))
         {
             MessageBox.Show(this, $"The folder no longer exists:\n{entry.Folder}", "SeaClear", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        try { startProcess(MainWindow.CreateFileLocationStartInfo(entry.IsAvailable ? entry.Path : null, entry.Folder)); }
+        try
+        {
+            startProcess(entry.State == FileActivityState.Recycled
+                ? new ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder") { UseShellExecute = false }
+                : MainWindow.CreateFileLocationStartInfo(entry.IsAvailable ? entry.Path : null, entry.Folder));
+        }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {
             MessageBox.Show(this, $"Could not open File Explorer: {error.Message}", "SeaClear", MessageBoxButton.OK, MessageBoxImage.Warning);

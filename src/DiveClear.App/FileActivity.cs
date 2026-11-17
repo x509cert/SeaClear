@@ -37,7 +37,8 @@ public sealed class FileActivity : INotifyPropertyChanged
     }
 
     public FileActivityKind Kind { get; }
-    public string Path { get; }
+    public string Path { get; private set; }
+    internal string? RecycledItem { get; private set; }
     public string? SourcePath { get; }
     public BitmapSource? Thumbnail { get; }
     public DateTime Time { get; }
@@ -74,11 +75,17 @@ public sealed class FileActivity : INotifyPropertyChanged
             state = value;
             PropertyChanged?.Invoke(this, new(nameof(State)));
             PropertyChanged?.Invoke(this, new(nameof(IsAvailable)));
+            PropertyChanged?.Invoke(this, new(nameof(CanReload)));
+            PropertyChanged?.Invoke(this, new(nameof(ReloadLabel)));
+            PropertyChanged?.Invoke(this, new(nameof(LocationLabel)));
             PropertyChanged?.Invoke(this, new(nameof(StateLabel)));
         }
     }
 
     public bool IsAvailable => state == FileActivityState.Available;
+    public bool CanReload => IsAvailable || state == FileActivityState.Recycled && RecycledItem is not null;
+    public string ReloadLabel => state == FileActivityState.Recycled ? "Restore to edit" : "Reload to edit";
+    public string LocationLabel => state == FileActivityState.Recycled ? "Open Recycle Bin" : "Show in File Explorer";
 
     public string StateLabel => state switch
     {
@@ -93,7 +100,20 @@ public sealed class FileActivity : INotifyPropertyChanged
             State = File.Exists(Path) ? FileActivityState.Available : FileActivityState.Missing;
     }
 
-    internal void MarkRecycled() => State = FileActivityState.Recycled;
+    internal void MarkRecycled(string? recycledItem)
+    {
+        RecycledItem = recycledItem;
+        State = FileActivityState.Recycled;
+    }
+
+    internal void MarkRestored(string path)
+    {
+        Path = path;
+        RecycledItem = null;
+        State = FileActivityState.Available;
+        foreach (string name in new[] { nameof(Path), nameof(FileName), nameof(Folder) })
+            PropertyChanged?.Invoke(this, new(name));
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -117,15 +137,18 @@ public sealed class FileActivityLog : INotifyPropertyChanged
     public string Summary => IsEmpty ? "No files written yet"
         : $"{Plural(SavedCount, "saved edit")} · {Plural(MovedCount, "move")} · {RecycledCount} recycled";
 
-    internal FileActivity Record(FileActivityKind kind, string path, string? sourcePath = null, BitmapSource? thumbnail = null)
+    internal FileActivity Record(FileActivityKind kind, string path, string? sourcePath = null, BitmapSource? thumbnail = null,
+        string? recycledItem = null)
     {
         var entry = new FileActivity(kind, path, sourcePath, thumbnail, DateTime.Now);
         if (kind == FileActivityKind.Recycled)
         {
+            entry.MarkRecycled(recycledItem);
             foreach (var earlier in Entries)
             {
                 if (string.Equals(earlier.Path, entry.Path, StringComparison.OrdinalIgnoreCase))
-                    earlier.MarkRecycled();
+                    if (earlier.State != FileActivityState.Recycled)
+                        earlier.MarkRecycled(recycledItem);
             }
         }
         Entries.Insert(0, entry);
@@ -138,6 +161,12 @@ public sealed class FileActivityLog : INotifyPropertyChanged
     {
         foreach (var entry in Entries)
             entry.Refresh();
+    }
+
+    internal void MarkRestored(string recycledItem, string path)
+    {
+        foreach (var entry in Entries.Where(entry => entry.RecycledItem == recycledItem))
+            entry.MarkRestored(path);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

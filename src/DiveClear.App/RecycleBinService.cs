@@ -5,15 +5,21 @@ namespace DiveClear.App;
 
 public static class RecycleBinService
 {
-    public static Task MoveAsync(string path)
+    public static async Task MoveAsync(string path) => await MoveTrackedAsync(path);
+
+    internal static Task<string?> MoveTrackedAsync(string path) => OnShellThread(() => Move(Path.GetFullPath(path)));
+
+    internal static Task<string> RestoreAsync(string path, string recycledItem) =>
+        OnShellThread(() => Restore(Path.GetFullPath(path), recycledItem));
+
+    private static Task<T> OnShellThread<T>(Func<T> action)
     {
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
             try
             {
-                Move(Path.GetFullPath(path));
-                completion.SetResult();
+                completion.SetResult(action());
             }
             catch (Exception ex) { completion.SetException(ex); }
         })
@@ -23,7 +29,7 @@ public static class RecycleBinService
         return completion.Task;
     }
 
-    private static void Move(string path)
+    private static string? Move(string path)
     {
         if (!File.Exists(path))
             throw new FileNotFoundException("The source file no longer exists.", path);
@@ -36,14 +42,50 @@ public static class RecycleBinService
             Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(path, IntPtr.Zero, ref id, out item));
             // RECYCLEONDELETE forbids permanent deletion; EARLYFAILURE reports unsupported locations.
             operation.SetOperationFlags(0x00080000 | 0x00100000 | 0x20000000 | 0x00000400 | 0x00000004 | 0x00000010 | 0x00002000);
-            operation.DeleteItem(item, IntPtr.Zero);
+            var sink = new OperationSink();
+            operation.DeleteItem(item, sink);
             operation.PerformOperations();
             operation.GetAnyOperationsAborted(out bool aborted);
             if (aborted || File.Exists(path))
                 throw new IOException("The file could not be moved to the Recycle Bin. The original was kept.");
+            return sink.ResultPath;
         }
         finally
         {
+            if (item is not null)
+                Marshal.FinalReleaseComObject(item);
+            Marshal.FinalReleaseComObject(operation);
+        }
+    }
+
+    private static string Restore(string path, string recycledItem)
+    {
+        if (File.Exists(path) || Directory.Exists(path))
+            throw new IOException("The original location is already occupied. Move or rename that file before restoring this one.");
+        var operation = (IFileOperation)Activator.CreateInstance(
+            Type.GetTypeFromCLSID(new Guid("3AD05575-8857-4850-9277-11B85BDB8E09"), throwOnError: true)!)!;
+        IShellItem? item = null, folder = null;
+        try
+        {
+            var id = typeof(IShellItem).GUID;
+            Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(recycledItem, IntPtr.Zero, ref id, out item));
+            string directory = Path.GetDirectoryName(path)!;
+            Directory.CreateDirectory(directory);
+            Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(directory, IntPtr.Zero, ref id, out folder));
+            // Rename on collision also protects a file created after the initial existence check.
+            operation.SetOperationFlags(0x00100000 | 0x00000400 | 0x00000004 | 0x00000008 | 0x00000200);
+            var sink = new OperationSink();
+            operation.MoveItem(item, folder, Path.GetFileName(path), sink);
+            operation.PerformOperations();
+            operation.GetAnyOperationsAborted(out bool aborted);
+            if (aborted || sink.ResultPath is not { } restored || !File.Exists(restored))
+                throw new IOException("The file could not be restored. It may have been removed from the Recycle Bin.");
+            return restored;
+        }
+        finally
+        {
+            if (folder is not null)
+                Marshal.FinalReleaseComObject(folder);
             if (item is not null)
                 Marshal.FinalReleaseComObject(item);
             Marshal.FinalReleaseComObject(operation);
@@ -55,7 +97,67 @@ public static class RecycleBinService
         [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
 
     [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IShellItem { }
+    private interface IShellItem
+    {
+        void BindToHandler();
+        void GetParent();
+        void GetDisplayName(uint displayName, out IntPtr name);
+    }
+
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    private sealed class OperationSink : IFileOperationProgressSink
+    {
+        public string? ResultPath { get; private set; }
+
+        private void Capture(int result, IShellItem? item)
+        {
+            if (result < 0 || item is null)
+                return;
+            item.GetDisplayName(0x80028000, out var name); // SIGDN_DESKTOPABSOLUTEPARSING
+            try { ResultPath = Marshal.PtrToStringUni(name); }
+            finally { Marshal.FreeCoTaskMem(name); }
+        }
+
+        public void StartOperations() { }
+        public void FinishOperations(int result) { }
+        public void PreRenameItem(uint flags, IShellItem item, string name) { }
+        public void PostRenameItem(uint flags, IShellItem item, string name, int result, IShellItem? created) { }
+        public void PreMoveItem(uint flags, IShellItem item, IShellItem destination, string name) { }
+        public void PostMoveItem(uint flags, IShellItem item, IShellItem destination, string name, int result, IShellItem? created)
+            => Capture(result, created);
+        public void PreCopyItem(uint flags, IShellItem item, IShellItem destination, string name) { }
+        public void PostCopyItem(uint flags, IShellItem item, IShellItem destination, string name, int result, IShellItem? created) { }
+        public void PreDeleteItem(uint flags, IShellItem item) { }
+        public void PostDeleteItem(uint flags, IShellItem item, int result, IShellItem? created) => Capture(result, created);
+        public void PreNewItem(uint flags, IShellItem destination, string name) { }
+        public void PostNewItem(uint flags, IShellItem destination, string name, string template, uint attributes, int result, IShellItem? created) { }
+        public void UpdateProgress(uint total, uint completed) { }
+        public void ResetTimer() { }
+        public void PauseTimer() { }
+        public void ResumeTimer() { }
+    }
+
+    [ComVisible(true), Guid("04B0F1A7-9490-44BC-96E1-4296A31252E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFileOperationProgressSink
+    {
+        void StartOperations();
+        void FinishOperations(int result);
+        void PreRenameItem(uint flags, IShellItem item, [MarshalAs(UnmanagedType.LPWStr)] string name);
+        void PostRenameItem(uint flags, IShellItem item, [MarshalAs(UnmanagedType.LPWStr)] string name, int result, IShellItem? created);
+        void PreMoveItem(uint flags, IShellItem item, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name);
+        void PostMoveItem(uint flags, IShellItem item, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name, int result, IShellItem? created);
+        void PreCopyItem(uint flags, IShellItem item, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name);
+        void PostCopyItem(uint flags, IShellItem item, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name, int result, IShellItem? created);
+        void PreDeleteItem(uint flags, IShellItem item);
+        void PostDeleteItem(uint flags, IShellItem item, int result, IShellItem? created);
+        void PreNewItem(uint flags, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name);
+        void PostNewItem(uint flags, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name,
+            [MarshalAs(UnmanagedType.LPWStr)] string template, uint attributes, int result, IShellItem? created);
+        void UpdateProgress(uint total, uint completed);
+        void ResetTimer();
+        void PauseTimer();
+        void ResumeTimer();
+    }
 
     [ComImport, Guid("947AAB5F-0A5C-4C13-B4D6-4BF7836FC9F8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IFileOperation
@@ -72,11 +174,11 @@ public static class RecycleBinService
         void ApplyPropertiesToItems();
         void RenameItem();
         void RenameItems();
-        void MoveItem();
+        void MoveItem(IShellItem item, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name, IFileOperationProgressSink sink);
         void MoveItems();
         void CopyItem();
         void CopyItems();
-        void DeleteItem(IShellItem item, IntPtr sink);
+        void DeleteItem(IShellItem item, IFileOperationProgressSink sink);
         void DeleteItems();
         void NewItem();
         void PerformOperations();

@@ -11,6 +11,75 @@ internal static partial class Program
 {
     private static async Task RunFileActivityTests()
     {
+        await TestAsync("Recycle Bin restoration keeps exact file identities and never replaces an occupied path", async () =>
+        {
+            string path = Path.Combine(TemporaryDirectory, "restore exact file " + Guid.NewGuid().ToString("N") + ".png");
+            byte[] first = [1, 2, 3], second = [4, 5, 6];
+            await File.WriteAllBytesAsync(path, first);
+            string firstItem = await RecycleBinService.MoveTrackedAsync(path)
+                ?? throw new InvalidOperationException("Recycling did not capture a restorable Shell item.");
+            await File.WriteAllBytesAsync(path, second);
+            string secondItem = await RecycleBinService.MoveTrackedAsync(path)
+                ?? throw new InvalidOperationException("The second recycle did not capture a Shell item.");
+            Check(firstItem != secondItem && !File.Exists(path), "Repeated recycling did not retain distinct identities.");
+            try
+            {
+                Check(await RecycleBinService.RestoreAsync(path, firstItem) == path && File.ReadAllBytes(path).SequenceEqual(first),
+                    "Restoring the older entry selected the wrong file.");
+                await ThrowsAsync<IOException>(() => RecycleBinService.RestoreAsync(path, secondItem));
+                Check(File.ReadAllBytes(path).SequenceEqual(first), "An occupied restore path was overwritten.");
+                File.Move(path, path + ".first");
+                Check(await RecycleBinService.RestoreAsync(path, secondItem) == path && File.ReadAllBytes(path).SequenceEqual(second),
+                    "The second recycled file was not preserved after a blocked restore.");
+            }
+            finally
+            {
+                if (!File.Exists(path + ".first"))
+                    await RecycleBinService.RestoreAsync(path + ".first", firstItem);
+                if (!File.Exists(path))
+                    await RecycleBinService.RestoreAsync(path, secondItem);
+            }
+        });
+
+        await TestAsync("Restoring a recycled photo reopens it and failures preserve the current edit", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "activity-restore-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string fixture = CreateFixture("activity-restore.png", 48, 32);
+            string path = Path.Combine(folder, "a.png");
+            File.Copy(fixture, path);
+            File.Copy(fixture, Path.Combine(folder, "b.png"));
+            byte[] original = File.ReadAllBytes(path);
+            using var editor = new EditorViewModel();
+            await editor.OpenFolderAsync(folder);
+            await editor.ReviewAsync(ReviewAction.Delete);
+            await WaitForPreview(editor);
+            var entry = editor.ActivityLog.Entries[0];
+            Check(entry.CanReload && entry.ReloadLabel == "Restore to edit", "The recycled photo cannot be reused.");
+            editor.Exposure = 0.5;
+            string? current = editor.SourcePath;
+            File.WriteAllText(path, "Do not replace this file");
+            Check(!await editor.OpenActivityFileAsync(entry) && File.ReadAllText(path) == "Do not replace this file"
+                && editor.SourcePath == current && editor.Exposure == 0.5 && !editor.IsBusy
+                && entry.State == FileActivityState.Recycled && editor.Status.Contains("already occupied", StringComparison.Ordinal),
+                "A blocked restore replaced a file or disturbed the current edit.");
+            File.Delete(path);
+            Check(await editor.OpenActivityFileAsync(entry) && editor.SourcePath == path
+                && entry.IsAvailable && entry.ReloadLabel == "Reload to edit"
+                && File.ReadAllBytes(path).SequenceEqual(original) && editor.ActivityLog.Count == 1,
+                "Restore did not reopen the original bytes and refresh the activity entry.");
+            await WaitForPreview(editor);
+            await editor.ReviewAsync(ReviewAction.Delete);
+            var missing = editor.ActivityLog.Entries[0];
+            await RecycleBinService.RestoreAsync(path + ".recovered.png", missing.RecycledItem!);
+            current = editor.SourcePath;
+            editor.Exposure = 0.75;
+            Check(!await editor.OpenActivityFileAsync(missing) && editor.SourcePath == current
+                && editor.Exposure == 0.75 && !editor.IsBusy && missing.State == FileActivityState.Recycled
+                && editor.Status.StartsWith("Could not restore a.png", StringComparison.Ordinal),
+                "An unavailable recycled item changed the edit or did not report restoration failure.");
+        });
+
         await TestAsync("The session activity log records saves, moves, and recycles, and can reopen or recycle logged files", async () =>
         {
             string folder = Path.Combine(TemporaryDirectory, "file-activity");
@@ -92,11 +161,7 @@ internal static partial class Program
                 ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=5:duration=2",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", Path.Combine(folder, "b clip.mp4")]);
             File.Copy(CreateFixture("file-activity-window-c.png", 64, 48), Path.Combine(folder, "c photo.png"));
-            var editor = new EditorViewModel(path =>
-            {
-                File.Delete(path);
-                return Task.CompletedTask;
-            });
+            var editor = new EditorViewModel();
             var window = new MainWindow(editor);
             var launched = new List<ProcessStartInfo>();
             window.StartExternalProcess = launched.Add;
@@ -157,13 +222,42 @@ internal static partial class Program
                     .Where(presenter => presenter.Content is FileActivity).ToArray();
                 Check(!peek.IsVisible && activity.Peek is null && cards.Length == 3
                     && cards[1].Content is FileActivity { State: FileActivityState.Recycled }
-                    && !Action(1, "ActivityView").IsEnabled && !Action(1, "ActivityRecycle").IsEnabled,
-                    "Recycling did not close its viewer and disable the recycled card.");
+                    && !Action(1, "ActivityView").IsEnabled && !Action(1, "ActivityRecycle").IsEnabled
+                    && Action(1, "ActivityReload").IsEnabled && (string)Action(1, "ActivityReload").Content == "Restore to edit",
+                    "Recycling did not close its viewer and enable restoring the recycled card.");
+                Click(Action(1, "ActivityShowInFolder"));
+                Check(launched.Count == 2 && launched[1].FileName == "explorer.exe"
+                    && launched[1].Arguments == "shell:RecycleBinFolder"
+                    && (string)Action(1, "ActivityShowInFolder").ToolTip == "Open Recycle Bin"
+                    && AutomationProperties.GetName(Action(1, "ActivityShowInFolder")) == "Open Recycle Bin",
+                    "The recycled item's folder action did not open or describe the Recycle Bin.");
+                Click(Action(1, "ActivityReload"));
+                string clip = Path.Combine(folder, "color_correction_not_needed", "b clip.mp4");
+                Check(!Action(1, "ActivityReload").IsEnabled, "Restore stayed enabled while restoration was running.");
+                await WaitUntil(() => editor.SourcePath == clip && !editor.IsBusy, "Restore did not reopen the recycled video.");
+                await WaitForPreview(editor);
+                activity.UpdateLayout();
+                Check(editor.ActivityLog.Count == 3 && editor.ActivityLog.Entries.Take(2).All(entry => entry.IsAvailable)
+                    && Action(0, "ActivityView").IsEnabled && Action(1, "ActivityRecycle").IsEnabled
+                    && (string)Action(1, "ActivityReload").Content == "Reload to edit",
+                    "Restoring did not refresh all cards referring to the same recycled video.");
+                Click(Action(1, "ActivityShowInFolder"));
+                Check(launched.Count == 3 && launched[2].Arguments == $"/select,\"{clip}\""
+                    && (string)Action(1, "ActivityShowInFolder").ToolTip == "Show in File Explorer"
+                    && AutomationProperties.GetName(Action(1, "ActivityShowInFolder")) == "Show in File Explorer",
+                    "The restored item's folder action did not return to selecting the file in Explorer.");
                 Click(Action(2, "ActivityReload"));
                 string photo = Path.Combine(folder, "color_correction_not_needed", "a photo.png");
                 await WaitUntil(() => editor.SourcePath == photo && !editor.IsBusy, "Reload did not open the logged photo.");
                 await WaitForPreview(editor);
                 Check(editor.CanEdit && editor.HasFolder, "The reloaded photo cannot be edited.");
+                editor.ActivityLog.Record(FileActivityKind.Recycled, Path.Combine(folder, "missing folder", "recycled.png"));
+                activity.UpdateLayout();
+                cards = FindVisuals<ContentPresenter>((ItemsControl)activity.FindName("ActivityList"))
+                    .Where(presenter => presenter.Content is FileActivity).ToArray();
+                Click(Action(0, "ActivityShowInFolder"));
+                Check(launched.Count == 4 && launched[3].Arguments == "shell:RecycleBinFolder",
+                    "Opening the Recycle Bin depended on the original folder still existing.");
             }
             finally { window.Close(); }
         });

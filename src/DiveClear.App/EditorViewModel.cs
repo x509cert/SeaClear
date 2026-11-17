@@ -48,7 +48,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private CancellationTokenSource? llmPromptCancellation;
     private CancellationTokenSource? playbackCancellation;
     private Task playbackTask = Task.CompletedTask;
-    private readonly Func<string, Task> recycleFile;
+    private readonly Func<string, Task<string?>> recycleFile;
     private bool playing;
     private bool fullscreenVideoResolution;
     private int rotationDegrees;
@@ -95,7 +95,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 
     public EditorViewModel(Func<string, Task>? recycleFile = null)
     {
-        this.recycleFile = recycleFile ?? RecycleBinService.MoveAsync;
+        this.recycleFile = recycleFile is null ? RecycleBinService.MoveTrackedAsync : async path =>
+        {
+            await recycleFile(path);
+            return null;
+        };
         CorrectionKeyframes = new(correctionKeyframes);
     }
 
@@ -1057,8 +1061,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             cancellation.Token.ThrowIfCancellationRequested();
             if (action == ReviewAction.Delete)
             {
-                await recycleFile(source);
-                ActivityLog.Record(FileActivityKind.Recycled, source, thumbnail: originalThumbnail);
+                string? recycledItem = await recycleFile(source);
+                ActivityLog.Record(FileActivityKind.Recycled, source, thumbnail: originalThumbnail, recycledItem: recycledItem);
             }
             else
             {
@@ -1118,6 +1122,24 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         ArgumentNullException.ThrowIfNull(entry);
         if (!CanOpen || disposed)
             return false;
+        if (entry.State == FileActivityState.Recycled && entry.RecycledItem is { } recycledItem)
+        {
+            IsBusy = true;
+            Status = $"Restoring {entry.FileName} from the Recycle Bin...";
+            try
+            {
+                string restored = await RecycleBinService.RestoreAsync(entry.Path, recycledItem);
+                ActivityLog.MarkRestored(recycledItem, restored);
+            }
+            catch (Exception ex) when (IsPhotoError(ex))
+            {
+                Status = $"Could not restore {entry.FileName} from the Recycle Bin: {ex.Message}";
+                return false;
+            }
+            finally { IsBusy = false; }
+            if (disposed)
+                return false;
+        }
         entry.Refresh();
         if (!entry.IsAvailable)
         {
@@ -1156,10 +1178,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         IsBusy = true;
         Status = $"Moving {entry.FileName} to the Recycle Bin...";
+        string? recycledItem;
         try
         {
             await ThumbnailsLoaded;
-            await recycleFile(path);
+            recycledItem = await recycleFile(path);
         }
         catch (Exception ex) when (IsPhotoError(ex))
         {
@@ -1167,7 +1190,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             return false;
         }
         finally { IsBusy = false; }
-        ActivityLog.Record(FileActivityKind.Recycled, path, thumbnail: entry.Thumbnail);
+        ActivityLog.Record(FileActivityKind.Recycled, path, thumbnail: entry.Thumbnail, recycledItem: recycledItem);
         if (folderItems.RemoveAll(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase)) > 0)
             RefreshMediaItems();
         Status = $"{entry.FileName} moved to the Recycle Bin.";

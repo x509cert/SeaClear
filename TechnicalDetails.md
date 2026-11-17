@@ -144,9 +144,11 @@ Each entry offers:
 - **View** opens the file in a small, separate viewer. It shows the file as stored, without the automatic correction, and plays videos with a timeline and transport controls. Esc closes it. It does not change the current edit.
 - **Reload to edit** opens the file in the editor. The folder ribbon stays as it is; if the file is in the current folder it is selected there.
 - **Recycle** sends the file to the Recycle Bin and logs that too. Recycling the file that is open in the editor works like **Delete**.
-- The folder icon shows the file in File Explorer.
+- The folder icon shows the file in File Explorer, or opens the Windows Recycle Bin for a recycled item.
 
-The actions are disabled for files that are no longer on disk. Reload and Recycle are also disabled while the editor is busy. A viewer showing a file closes before that file is reloaded or recycled.
+For recycled files, **Restore to edit** retrieves the exact file from the Windows Recycle Bin and opens it in the editor. Its original location must be free; an existing file is never replaced. If the Recycle Bin has been emptied or restoration fails, the current edit stays open and the status explains the failure. Once restored, related entries become available for viewing, reloading, and recycling again. Restoration is available for files recycled during this session; the activity log is not retained after closing SeaClear.
+
+View and Recycle are disabled for files that are no longer on disk; Reload becomes Restore to edit for recoverable recycled files. Reload, Restore, and Recycle are disabled while the editor is busy. A viewer showing a file closes before that file is reloaded or recycled.
 ## Video workflow
 
 Purple diamond markers on the video timeline show correction keyframes at their original source times. They follow resizing and keyframe edits; markers outside the retained clip are dimmed rather than removed. Markers do not block scrubbing or the timeline cut menu. Use the keyframe dropdown to jump to one.
