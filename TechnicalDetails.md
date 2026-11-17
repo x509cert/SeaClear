@@ -9,10 +9,10 @@ The C++ implementation is archived in `archive\cpp` for historical reference onl
 Install the .NET 10 SDK with Windows desktop support, then run from this directory:
 
 ```powershell
-.\build.ps1 -Video -Run
+.\build.ps1 -Setup -Run
 ```
 
-`-Video` installs portable FFmpeg/ffprobe tools in `tools\ffmpeg` on the first run (approximately 110 MB download), verifies the publisher's SHA-256 checksum, and copies the tools and their license into the application output. No administrator access or PATH changes are needed. The download comes from Gyan's Windows builds, linked by the FFmpeg project. Internet access is needed only for this setup. Existing FFmpeg/ffprobe executables on PATH also work; installing the local tools is optional for photo-only use.
+`-Setup` installs portable FFmpeg/ffprobe tools in `tools\ffmpeg` on the first run (approximately 110 MB download), verifies the publisher's SHA-256 checksum, and copies the tools and their license into the application output. No administrator access or PATH changes are needed. The download comes from Gyan's Windows builds, linked by the FFmpeg project. Internet access is needed only for this setup. Existing FFmpeg/ffprobe executables on PATH also work; installing the local tools is optional for photo-only use.
 
 After building, open `src\DiveClear.App\bin\Release\net10.0-windows\win-x64\SeaClear.exe` on x64 or `src\DiveClear.App\bin\Release\net10.0-windows\win-arm64\SeaClear.exe` on ARM64, or use:
 
@@ -24,7 +24,7 @@ The PowerShell script only builds optimized Release binaries. It detects the nat
 
 ```powershell
 .\build.ps1 -Run
-.\build.ps1 -Video -Architecture All -Test -Run
+.\build.ps1 -Setup -Architecture All -Test -Run
 ```
 
 The script explicitly enables compiler optimization, tiered compilation, dynamic PGO, and loop tiering. The JIT selects instructions supported by the running CPU; binaries do not require AVX on machines without it. NativeAOT, trimming, forced inlining, and server-GC overrides are not enabled for this WPF application without evidence that they preserve behavior and improve its workload.
@@ -221,7 +221,7 @@ The application ships as `SeaClear.exe`; existing source-folder, project, and na
 - `tests\DiveClear.Benchmarks`: optional BenchmarkDotNet comparisons against the original scalar processor and histogram, including allocation measurements.
 
 ```powershell
-.\build.ps1 -Video -Test
+.\build.ps1 -Setup -Test
 dotnet format DiveClear.slnx --verify-no-changes
 ```
 

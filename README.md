@@ -63,10 +63,10 @@ Open a folder or drop it onto SeaClear, then use the thumbnail ribbon or **Left 
 SeaClear is a **Windows desktop application** (tested on Windows 11), built with C# / WPF on .NET 10. Install the .NET 10 SDK with Windows desktop support, then run this from the repository folder:
 
 ```powershell
-.\build.ps1 -Video -Run
+.\build.ps1 -Setup -Run
 ```
 
-The first `-Video` run downloads portable FFmpeg tools for video support. For photo-only use, or once the video tools are available:
+The first `-Setup` run downloads portable FFmpeg tools for video support. For photo-only use, or once the video tools are available:
 
 ```powershell
 .\build.ps1 -Run

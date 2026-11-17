@@ -8,7 +8,7 @@ Builds optimized Release binaries for Windows x64 or ARM64, with optional tests 
 .EXAMPLE
 .\build.ps1 -Test -Run
 .EXAMPLE
-.\build.ps1 -Video -Run
+.\build.ps1 -Setup -Run
 #>
 [CmdletBinding()]
 param(
@@ -16,7 +16,7 @@ param(
     [string]$Architecture = 'Auto',
     [switch]$Test,
     [switch]$Run,
-    [switch]$Video
+    [switch]$Setup
 )
 
 Set-StrictMode -Version Latest
@@ -46,7 +46,7 @@ if (-not (Get-Command dotnet -CommandType Application -ErrorAction SilentlyConti
 }
 
 $project = Join-Path $PSScriptRoot 'tests\DiveClear.Tests\DiveClear.Tests.csproj'
-if ($Video) {
+if ($Setup) {
     & (Join-Path $PSScriptRoot 'setup-video.ps1')
 }
 foreach ($target in $architectures) {

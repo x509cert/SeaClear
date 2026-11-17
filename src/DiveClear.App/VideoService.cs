@@ -78,7 +78,7 @@ public static partial class VideoService
             if (File.Exists(candidate))
                 return candidate;
         }
-        throw new FileNotFoundException("Video tools are not installed. Run .\\build.ps1 -Video, then reopen SeaClear.");
+        throw new FileNotFoundException("Video tools are not installed. Run .\\build.ps1 -Setup, then reopen SeaClear.");
     }
 
     public static Task<VideoInfo> ProbeAsync(string path, CancellationToken token = default)
