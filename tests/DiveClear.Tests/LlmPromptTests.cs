@@ -533,9 +533,14 @@ internal static partial class Program
                     && promptWindow.PromptTextLabel.Text == "AI Prompt"
                     && promptWindow.RestorationOutlookText.TranslatePoint(new Point(), promptWindow).X
                         > promptWindow.CompositePreview.TranslatePoint(new Point(), promptWindow).X
+                    && promptWindow.CompositePreview.TranslatePoint(new Point(), promptWindow).Y
+                        <= promptWindow.RestorationOutlookLabel.TranslatePoint(new Point(), promptWindow).Y + 10
                     && promptWindow.RestorationOutlookText.TranslatePoint(new Point(0, promptWindow.RestorationOutlookText.ActualHeight), promptWindow).Y
                         < promptWindow.PromptTextLabel.TranslatePoint(new Point(), promptWindow).Y
                     && promptWindow.PromptTextLabel.TranslatePoint(new Point(0, promptWindow.PromptTextLabel.ActualHeight), promptWindow).Y
+                        <= promptWindow.PromptAdvice.TranslatePoint(new Point(), promptWindow).Y
+                    && promptWindow.PromptAdvice.IsVisible && promptWindow.PromptAdvice.Text.StartsWith("Paste into Claude", StringComparison.Ordinal)
+                    && promptWindow.PromptAdvice.TranslatePoint(new Point(0, promptWindow.PromptAdvice.ActualHeight), promptWindow).Y
                         <= promptWindow.PromptText.TranslatePoint(new Point(), promptWindow).Y,
                     "The outlook and labeled full prompt were not arranged separately on the right.");
                 foreach (var (verdict, likelihood, expected, color) in new[]

@@ -17,7 +17,6 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,12">
             <TextBlock x:Name="PromptTitle" Text="AI prompt" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -32,7 +31,7 @@
                 <ColumnDefinition Width="3*" MinWidth="260"/>
             </Grid.ColumnDefinitions>
             <Border Background="#0C171F" BorderBrush="#293C48" BorderThickness="1" Margin="0,0,12,0">
-                <Image x:Name="CompositePreview" Stretch="Uniform" Margin="6" RenderOptions.BitmapScalingMode="HighQuality"
+                <Image x:Name="CompositePreview" Stretch="Uniform" VerticalAlignment="Top" Margin="6" RenderOptions.BitmapScalingMode="HighQuality"
                        AutomationProperties.Name="Images A and B as copied" AutomationProperties.AutomationId="LlmPromptImages"/>
             </Border>
             <Grid Grid.Column="1">
@@ -48,7 +47,12 @@
                          BorderBrush="{Binding ElementName=RestorationOutlookLabel, Path=Foreground}" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                          AutomationProperties.LabeledBy="{Binding ElementName=RestorationOutlookLabel}"
                          AutomationProperties.Name="Restoration outlook" AutomationProperties.AutomationId="LlmPromptRestorationOutlook"/>
-                <TextBlock x:Name="PromptTextLabel" Grid.Row="2" Text="AI Prompt" FontSize="14" FontWeight="SemiBold" Margin="0,12,0,6"/>
+                <StackPanel Grid.Row="2" Margin="0,12,0,6">
+                    <TextBlock x:Name="PromptTextLabel" Text="AI Prompt" FontSize="14" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="PromptAdvice" Margin="0,4,0,0" TextWrapping="Wrap"
+                               Text="Paste into Claude (Opus or Sonnet), ChatGPT, Copilot, or xAI Grok for correction advice. If the images don't appear, click Copy text and paste, then click Copy images A + B and paste again."
+                               AutomationProperties.AutomationId="LlmPromptAdvice"/>
+                </StackPanel>
                 <TextBox x:Name="PromptText" Grid.Row="3" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
                          TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Background="#14212A" Foreground="#E8F0F4"
                          BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
@@ -56,9 +60,7 @@
                          AutomationProperties.Name="AI prompt text" AutomationProperties.AutomationId="LlmPromptText"/>
             </Grid>
         </Grid>
-        <TextBlock Grid.Row="2" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="12"
-                   Text="After copying data, paste the prompt into your AI tool of choice. If you do not see the text and image, you might need to copy the text and then the image."/>
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button x:Name="CopyAllButton" Content="Copy all" Click="CopyAll_Click" Margin="0,0,8,0"
                     ToolTip="Copy the text, the formatted prompt with images A and B, and the combined picture"
                     AutomationProperties.AutomationId="LlmPromptCopyAll"/>
