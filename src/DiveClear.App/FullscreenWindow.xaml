@@ -42,49 +42,8 @@
                     <Slider x:Name="FullscreenTimeline" Minimum="0" Maximum="{Binding VideoSourceMaximum}"
                             Value="{Binding VideoPosition, Mode=TwoWay}" SmallChange="{Binding VideoFrameStep}" LargeChange="1"
                             IsMoveToPointEnabled="True" Height="32" Focusable="False" IsEnabled="{Binding CanScrub}"
-                            AutomationProperties.Name="Video position" AutomationProperties.AutomationId="FullscreenTimeline">
-                        <Slider.Template>
-                            <ControlTemplate TargetType="Slider">
-                                <Grid Background="Transparent">
-                                    <Border Height="4" Background="#4DDCC3" CornerRadius="2" Margin="5,0"/>
-                                    <Track x:Name="PART_Track">
-                                        <Track.DecreaseRepeatButton>
-                                            <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
-                                                <RepeatButton.Template>
-                                                    <ControlTemplate TargetType="RepeatButton">
-                                                        <Border Background="Transparent"/>
-                                                    </ControlTemplate>
-                                                </RepeatButton.Template>
-                                            </RepeatButton>
-                                        </Track.DecreaseRepeatButton>
-                                        <Track.Thumb>
-                                            <Thumb Width="14" Height="14">
-                                                <Thumb.Template>
-                                                    <ControlTemplate TargetType="Thumb">
-                                                        <Ellipse Fill="#DBFFF8" Stroke="#4DDCC3" StrokeThickness="2"/>
-                                                    </ControlTemplate>
-                                                </Thumb.Template>
-                                            </Thumb>
-                                        </Track.Thumb>
-                                        <Track.IncreaseRepeatButton>
-                                            <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
-                                                <RepeatButton.Template>
-                                                    <ControlTemplate TargetType="RepeatButton">
-                                                        <Border Background="Transparent"/>
-                                                    </ControlTemplate>
-                                                </RepeatButton.Template>
-                                            </RepeatButton>
-                                        </Track.IncreaseRepeatButton>
-                                    </Track>
-                                </Grid>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsEnabled" Value="False">
-                                        <Setter Property="Opacity" Value="0.35"/>
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Slider.Template>
-                    </Slider>
+                            Template="{StaticResource MediaTimelineTemplate}"
+                            AutomationProperties.Name="Video position" AutomationProperties.AutomationId="FullscreenTimeline"/>
                 </StackPanel>
             </Border>
             <Border Grid.Row="1" Background="#B314212A" CornerRadius="6" Padding="12,8"

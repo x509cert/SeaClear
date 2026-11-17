@@ -149,6 +149,27 @@
                                 ToolTip="Hide the file ribbon" AutomationProperties.Name="Hide file ribbon"
                                 AutomationProperties.AutomationId="ToggleMediaRibbon"/>
                     </StackPanel>
+                    <Button x:Name="FileActivityButton" Click="FileActivity_Click" MinWidth="96" Margin="0,0,8,0"
+                        ToolTip="Files saved, moved, or recycled this session: view, reload, or recycle them (Ctrl+Shift+A)"
+                        AutomationProperties.Name="File activity" AutomationProperties.AutomationId="FileActivity">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Activity" VerticalAlignment="Center"/>
+                            <Border x:Name="FileActivityBadge" Background="#4DDCC3" CornerRadius="8" MinWidth="16" Height="16"
+                                    Padding="4,0" Margin="7,0,0,0" VerticalAlignment="Center">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ActivityLog.IsEmpty}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding ActivityLog.Count}" Foreground="#0C171F" FontSize="10" FontWeight="Bold"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="LlmPromptButton" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
                         IsEnabled="{Binding CanToggleLlmPrompt}" MinWidth="96" Margin="0,0,8,0"
                         ToolTip="Copy a color-correction prompt for AI: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
@@ -274,7 +295,7 @@
                                     Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}"
                                     ToolTip="Open this file's folder in File Explorer"
                                     AutomationProperties.Name="Open file location" AutomationProperties.AutomationId="OpenFileLocation">
-                                <Path Width="22" Height="18" Stretch="Uniform" Fill="#F6C761" Stroke="#C99A35" StrokeThickness="1" StrokeLineJoin="Round"
+                                <Path Width="22" Height="18" Stretch="Uniform" Stroke="#E8F0F4" StrokeThickness="2" StrokeLineJoin="Round"
                                       Data="M 1,4 L 1,17 19,17 19,6 9,6 7,3 2,3 Z"/>
                             </Button>
                         </Grid>

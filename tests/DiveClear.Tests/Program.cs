@@ -85,6 +85,11 @@ internal static partial class Program
                     await RunPresentationTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--file-activity-only"))
+                {
+                    await RunFileActivityTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--media-layout-only"))
                 {
                     await RunMediaLayoutTests();
@@ -220,6 +225,7 @@ internal static partial class Program
                 await RunVideoTrimTests();
                 await RunFullscreenResolutionTests();
                 await RunMediaLayoutTests();
+                await RunFileActivityTests();
                 await RunPlaybackStallTests();
                 await RunPresentationTests();
                 await RunFullscreenPhotoTests();

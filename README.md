@@ -50,6 +50,8 @@ Open a folder or drop it onto SeaClear, then use the thumbnail ribbon or **Left 
 
 - **Save, sort, and move on.** Save edited versions into `color_corrected`, optionally archive unchanged sources into `original`, or move already-good files into `color_correction_not_needed`. Versioned output names avoid replacing earlier edits, and unwanted originals go to the Recycle Bin.
 
+- **Session file activity.** **Activity** lists every file saved, moved, or recycled since SeaClear started, newest first, with a thumbnail. View any of them in a small window, reload one for further editing, recycle it, or show it in File Explorer.
+
 - **Fullscreen review.** Inspect photos or play video against a distraction-free black background, with original/edited switching. Fullscreen photos support Left/Right navigation and Delete-to-Recycle-Bin, with protection against deleting multiple files by holding the key.
 
 - **Photo and video export choices.** Export full-resolution JPEG or PNG photos and videos in H.264, HEVC, or lossless RGB, with source-size and smaller video presets. Video exports retain matching audio, can fade in and out from black and silence, and offer verification options; available hardware acceleration can help with processing and encoding.

@@ -130,6 +130,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool CanNext => CanOpen && selectedMediaIndex < MediaItems.Count - 1;
     public string Metadata => metadata;
     public string? SourcePath => sourcePath;
+    public FileActivityLog ActivityLog { get; } = new();
     public string WorkingFolder => sourcePath is null ? folderPath ?? "" : Path.GetDirectoryName(sourcePath) ?? "";
     public bool UseDirectXExport { get => useDirectXExport; set { if (CanOpen) { useDirectXExport = value; Notify(); } } }
     public bool UseHardwareEncoding { get => useHardwareEncoding; set { if (CanOpen) { useHardwareEncoding = value; Notify(); } } }
@@ -803,6 +804,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var sourceVideo = video;
         int rotation = rotationDegrees;
         var exportOptions = CreateVideoExportOptions();
+        var thumbnail = FileActivityLog.Snapshot(EditedPreview, rotation);
         var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
         IsBusy = true;
@@ -834,6 +836,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             cancellation.Token.ThrowIfCancellationRequested();
             if (versioned)
                 destination = ExportFileNames.Publish(renderDestination, destination, resolution);
+            ActivityLog.Record(FileActivityKind.SavedEdit, destination, source, thumbnail);
             Status = $"{SavedFileStatus(destination)} Original unchanged.{VerificationNotice}";
             return new SavedExport(source, destination);
         }
@@ -1020,6 +1023,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             await playbackTask;
             await ThumbnailsLoaded;
             cancellation.Token.ThrowIfCancellationRequested();
+            var editedThumbnail = FileActivityLog.Snapshot(EditedPreview, rotation);
+            EnsureOriginalPreview();
+            var originalThumbnail = FileActivityLog.Snapshot(originalBitmap, rotation);
             if (action == ReviewAction.KeepCorrected && existingExport is null)
             {
                 string directory = Path.Combine(Path.GetDirectoryName(source)!, "color_corrected");
@@ -1040,6 +1046,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     }
                     cancellation.Token.ThrowIfCancellationRequested();
                     savedPath = MoveToDirectory(temporary, directory, Path.GetFileNameWithoutExtension(source) + extension);
+                    ActivityLog.Record(FileActivityKind.SavedEdit, savedPath, source, editedThumbnail);
                 }
                 finally
                 {
@@ -1049,12 +1056,17 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             }
             cancellation.Token.ThrowIfCancellationRequested();
             if (action == ReviewAction.Delete)
+            {
                 await recycleFile(source);
+                ActivityLog.Record(FileActivityKind.Recycled, source, thumbnail: originalThumbnail);
+            }
             else
             {
                 string directory = Path.Combine(Path.GetDirectoryName(source)!,
                     action == ReviewAction.KeepCorrected ? "original" : "color_correction_not_needed");
                 movedPath = MoveToDirectory(source, directory, Path.GetFileName(source));
+                ActivityLog.Record(action == ReviewAction.KeepCorrected ? FileActivityKind.ArchivedOriginal : FileActivityKind.KeptUnchanged,
+                    movedPath, source, originalThumbnail);
             }
             completed = true;
             selectedMediaIndex = -1;
@@ -1098,6 +1110,77 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             ThumbnailsLoaded = LoadThumbnailsAsync(MediaItems.Where(item => item.Thumbnail is null).ToArray());
         }
         Status = result;
+    }
+
+    // Reopens a file from the activity log; the folder ribbon stays as it is.
+    internal async Task<bool> OpenActivityFileAsync(FileActivity entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (!CanOpen || disposed)
+            return false;
+        entry.Refresh();
+        if (!entry.IsAvailable)
+        {
+            Status = $"Cannot reopen {entry.FileName}: {entry.StateLabel.ToLowerInvariant()}.";
+            return false;
+        }
+        if (string.Equals(sourcePath, entry.Path, StringComparison.OrdinalIgnoreCase))
+            return true;
+        int index = MediaItems.ToList().FindIndex(item => string.Equals(item.Path, entry.Path, StringComparison.OrdinalIgnoreCase));
+        if (index >= 0)
+        {
+            await SelectMediaAsync(index);
+            return selectedMediaIndex == index;
+        }
+        if (!await LoadMediaAsync(entry.Path))
+            return false;
+        selectedMediaIndex = -1;
+        NotifyFolder();
+        return true;
+    }
+
+    internal async Task<bool> RecycleActivityFileAsync(FileActivity entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (!CanOpen || disposed)
+            return false;
+        entry.Refresh();
+        if (!entry.IsAvailable)
+            return false;
+        string path = entry.Path;
+        if (string.Equals(sourcePath, path, StringComparison.OrdinalIgnoreCase))
+        {
+            await ReviewAsync(ReviewAction.Delete);
+            entry.Refresh();
+            return !File.Exists(path);
+        }
+        IsBusy = true;
+        Status = $"Moving {entry.FileName} to the Recycle Bin...";
+        try
+        {
+            await ThumbnailsLoaded;
+            await recycleFile(path);
+        }
+        catch (Exception ex) when (IsPhotoError(ex))
+        {
+            Status = $"Could not move {entry.FileName} to the Recycle Bin: {ex.Message}";
+            return false;
+        }
+        finally { IsBusy = false; }
+        ActivityLog.Record(FileActivityKind.Recycled, path, thumbnail: entry.Thumbnail);
+        if (folderItems.RemoveAll(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase)) > 0)
+            RefreshMediaItems();
+        Status = $"{entry.FileName} moved to the Recycle Bin.";
+        return true;
+    }
+
+    // Stops playback and pending seeks so no decoder still reads the file.
+    internal Task StopPlaybackAsync()
+    {
+        PausePlayback();
+        CancelPreview();
+        CancelSeek();
+        return playbackTask;
     }
 
     private static string MoveToDirectory(string source, string directory, string fileName)

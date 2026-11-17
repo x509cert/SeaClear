@@ -135,6 +135,18 @@ Delete and Keep original also remove the item and advance after success. Reviewe
 
 Review shortcuts work outside text fields, dropdowns, sliders, and checkboxes. Holding a shortcut does not repeatedly act on subsequent items. Review controls are disabled during saving/moving/recycling; **Cancel export** cancels an edited save.
 
+### File activity
+
+**Activity**, at the top right of the header (or **Ctrl+Shift+A**), opens a list of every file SeaClear wrote this session: exports and saved edits, originals archived to `original`, files kept as is in `color_correction_not_needed`, and files sent to the Recycle Bin. A badge on the button shows the count. Entries are newest first, with a thumbnail taken from the editor preview, a colored kind, the time, the folder, and whether the file is still on disk, in the Recycle Bin, or moved or missing. The list is kept in memory only and is empty when SeaClear starts again.
+
+Each entry offers:
+
+- **View** opens the file in a small, separate viewer. It shows the file as stored, without the automatic correction, and plays videos with a timeline and transport controls. Esc closes it. It does not change the current edit.
+- **Reload to edit** opens the file in the editor. The folder ribbon stays as it is; if the file is in the current folder it is selected there.
+- **Recycle** sends the file to the Recycle Bin and logs that too. Recycling the file that is open in the editor works like **Delete**.
+- The folder icon shows the file in File Explorer.
+
+The actions are disabled for files that are no longer on disk. Reload and Recycle are also disabled while the editor is busy. A viewer showing a file closes before that file is reloaded or recycled.
 ## Video workflow
 
 Purple diamond markers on the video timeline show correction keyframes at their original source times. They follow resizing and keyframe edits; markers outside the retained clip are dimmed rather than removed. Markers do not block scrubbing or the timeline cut menu. Use the keyframe dropdown to jump to one.

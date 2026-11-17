@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     public static RoutedUICommand RestoreCorrectionCommand { get; } = new("Restore loaded correction", nameof(RestoreCorrectionCommand),
         typeof(MainWindow), new InputGestureCollection { new KeyGesture(Key.Z, ModifierKeys.Control) });
     private DiagnosticsWindow? diagnosticsWindow;
+    internal FileActivityWindow? ActivityWindow { get; private set; }
     private LlmPromptWindow? promptWindow;
     private FullscreenWindow? fullscreenWindow;
     private Window? adjustmentsWindow;
@@ -306,6 +307,20 @@ public partial class MainWindow : Window
         diagnosticsWindow.Closed += (_, _) => diagnosticsWindow = null;
         diagnosticsWindow.Show();
     }
+
+    internal void ToggleFileActivity()
+    {
+        if (ActivityWindow is not null)
+        {
+            ActivityWindow.Close();
+            return;
+        }
+        ActivityWindow = new FileActivityWindow(Editor, info => StartExternalProcess(info)) { Owner = this };
+        ActivityWindow.Closed += (_, _) => ActivityWindow = null;
+        ActivityWindow.Show();
+    }
+
+    private void FileActivity_Click(object sender, RoutedEventArgs e) => ToggleFileActivity();
 
     private void ToggleFullscreen()
     {
@@ -982,6 +997,12 @@ public partial class MainWindow : Window
         else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.S)
         {
             Export_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.A)
+        {
+            if (!e.IsRepeat)
+                ToggleFileActivity();
             e.Handled = true;
         }
         else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.L)
