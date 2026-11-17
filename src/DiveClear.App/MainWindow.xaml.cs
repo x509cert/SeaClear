@@ -481,7 +481,7 @@ public partial class MainWindow : Window
             return;
         var dialog = new ExportNameWindow(destination, SaveEditedButton,
             Editor.IsVideo ? Editor.ExportFormat : null, Editor.IsVideo ? RememberedVideoVerification : null,
-            Editor.ExportResolution, Editor.SourceVideo) { Owner = this };
+            Editor.ExportResolution, Editor.SourceVideo, Editor.ExportFade) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
         if (dialog.VideoOptions is { } options)
@@ -496,7 +496,7 @@ public partial class MainWindow : Window
         if (!force && !Editor.IsVideo)
             return true;
         var dialog = new VideoVerificationWindow(RememberedVideoVerification, Editor.ExportFormat, Editor.ExportResolution,
-            Editor.SourceVideo) { Owner = this };
+            Editor.SourceVideo, Editor.ExportFade) { Owner = this };
         if (dialog.ShowDialog() != true)
             return false;
         ApplyVideoExportOptions(dialog.Options);
@@ -511,6 +511,7 @@ public partial class MainWindow : Window
         Editor.ExportFormat = options.SelectedFormat;
         Editor.VerificationMode = options.SelectedMode;
         Editor.ExportResolution = options.SelectedResolution;
+        Editor.ExportFade = options.SelectedFade;
         verificationConfigured = true;
         try { VideoVerificationPreferences.Save(VerificationSettingsPath, options.SelectedMode); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -620,14 +621,6 @@ public partial class MainWindow : Window
         Editor.Comparison = ComparisonMode.Vertical;
     }
     private void ToggleOriginal_Click(object sender, RoutedEventArgs e) => Editor.ToggleOriginal();
-    private void VideoStart_Click(object sender, RoutedEventArgs e) => Editor.VideoPosition = Editor.VideoMinimum;
-    private void VideoPlayback_Click(object sender, RoutedEventArgs e) => Editor.TogglePlayback();
-    private void VideoSkip_Click(object sender, RoutedEventArgs e)
-    {
-        if (Editor.CanScrub && sender is Button { Tag: string seconds })
-            Editor.VideoPosition = Math.Clamp(Editor.VideoPosition + double.Parse(seconds, System.Globalization.CultureInfo.InvariantCulture),
-                Editor.VideoMinimum, Editor.VideoMaximum);
-    }
     private void Editor_TimelineChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.IsPickingNeutral))
@@ -779,6 +772,34 @@ public partial class MainWindow : Window
     private void CutVideoLeft_Click(object sender, RoutedEventArgs e) => Editor.CutVideoAt(videoCutPosition, cutLeft: true);
     private void CutVideoRight_Click(object sender, RoutedEventArgs e) => Editor.CutVideoAt(videoCutPosition, cutLeft: false);
     private void RestoreVideoCuts_Click(object sender, RoutedEventArgs e) => Editor.RestoreVideoCuts();
+
+    internal Action<System.Diagnostics.ProcessStartInfo> StartExternalProcess { get; set; }
+        = info => System.Diagnostics.Process.Start(info)?.Dispose();
+
+    internal static System.Diagnostics.ProcessStartInfo CreateFileLocationStartInfo(string? file, string folder)
+    {
+        var info = new System.Diagnostics.ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+        if (!string.IsNullOrEmpty(file) && File.Exists(file))
+            info.Arguments = $"/select,\"{Path.GetFullPath(file)}\"";
+        else
+            info.Arguments = $"\"{Path.GetFullPath(folder)}\"";
+        return info;
+    }
+
+    private void OpenFileLocation_Click(object sender, RoutedEventArgs e)
+    {
+        string folder = Editor.WorkingFolder;
+        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+        {
+            MessageBox.Show(this, "The file's folder no longer exists.", "SeaClear", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        try { StartExternalProcess(CreateFileLocationStartInfo(Editor.SourcePath, folder)); }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            MessageBox.Show(this, $"Could not open File Explorer: {error.Message}", "SeaClear", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
     private void RotateLeft_Click(object sender, RoutedEventArgs e) => Editor.RotateLeft();
     private void RotateRight_Click(object sender, RoutedEventArgs e) => Editor.RotateRight();
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();

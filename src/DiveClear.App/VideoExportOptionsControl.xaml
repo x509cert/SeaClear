@@ -31,6 +31,27 @@
             </StackPanel>
         </Grid>
         <TextBlock x:Name="FormatDescription" TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,6,0,12"/>
+        <TextBlock Text="Fades" Foreground="White" FontWeight="SemiBold" Margin="0,0,0,8"/>
+        <WrapPanel>
+            <CheckBox x:Name="FadeInChoice" Content="Fade in" Foreground="White" FontWeight="Bold" VerticalAlignment="Center"
+                      AutomationProperties.AutomationId="FadeInChoice"
+                      ToolTip="Fade the video in from black and the audio in from silence at the start of the export."/>
+            <TextBox x:Name="FadeInSeconds" Width="52" Margin="8,0,4,0" Padding="3,1" VerticalAlignment="Center"
+                     IsEnabled="{Binding IsChecked, ElementName=FadeInChoice}"
+                     AutomationProperties.Name="Fade-in duration in seconds" AutomationProperties.AutomationId="FadeInSeconds"/>
+            <TextBlock Text="s" Foreground="#B7C8D2" VerticalAlignment="Center" Margin="0,0,24,0"/>
+            <CheckBox x:Name="FadeOutChoice" Content="Fade out" Foreground="White" FontWeight="Bold" VerticalAlignment="Center"
+                      AutomationProperties.AutomationId="FadeOutChoice"
+                      ToolTip="Fade the video out to black and the audio out to silence at the end of the export."/>
+            <TextBox x:Name="FadeOutSeconds" Width="52" Margin="8,0,4,0" Padding="3,1" VerticalAlignment="Center"
+                     IsEnabled="{Binding IsChecked, ElementName=FadeOutChoice}"
+                     AutomationProperties.Name="Fade-out duration in seconds" AutomationProperties.AutomationId="FadeOutSeconds"/>
+            <TextBlock Text="s" Foreground="#B7C8D2" VerticalAlignment="Center"/>
+        </WrapPanel>
+        <TextBlock x:Name="FadeError" TextWrapping="Wrap" Foreground="#FFB5A7" Margin="0,6,0,0" Visibility="Collapsed"
+                   AutomationProperties.AutomationId="FadeError"/>
+        <TextBlock Text="Fades the picture from or to black and the sound from or to silence. Durations are in seconds (up to 10)."
+                   TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,6,0,12"/>
         <TextBlock Text="Verification" Foreground="White" FontWeight="SemiBold" Margin="0,0,0,8"/>
         <RadioButton x:Name="MetadataChoice" Content="Metadata only - no decode checks (default for lossy)" GroupName="Verification"
                      Foreground="White" FontWeight="Bold" IsEnabled="{Binding IsChecked, ElementName=CompressVideo}" Margin="0,0,0,8"

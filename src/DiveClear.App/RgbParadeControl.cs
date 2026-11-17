@@ -20,9 +20,19 @@ public sealed class RgbParadeControl : FrameworkElement
         nameof(FrameVersion), typeof(long), typeof(RgbParadeControl), new PropertyMetadata(0L, RequestChanged));
     public static readonly DependencyProperty ProtectHighlightsProperty = DependencyProperty.Register(
         nameof(ProtectHighlights), typeof(bool), typeof(RgbParadeControl), new PropertyMetadata(false, RequestChanged));
+    public static readonly DependencyProperty GhostSourceProperty = DependencyProperty.Register(
+        nameof(GhostSource), typeof(BitmapSource), typeof(RgbParadeControl), new PropertyMetadata(null, GhostChanged));
 
     private static readonly Brush LabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(158, 178, 190)));
     private static readonly Pen GridPen = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(65, 158, 178, 190)), 0.5));
+    private static readonly Pen[] GhostPens =
+    [
+        Freeze(new Pen(new SolidColorBrush(Color.FromArgb(205, 255, 184, 190)), 1.25) { LineJoin = PenLineJoin.Round }),
+        Freeze(new Pen(new SolidColorBrush(Color.FromArgb(205, 184, 245, 204)), 1.25) { LineJoin = PenLineJoin.Round }),
+        Freeze(new Pen(new SolidColorBrush(Color.FromArgb(205, 190, 212, 255)), 1.25) { LineJoin = PenLineJoin.Round })
+    ];
+    // Ignore the darkest and brightest 0.5% of a column so stray pixels do not stretch the ghost outline.
+    private const double GhostTrimFraction = 0.005;
     private static readonly Typeface LabelFont = new("Segoe UI");
     private static readonly Typeface WarningFont = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     private static readonly DependencyProperty[] ClippingOpacityProperties = new[] { "Red", "Green", "Blue" }
@@ -43,6 +53,12 @@ public sealed class RgbParadeControl : FrameworkElement
     private byte[] raster = [];
     private int[]? calculationBins;
     private int[]? displayedBins;
+    private byte[] ghostPixels = [];
+    private int[]? ghostBins;
+    // Per channel and column: low then high level of the ghost's populated range, or -1 for an empty column.
+    private short[]? ghostEnvelope;
+    private short[]? displayedGhostEnvelope;
+    private short[]? traceEnvelope;
     private readonly Dictionary<string, FormattedText> labels = new();
     private double labelDpi;
     private Rect warningInkBounds;
@@ -52,6 +68,9 @@ public sealed class RgbParadeControl : FrameworkElement
     private int generation;
     internal RgbParade? Parade { get; private set; }
     internal BitmapSource? RenderedSource { get; private set; }
+    internal BitmapSource? RenderedGhostSource { get; private set; }
+    // False when the ghost's outline would only retrace the parade, such as with neutral corrections.
+    internal bool GhostDrawn { get; private set; }
     internal long RenderedVersion { get; private set; }
     internal string? LastError { get; private set; }
     internal bool IsUpdating => updating;
@@ -95,6 +114,24 @@ public sealed class RgbParadeControl : FrameworkElement
         set => SetValue(ProtectHighlightsProperty, value);
     }
 
+    /// <summary>Another frame, such as the original in side-by-side comparison, outlined over the parade.</summary>
+    public BitmapSource? GhostSource
+    {
+        get => (BitmapSource?)GetValue(GhostSourceProperty);
+        set => SetValue(GhostSourceProperty, value);
+    }
+
+    /// <summary>The outlined level range of a ghost column, or null without a ghost or samples there.</summary>
+    internal (int Low, int High)? GhostRange(int channel, int column)
+    {
+        if ((uint)channel >= 3 || (uint)column >= RgbParade.Columns)
+            throw new ArgumentOutOfRangeException(nameof(channel));
+        if (displayedGhostEnvelope is not { } envelope)
+            return null;
+        int index = (channel * RgbParade.Columns + column) * 2;
+        return envelope[index] < 0 ? null : (envelope[index], envelope[index + 1]);
+    }
+
     public RgbParadeControl()
     {
         clippingTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(50) };
@@ -122,12 +159,28 @@ public sealed class RgbParadeControl : FrameworkElement
         control.Request();
     }
 
+    private static void GhostChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
+    {
+        var control = (RgbParadeControl)sender;
+        if (args.NewValue is null)
+        {
+            control.displayedGhostEnvelope = null;
+            control.RenderedGhostSource = null;
+            control.GhostDrawn = false;
+            control.InvalidateVisual();
+        }
+        control.Request();
+    }
+
     private void Clear()
     {
         generation++;
         pending = false;
         trace = null;
         Parade = null;
+        displayedGhostEnvelope = null;
+        RenderedGhostSource = null;
+        GhostDrawn = false;
         RenderedSource = null;
         RenderedVersion = -1;
         ResetClippingWarnings();
@@ -167,11 +220,46 @@ public sealed class RgbParadeControl : FrameworkElement
                 calculationBins ??= new int[3 * RgbParade.Columns * 256];
                 // Snapshot on the UI thread; the worker never touches a live WriteableBitmap.
                 input.CopyPixels(pixels, width * 4, 0);
-                var result = await Task.Run(() => Calculate(pixels, width, height, calculationBins, raster, rotation));
+                BitmapSource? ghost = GhostSource is { } candidate && !ReferenceEquals(candidate, source) ? candidate : null;
+                int ghostWidth = 0, ghostHeight = 0;
+                if (ghost is not null)
+                {
+                    BitmapSource ghostInput = ghost.Format == PixelFormats.Bgra32
+                        ? ghost : new FormatConvertedBitmap(ghost, PixelFormats.Bgra32, null, 0);
+                    ghostWidth = ghostInput.PixelWidth;
+                    ghostHeight = ghostInput.PixelHeight;
+                    int ghostLength = checked(ghostWidth * ghostHeight * 4);
+                    if (ghostPixels.Length != ghostLength)
+                        ghostPixels = GC.AllocateUninitializedArray<byte>(ghostLength);
+                    ghostInput.CopyPixels(ghostPixels, ghostWidth * 4, 0);
+                    ghostBins ??= new int[3 * RgbParade.Columns * 256];
+                    ghostEnvelope ??= new short[3 * RgbParade.Columns * 2];
+                    traceEnvelope ??= new short[3 * RgbParade.Columns * 2];
+                }
+                int[] bins = calculationBins;
+                byte[] ghostBuffer = ghostPixels;
+                int[]? ghostCounts = ghostBins;
+                short[]? envelope = ghost is null ? null : ghostEnvelope;
+                short[]? traced = traceEnvelope;
+                var (result, ghostDiffers) = await Task.Run(() =>
+                {
+                    var parade = Calculate(pixels, width, height, bins, raster, rotation);
+                    if (envelope is null)
+                        return (parade, false);
+                    CalculateEnvelope(RgbParade.CalculateInto(ghostBuffer, ghostWidth, ghostHeight, ghostCounts!, rotation), envelope);
+                    CalculateEnvelope(parade, traced!);
+                    return (parade, !envelope.AsSpan().SequenceEqual(traced));
+                });
                 if (version != generation || !IsVisible)
                     continue;
                 Parade = result;
                 (displayedBins, calculationBins) = (calculationBins, displayedBins);
+                if (envelope is not null)
+                    (displayedGhostEnvelope, ghostEnvelope) = (envelope, displayedGhostEnvelope);
+                else
+                    displayedGhostEnvelope = null;
+                RenderedGhostSource = ghost;
+                GhostDrawn = ghostDiffers;
                 const int rasterWidth = RgbParade.Columns * 3;
                 trace ??= new WriteableBitmap(rasterWidth, 256, 96, 96, PixelFormats.Bgra32, null);
                 trace.WritePixels(new Int32Rect(0, 0, rasterWidth, 256), raster, rasterWidth * 4, 0);
@@ -225,6 +313,76 @@ public sealed class RgbParadeControl : FrameworkElement
     }
 
     internal const int RasterWidth = RgbParade.Columns * 3;
+
+    /// <summary>Finds each column's trimmed low and high levels, the outline drawn for a ghost parade.</summary>
+    internal static void CalculateEnvelope(RgbParade parade, short[] envelope)
+    {
+        for (int channel = 0; channel < 3; channel++)
+            for (int column = 0; column < RgbParade.Columns; column++)
+            {
+                long total = 0;
+                for (int level = 0; level < 256; level++)
+                    total += parade[channel, column, level];
+                int index = (channel * RgbParade.Columns + column) * 2;
+                if (total == 0)
+                {
+                    envelope[index] = envelope[index + 1] = -1;
+                    continue;
+                }
+                long trim = (long)(total * GhostTrimFraction);
+                int low = 0, high = 255;
+                for (long seen = 0; low < 255; low++)
+                    if ((seen += parade[channel, column, low]) > trim)
+                        break;
+                for (long seen = 0; high > 0; high--)
+                    if ((seen += parade[channel, column, high]) > trim)
+                        break;
+                envelope[index] = (short)low;
+                envelope[index + 1] = (short)Math.Max(low, high);
+            }
+    }
+
+    private void DrawGhost(DrawingContext context, Rect plot, short[] envelope)
+    {
+        double columnWidth = plot.Width / RasterWidth, levelHeight = plot.Height / 256;
+        double Top(int level) => plot.Top + (255 - level) * levelHeight;
+        double Bottom(int level) => plot.Top + (256 - level) * levelHeight;
+        for (int channel = 0; channel < 3; channel++)
+        {
+            var geometry = new StreamGeometry();
+            using (var figures = geometry.Open())
+            {
+                int column = 0;
+                while (column < RgbParade.Columns)
+                {
+                    int first = (channel * RgbParade.Columns + column) * 2;
+                    if (envelope[first] < 0)
+                    {
+                        column++;
+                        continue;
+                    }
+                    int start = column;
+                    while (column < RgbParade.Columns && envelope[(channel * RgbParade.Columns + column) * 2] >= 0)
+                        column++;
+                    // Trace the upper edge left to right, then the lower edge back, through column centers.
+                    double X(int c) => plot.Left + (channel * RgbParade.Columns + c + 0.5) * columnWidth;
+                    double left = plot.Left + (channel * RgbParade.Columns + start) * columnWidth;
+                    double right = plot.Left + (channel * RgbParade.Columns + column) * columnWidth;
+                    int Index(int c) => (channel * RgbParade.Columns + c) * 2;
+                    figures.BeginFigure(new Point(left, Top(envelope[Index(start) + 1])), false, true);
+                    for (int c = start; c < column; c++)
+                        figures.LineTo(new Point(X(c), Top(envelope[Index(c) + 1])), true, true);
+                    figures.LineTo(new Point(right, Top(envelope[Index(column - 1) + 1])), true, true);
+                    figures.LineTo(new Point(right, Bottom(envelope[Index(column - 1)])), true, true);
+                    for (int c = column - 1; c >= start; c--)
+                        figures.LineTo(new Point(X(c), Bottom(envelope[Index(c)])), true, true);
+                    figures.LineTo(new Point(left, Bottom(envelope[Index(start)])), true, true);
+                }
+            }
+            geometry.Freeze();
+            context.DrawGeometry(null, GhostPens[channel], geometry);
+        }
+    }
 
     internal double ClippingWarningOpacity(int channel) => (double)GetValue(ClippingOpacityProperties[channel]);
 
@@ -302,6 +460,12 @@ public sealed class RgbParadeControl : FrameworkElement
         var plot = new Rect(28, 8, ActualWidth - 29, ActualHeight - 28);
         if (trace is not null)
             context.DrawImage(trace, plot);
+        if (GhostDrawn && displayedGhostEnvelope is { } envelope)
+        {
+            context.PushClip(new RectangleGeometry(plot));
+            DrawGhost(context, plot, envelope);
+            context.Pop();
+        }
         for (int i = 0; i <= 4; i++)
         {
             double y = plot.Top + plot.Height * i / 4;

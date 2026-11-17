@@ -48,6 +48,8 @@ internal static class LlmPromptService
     /// <summary>Video statistics come from frames at these fractions of the retained range; image A is the middle one.</summary>
     internal static readonly IReadOnlyList<double> VideoSampleFractions = [0.1, 0.3, 0.5, 0.7, 0.9];
     internal const int MinimumParadeWidth = 960;
+    /// <summary>Image B's header strip above the plot: room for its title and, in the combined picture, the Image B tag.</summary>
+    internal const int ParadeTop = 52;
     private const int CompositeImageWidth = 1280, CompositeImageHeight = 960, Padding = 16, CaptionGap = 6, SectionGap = 16;
     private static readonly Typeface CaptionFont = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface LabelFont = new("Segoe UI");
@@ -55,6 +57,8 @@ internal static class LlmPromptService
     private static readonly Brush CaptionBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xE8, 0xF0, 0xF5)));
     private static readonly Brush LabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(158, 178, 190)));
     private static readonly Pen GridPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(110, 158, 178, 190))), 1));
+    private static readonly Brush BadgeBackground = Freeze(new SolidColorBrush(Color.FromArgb(215, 0x0C, 0x17, 0x1F)));
+    private static readonly Pen BadgePen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(0x4D, 0xDC, 0xC3))), 1.5));
     private static readonly Brush[] ChannelBrushes =
     [
         Freeze(new SolidColorBrush(Color.FromRgb(255, 110, 110))),
@@ -202,12 +206,12 @@ internal static class LlmPromptService
     /// </summary>
     internal static BitmapSource RenderParade(byte[] raster, int width)
     {
-        const int left = 44, top = 34, right = 12, bottom = 30;
+        const int left = 44, right = 12, bottom = 30;
         int height = (int)Math.Round(width * 0.375);
         var trace = BitmapSource.Create(RgbParadeControl.RasterWidth, 256, 96, 96, PixelFormats.Bgra32, null, raster,
             RgbParadeControl.RasterWidth * 4);
         trace.Freeze();
-        var plot = new Rect(left, top, width - left - right, height - top - bottom);
+        var plot = new Rect(left, ParadeTop, width - left - right, height - ParadeTop - bottom);
         var visual = new DrawingVisual();
         // Each parade column and level stays a sharp block instead of blurring into its neighbors.
         RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
@@ -216,7 +220,8 @@ internal static class LlmPromptService
             context.DrawRectangle(Brushes.Black, null, new Rect(0, 0, width, height));
             context.DrawImage(trace, plot);
             context.DrawRectangle(null, GridPen, new Rect(plot.Left - 0.5, plot.Top - 0.5, plot.Width + 1, plot.Height + 1));
-            context.DrawText(Text("RGB parade of image A", CaptionFont, 15, CaptionBrush), new Point(left, 8));
+            var title = Text("RGB parade of image A", CaptionFont, 15, CaptionBrush);
+            context.DrawText(title, new Point(left, (ParadeTop - title.Height) / 2));
             foreach (int level in new[] { 0, 64, 128, 191, 255 })
             {
                 double y = Math.Floor(plot.Top + (255.5 - level) / 256 * plot.Height) + 0.5;
@@ -237,7 +242,10 @@ internal static class LlmPromptService
         return Render(visual, width, height);
     }
 
-    /// <summary>Image A above image B, each under its caption, on one picture for apps that accept a single image.</summary>
+    /// <summary>
+    /// Image A above image B, each under its caption, on one picture for apps that accept a single image. Image A is tagged in
+    /// its top-right corner and image B in its header strip; the separately embedded images A and B are not tagged.
+    /// </summary>
     internal static BitmapSource RenderComposite(BitmapSource image, string imageCaption, BitmapSource parade, string paradeCaption)
     {
         var (imageWidth, imageHeight) = CompositeImageSize(image);
@@ -255,13 +263,29 @@ internal static class LlmPromptService
             int y = Padding;
             context.DrawText(first, new Point(Padding, y));
             y += firstHeight + CaptionGap;
-            context.DrawImage(image, new Rect(Padding + (content - imageWidth) / 2, y, imageWidth, imageHeight));
+            var imageRect = new Rect(Padding + (content - imageWidth) / 2, y, imageWidth, imageHeight);
+            context.DrawImage(image, imageRect);
+            double imageBadge = Math.Clamp(Math.Min(imageWidth, imageHeight) * 0.05, 9, 22);
+            DrawBadge(context, "Image A", imageBadge, imageRect.Right - imageBadge * 0.4, imageRect.Top + imageBadge * 0.4, centered: false);
             y += imageHeight + SectionGap;
             context.DrawText(second, new Point(Padding, y));
             y += secondHeight + CaptionGap;
-            context.DrawImage(parade, new Rect(Padding + (content - parade.PixelWidth) / 2, y, parade.PixelWidth, parade.PixelHeight));
+            var paradeRect = new Rect(Padding + (content - parade.PixelWidth) / 2, y, parade.PixelWidth, parade.PixelHeight);
+            context.DrawImage(parade, paradeRect);
+            // Centered in the parade's header strip, so it never covers a trace.
+            DrawBadge(context, "Image B", 22, paradeRect.Right - 12, paradeRect.Top + ParadeTop / 2.0, centered: true);
         }
         return Render(visual, width, height);
+    }
+
+    // A labeled tag ending at x = right, either starting at y = top or vertically centered on it.
+    private static void DrawBadge(DrawingContext context, string label, double size, double right, double top, bool centered)
+    {
+        var text = Text(label, CaptionFont, size, CaptionBrush);
+        double padX = size * 0.5, padY = size * 0.2, badgeHeight = text.Height + 2 * padY;
+        var badge = new Rect(right - text.Width - 2 * padX, centered ? top - badgeHeight / 2 : top, text.Width + 2 * padX, badgeHeight);
+        context.DrawRoundedRectangle(BadgeBackground, BadgePen, badge, size * 0.3, size * 0.3);
+        context.DrawText(text, new Point(badge.Left + padX, badge.Top + padY));
     }
 
     private static BitmapSource Render(Visual visual, int width, int height)

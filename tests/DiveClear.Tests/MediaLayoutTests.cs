@@ -15,6 +15,144 @@ internal static partial class Program
     private static async Task RunMediaLayoutTests()
     {
         await RunParadeClippingTests();
+        await TestAsync("Video info shows the container capture time in UTC, or says the date is unknown", async () =>
+        {
+            string tagged = Path.Combine(TemporaryDirectory, "dated-video.mp4");
+            string untagged = Path.Combine(TemporaryDirectory, "undated-video.mp4");
+            foreach (var (path, tags) in new[] { (tagged, new[] { "-metadata", "creation_time=2024-05-06T07:08:09Z" }), (untagged, []) })
+                await RunVideoToolAsync("ffmpeg",
+                    ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=32x24:rate=5:duration=1", .. tags,
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", path]);
+            using var editor = new EditorViewModel();
+            await editor.LoadAsync(tagged);
+            Check(editor.Metadata.Contains("00:00:01.000 | Taken 2024-05-06 07:08:09 UTC | MP4", StringComparison.Ordinal),
+                $"The video capture time was missing, not UTC, or misplaced: {editor.Metadata}");
+            await editor.LoadAsync(untagged);
+            Check(editor.Metadata.Contains("| Date unknown |", StringComparison.Ordinal) && !editor.Metadata.Contains("Taken", StringComparison.Ordinal),
+                $"A video without a capture time did not say the date is unknown: {editor.Metadata}");
+        });
+        await TestAsync("Side-by-side comparison outlines the original's RGB parade over the corrected parade", async () =>
+        {
+            byte[] column = new byte[1000 * 4];
+            for (int i = 0; i < 1000; i++)
+                (column[i * 4], column[i * 4 + 1], column[i * 4 + 2], column[i * 4 + 3]) = (30, 60, 100, 255);
+            column[2] = 250;
+            short[] trimmed = new short[3 * RgbParade.Columns * 2];
+            RgbParadeControl.CalculateEnvelope(RgbParade.Calculate(column, 1, 1000), trimmed);
+            Check(trimmed[0] == 100 && trimmed[1] == 100 && trimmed[2] == -1
+                && trimmed[RgbParade.Columns * 2] == 60 && trimmed[2 * RgbParade.Columns * 2 + 1] == 30,
+                "The ghost outline was stretched by a stray pixel or filled an empty column.");
+
+            string video = Path.Combine(TemporaryDirectory, "ghost-parade.mp4");
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10:duration=3",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", video]);
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                var chart = (RgbParadeControl)window.FindName("ParadeChart");
+                var caption = (TextBlock)window.FindName("ScopeCaption");
+                var toggle = (CheckBox)window.FindName("ParadeOutlineToggle");
+                async Task WaitForGhost(bool expected)
+                {
+                    var timer = Stopwatch.StartNew();
+                    while ((expected ? !ReferenceEquals(chart.RenderedGhostSource, editor.OriginalPreview)
+                            || chart.RenderedVersion != editor.PreviewVersion || chart.GhostRange(0, 0) is null
+                            : chart.GhostRange(0, 0) is not null) && timer.Elapsed < TimeSpan.FromSeconds(10))
+                        await Task.Delay(20);
+                }
+                byte[] Render()
+                {
+                    window.UpdateLayout();
+                    int width = (int)chart.ActualWidth, height = (int)chart.ActualHeight;
+                    var visual = new DrawingVisual();
+                    using (var context = visual.RenderOpen())
+                        context.DrawRectangle(new VisualBrush(chart), null, new Rect(0, 0, width, height));
+                    var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(visual);
+                    byte[] result = new byte[width * height * 4];
+                    bitmap.CopyPixels(result, width * 4, 0);
+                    return result;
+                }
+
+                await editor.LoadAsync(CreateFixture("ghost-parade.png", 80, 60));
+                editor.Comparison = ComparisonMode.Single;
+                editor.Exposure = -1.5;
+                await WaitForPreview(editor);
+                await WaitForGhost(false);
+                await CheckParadeMatchesPreview(chart, editor);
+                window.UpdateLayout();
+                Check(chart.GhostRange(0, 0) is null && caption.Text == "CORRECTED" && !toggle.IsVisible,
+                    "A single view outlined another parade or offered the outline option.");
+                byte[] plain = Render();
+                editor.Comparison = ComparisonMode.Vertical;
+                await WaitForGhost(true);
+                await CheckParadeMatchesPreview(chart, editor);
+                var original = editor.OriginalPreview!;
+                short[] expected = new short[3 * RgbParade.Columns * 2];
+                RgbParadeControl.CalculateEnvelope(RgbParade.Calculate(ReadPixels(original), original.PixelWidth, original.PixelHeight), expected);
+                for (int channel = 0; channel < 3; channel++)
+                    for (int c = 0; c < RgbParade.Columns; c++)
+                    {
+                        int i = (channel * RgbParade.Columns + c) * 2;
+                        Check(expected[i] < 0 ? chart.GhostRange(channel, c) is null : chart.GhostRange(channel, c) is (int low, int high) && low == expected[i] && high == expected[i + 1],
+                            $"The side-by-side parade outline does not follow the original at channel {channel}, column {c}.");
+                    }
+                short[] corrected = new short[expected.Length];
+                RgbParadeControl.CalculateEnvelope(chart.Parade!, corrected);
+                Check(!corrected.SequenceEqual(expected) && chart.GhostDrawn, "The outline traced the corrected frame instead of the original.");
+                byte[] outlined = Render();
+                int width = (int)chart.ActualWidth;
+                var changedPanels = new HashSet<int>();
+                for (int i = 0; i < plain.Length; i += 4)
+                    if (Math.Abs(plain[i] - outlined[i]) + Math.Abs(plain[i + 1] - outlined[i + 1]) + Math.Abs(plain[i + 2] - outlined[i + 2]) > 60)
+                        changedPanels.Add(Math.Clamp((int)((i / 4 % width - 28) * 3 / (width - 29)), 0, 2));
+                Check(changedPanels.Count == 3 && caption.Text == "CORRECTED" && toggle.IsVisible && toggle.IsChecked == true,
+                    $"The original outline was not drawn in every channel panel or its option was not shown checked: {changedPanels.Count}");
+                var selector = (ComboBox)window.FindName("ScopeSelector");
+                Check(selector.TranslatePoint(new Point(selector.ActualWidth, 0), toggle).X <= 0
+                    && toggle.TranslatePoint(new Point(toggle.ActualWidth, 0), caption).X <= 0
+                    && toggle.ActualWidth + toggle.Margin.Left + toggle.Margin.Right >= toggle.DesiredSize.Width - 0.5,
+                    "The Original outline option overlaps the scope header or is clipped.");
+
+                toggle.IsChecked = false;
+                await WaitForGhost(false);
+                Check(!editor.ParadeOutlineEnabled && chart.GhostSource is null && chart.GhostRange(0, 0) is null && toggle.IsVisible,
+                    "Unchecking Original outline did not remove the outline.");
+                editor.Reset();
+                await WaitForPreview(editor);
+                Check(!editor.ParadeOutlineEnabled && toggle.IsChecked == false, "Reset turned the original outline back on.");
+                toggle.IsChecked = true;
+                await CheckParadeMatchesPreview(chart, editor);
+                await WaitForGhost(true);
+                Check(editor.IsSplit, "Reset left side-by-side comparison.");
+                Check(!chart.GhostDrawn && chart.GhostRange(0, 0) is not null,
+                    "Neutral corrections drew an outline that only retraces the parade.");
+
+                editor.ScopeIndex = 1;
+                window.UpdateLayout();
+                Check(chart.GhostSource is null && !toggle.IsVisible, "The histogram view kept the parade outline or its option.");
+                editor.ScopeIndex = 0;
+                editor.Comparison = ComparisonMode.Single;
+                await WaitForGhost(false);
+                Check(chart.GhostSource is null && chart.GhostRange(0, 0) is null && caption.Text == "CORRECTED",
+                    "Leaving side-by-side comparison kept the original outline.");
+
+                await editor.LoadAsync(video);
+                Check(editor.Comparison == ComparisonMode.Vertical, "Videos no longer open side by side.");
+                await WaitForGhost(true);
+                Check(editor.IsPlaying && chart.GhostRange(0, 0) is not null, "Side-by-side video playback did not outline the original parade.");
+                long version = chart.RenderedVersion;
+                var playing = Stopwatch.StartNew();
+                while (chart.RenderedVersion == version && playing.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(chart.RenderedVersion != version && ReferenceEquals(chart.RenderedGhostSource, editor.OriginalPreview)
+                    && chart.GhostRange(0, 0) is not null, "The original outline stopped following video playback.");
+            }
+            finally { window.Close(); }
+        });
         await TestAsync("RGB parade remains a live display without hover input or image highlights; image inspection still works", async () =>
         {
             var window = new MainWindow();
@@ -40,6 +178,44 @@ internal static partial class Program
                 editor.Exposure = 0.5;
                 await WaitForPreview(editor);
                 await CheckParadeMatchesPreview(chart, editor);
+            }
+            finally { window.Close(); }
+        });
+        await TestAsync("A folder button beside the filename and folder opens File Explorer with the file selected", async () =>
+        {
+            var window = new MainWindow();
+            var launched = new List<ProcessStartInfo>();
+            window.StartExternalProcess = launched.Add;
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var button = (Button)window.FindName("OpenFileLocationButton");
+                window.UpdateLayout();
+                Check(!button.IsVisible, "The file-location button appeared without loaded media.");
+                string directory = Path.Combine(TemporaryDirectory, "file location, with spaces");
+                Directory.CreateDirectory(directory);
+                string photo = Path.Combine(directory, "location photo.png");
+                File.Copy(CreateFixture("location-photo.png", 40, 30), photo, overwrite: true);
+                await window.Editor.LoadAsync(photo);
+                await WaitForPreview(window.Editor);
+                window.UpdateLayout();
+                var nameRow = (FrameworkElement)window.FindName("LoadedFileNameRow");
+                var folder = (TextBlock)window.FindName("LoadedWorkingFolder");
+                Rect Bounds(FrameworkElement element) => element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
+                Rect buttonBounds = Bounds(button), nameBounds = Bounds(nameRow), folderBounds = Bounds(folder);
+                Check(button.IsVisible && button.IsEnabled
+                    && Math.Abs(buttonBounds.Top - nameBounds.Top) < 1 && Math.Abs(buttonBounds.Bottom - folderBounds.Bottom) < 1
+                    && buttonBounds.Left >= Math.Max(nameBounds.Right, folderBounds.Right)
+                    && buttonBounds.Left - Math.Max(nameBounds.Right, folderBounds.Right) < 20,
+                    "The folder button is not beside, and the same height as, the filename and folder.");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(launched.Count == 1 && launched[0].FileName == "explorer.exe" && !launched[0].UseShellExecute
+                    && launched[0].Arguments == $"/select,\"{Path.GetFullPath(photo)}\"",
+                    "The folder button did not open File Explorer with the loaded file selected.");
+                File.Delete(photo);
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(launched.Count == 2 && launched[1].Arguments == $"\"{Path.GetFullPath(directory)}\"",
+                    "The folder button did not fall back to opening the folder after the file was removed.");
             }
             finally { window.Close(); }
         });

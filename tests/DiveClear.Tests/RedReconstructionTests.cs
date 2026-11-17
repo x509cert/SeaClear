@@ -329,8 +329,7 @@ internal static partial class Program
                 foreach (var toggle in toggles)
                     Toggle(toggle);
                 window.UpdateLayout();
-                var tools = new[] { (FrameworkElement)window.FindName("PickNeutralButton"), (FrameworkElement)window.FindName("AutoRgbButton"),
-                    RgbLinkOption(window, true) };
+                var tools = new[] { (FrameworkElement)window.FindName("PickNeutralButton"), (FrameworkElement)window.FindName("AutoRgbButton") };
                 Check(contents.All(content => !content.IsVisible) && toggles.All(toggle => toggle.IsVisible && toggle.IsChecked == false)
                     && groups.Select((group, i) => group.ActualHeight < expanded[i] / 2).All(smaller => smaller)
                     && tools.All(tool => tool.IsVisible && tool.IsEnabled)
@@ -382,6 +381,7 @@ internal static partial class Program
             editor.ExportFormat = VideoExportFormat.Lossless;
             editor.VerificationMode = VideoVerificationMode.Full;
             editor.UseHardwareEncoding = false;
+            editor.ExportFade = new VideoFadeSettings(FadeIn: false, FadeOut: false);
             string output = Path.Combine(TemporaryDirectory, "red-reconstruction-video.mp4");
             await editor.ExportAsync(output);
             var info = await VideoService.ProbeAsync(output);

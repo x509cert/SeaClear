@@ -37,8 +37,6 @@ public partial class FullscreenWindow : Window
         };
     }
 
-    private void Playback_Click(object sender, RoutedEventArgs e) => editor.TogglePlayback();
-
     private void ToggleOriginal_Click(object sender, RoutedEventArgs e)
     {
         // Refresh a skipped original upload before the image binding switches to it.

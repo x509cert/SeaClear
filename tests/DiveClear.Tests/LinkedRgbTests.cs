@@ -386,8 +386,9 @@ internal static partial class Program
                     Point gainRight = gain.TranslatePoint(new Point(gain.ActualWidth, gain.ActualHeight / 2), host);
                     Point luminosityRight = luminosity.TranslatePoint(new Point(luminosity.ActualWidth, 0), host);
                     Point protectRight = protect.TranslatePoint(new Point(protect.ActualWidth, protect.ActualHeight / 2), host);
-                    Check(Math.Abs(gainRight.X - luminosityRight.X) < 0.5
-                        && Math.Abs(gainRight.Y - protectRight.Y) < 0.5 && protectRight.X <= gainRight.X - gain.ActualWidth,
+                    Check(Math.Abs(gainRight.X - luminosityRight.X) < 0.5 && Math.Abs(gain.ActualWidth - luminosity.ActualWidth) < 0.5,
+                        "Luminosity Link RGB is not flush right like the gain Link RGB.");
+                    Check(Math.Abs(gainRight.Y - protectRight.Y) < 0.5 && protectRight.X <= gainRight.X - gain.ActualWidth,
                         "Gain Link RGB is not right-aligned on the Protect highlights row.");
                 }
                 CheckLinkAlignment();
@@ -727,6 +728,7 @@ internal static partial class Program
                     byte[] original = await File.ReadAllBytesAsync(source);
                     string output = Path.Combine(TemporaryDirectory, Path.GetFileNameWithoutExtension(source) + "-corrected.mp4");
                     editor.UseHardwareEncoding = false;
+                    editor.ExportFade = new VideoFadeSettings(FadeIn: false, FadeOut: false);
                     await editor.ExportAsync(output);
                     var saved = await VideoService.ProbeAsync(output);
                     var exported = await VideoService.ReadFrameAsync(saved, 0.3, false);

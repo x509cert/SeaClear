@@ -72,6 +72,19 @@ internal static partial class Program
                     await RunFullscreenResolutionTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--presentation-only"))
+                {
+                    CreateFixture("source.png", 240, 160);
+                    await RunVideoToolAsync("ffmpeg",
+                    [
+                        "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=5:duration=2",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                        Path.Combine(TemporaryDirectory, "underwater clip.mp4")
+                    ]);
+                    await RunPresentationTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--media-layout-only"))
                 {
                     await RunMediaLayoutTests();
@@ -1568,6 +1581,34 @@ internal static partial class Program
                 && details.Contains("1/125 s") && details.Contains("f/2.8") && details.Contains("ISO 400") && details.Contains("35 mm"),
                 $"EXIF metadata was missing or decoded incorrectly: {details}");
         });
+        Test("Photo info converts EXIF capture time to UTC when an offset is recorded, else marks it as probable UTC", () =>
+        {
+            string Write(string name, Action<BitmapMetadata>? tag)
+            {
+                var metadata = new BitmapMetadata("tiff");
+                tag?.Invoke(metadata);
+                var encoder = new TiffBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8),
+                    null, tag is null ? null : metadata, null));
+                string path = Path.Combine(TemporaryDirectory, name);
+                using (var stream = File.Create(path))
+                    encoder.Save(stream);
+                return PhotoService.ReadMetadata(path);
+            }
+            string offset = Write("date-offset.tif", metadata =>
+            {
+                metadata.SetQuery("/ifd/exif/{ushort=36867}", "2024:05:06 07:08:09");
+                metadata.SetQuery("/ifd/exif/{ushort=36881}", "-05:30");
+            });
+            string local = Write("date-local.tif", metadata => metadata.SetQuery("/ifd/exif/{ushort=36867}", "2024:05:06 07:08:09"));
+            string none = Write("date-none.tif", null);
+            Check(offset.Contains("| Taken 2024-05-06 12:38:09 UTC", StringComparison.Ordinal),
+                $"An EXIF time with an offset was not converted to UTC: {offset}");
+            Check(local.Contains("| Taken 2024-05-06 07:08:09 UTC (probable)", StringComparison.Ordinal),
+                $"An EXIF time without an offset was mislabeled: {local}");
+            Check(none.Contains("| Date unknown", StringComparison.Ordinal) && !none.Contains("Taken", StringComparison.Ordinal),
+                $"A photo without a capture time did not say the date is unknown: {none}");
+        });
     }
 
     private static void PresentationKey(UIElement target, System.Windows.Input.Key key, bool isRepeat = false)
@@ -1657,6 +1698,9 @@ internal static partial class Program
                     && preview.LayoutTransform is RotateTransform { Angle: 90 }, "Photo fullscreen lost its preview, rotation, or borderless presentation.");
                 var comparison = (Button)fullscreen.FindName("FullscreenOriginalButton");
                 Check(comparison.IsVisible && comparison.IsEnabled, "Fullscreen comparison is not available over the photo.");
+                Check(!((FrameworkElement)fullscreen.FindName("FullscreenTransport")).IsVisible
+                    && !((FrameworkElement)fullscreen.FindName("FullscreenTimelinePanel")).IsVisible,
+                    "Video transport or timeline controls appeared over a fullscreen photo.");
                 comparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(30);
                 Check(fullscreen.ShowOriginal && ReferenceEquals(preview.Source, editor.OriginalPreview)
@@ -1733,6 +1777,49 @@ internal static partial class Program
                 await Task.Delay(30);
                 Check(ReferenceEquals(preview.Source, editor.OriginalPreview) && !editor.IsPlaying
                     && editor.FramePosition == paused, "Paused fullscreen comparison resumed or sought the video.");
+                var transport = (VideoTransportBar)fullscreen.FindName("FullscreenTransport");
+                fullscreen.UpdateLayout();
+                Button Transport(string id) => transport.Children.OfType<Button>()
+                    .Single(button => System.Windows.Automation.AutomationProperties.GetAutomationId(button) == id);
+                var transportBounds = transport.TransformToAncestor(fullscreen).TransformBounds(new Rect(transport.RenderSize));
+                Check(transport.IsVisible && transport.IsEnabled
+                    && transport.Children.OfType<Button>().Select(System.Windows.Automation.AutomationProperties.GetAutomationId)
+                        .SequenceEqual(["VideoStart", "VideoBack10", "VideoBack5", "VideoPlaybackToggle", "VideoForward5", "VideoForward10"])
+                    && Math.Abs(transportBounds.Left + transportBounds.Width / 2 - fullscreen.ActualWidth / 2) < 2
+                    && transportBounds.Top > fullscreen.ActualHeight / 2
+                    && !FindVisuals<Button>(fullscreen).Any(button => Equals(button.Content, editor.PlaybackLabel)),
+                    "Fullscreen video lacks bottom-centered transport controls, or kept the old left play button.");
+                Transport("VideoForward5").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - Math.Min(paused + 5, editor.VideoMaximum)) < 0.001,
+                    "Fullscreen +5s did not seek while paused.");
+                var timelinePanel = (FrameworkElement)fullscreen.FindName("FullscreenTimelinePanel");
+                var fullscreenTimeline = (Slider)fullscreen.FindName("FullscreenTimeline");
+                var fullscreenTime = (TextBlock)fullscreen.FindName("FullscreenVideoTime");
+                var fullscreenMetadata = (TextBlock)fullscreen.FindName("FullscreenMetadata");
+                fullscreen.UpdateLayout();
+                var timelineBounds = timelinePanel.TransformToAncestor(fullscreen).TransformBounds(new Rect(timelinePanel.RenderSize));
+                Check(timelinePanel.IsVisible && fullscreenTimeline.IsEnabled && !fullscreenTimeline.Focusable
+                    && fullscreenTimeline.Maximum == editor.VideoSourceMaximum
+                    && Math.Abs(fullscreenTimeline.Value - editor.VideoPosition) < 0.000001
+                    && fullscreenTime.Text == editor.VideoTimeLabel && fullscreenTime.Text.Contains(" / ", StringComparison.Ordinal)
+                    && fullscreenMetadata.Text == editor.Metadata && !string.IsNullOrEmpty(fullscreenMetadata.Text)
+                    && timelineBounds.Width > fullscreen.ActualWidth * 0.9 && timelineBounds.Bottom <= transportBounds.Top + 0.5,
+                    "Fullscreen video lacks a full-width timeline with position, metadata, and time above the transport controls.");
+                double scrubTarget = editor.VideoMinimum + (editor.VideoMaximum - editor.VideoMinimum) / 2;
+                fullscreenTimeline.Value = scrubTarget;
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && Math.Abs(editor.VideoPosition - fullscreenTimeline.Value) < 0.000001
+                    && Math.Abs(editor.VideoPosition - scrubTarget) <= editor.VideoFrameStep && fullscreenTime.Text == editor.VideoTimeLabel,
+                    "Scrubbing the fullscreen timeline did not seek the video or update its time.");
+                Transport("VideoStart").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && editor.FramePosition == editor.VideoMinimum, "Fullscreen Start did not return to the clip start.");
+                Transport("VideoPlaybackToggle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(editor.IsPlaying, "Fullscreen Play did not start playback.");
+                Transport("VideoPlaybackToggle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying, "Fullscreen Stop did not pause playback.");
                 PresentationKey(fullscreen, System.Windows.Input.Key.F12);
                 Check(!fullscreen.IsVisible && !editor.IsPlaying && editor.RotationDegrees == 270,
                     "Returning to the editor resumed a paused video or lost rotation.");
@@ -2738,6 +2825,42 @@ internal static partial class Program
                 }
                 Check(ReferenceEquals(editor.Preview, preview) && ReferenceEquals(editor.Histogram, histogram),
                     "Changing smoothing reprocessed the photo or changed its histogram.");
+            });
+            await TestAsync("Dive conditions dim with a hint until Color recovery or Apply Red Filter uses them", async () =>
+            {
+                double strength = editor.Strength, red = editor.RedReconstruction, depth = editor.DepthMeters;
+                var hint = (TextBlock)window.FindName("DiveConditionsHint");
+                var inputs = new[] { "DepthRow", "WaterTypeRow", "DistanceControl", "DiveLightControl" }
+                    .Select(name => (FrameworkElement)window.FindName(name)).ToArray();
+                var recovery = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Color recovery (%)");
+                try
+                {
+                    editor.Strength = 0;
+                    editor.RedReconstruction = 0;
+                    await Task.Delay(20);
+                    Check(!editor.DiveConditionsActive && hint.Visibility == Visibility.Visible,
+                        "The hint is hidden while Color recovery and Apply Red Filter are both 0.");
+                    Check(inputs.All(input => input.Opacity < 0.6 && input.IsEnabled) && recovery.Opacity == 1,
+                        "Unused dive-condition inputs are not dimmed, are locked, or dimmed the wrong control.");
+                    editor.DepthMeters = depth == 20 ? 25 : 20;
+                    Check(editor.DepthMeters is 20 or 25 && !editor.DiveConditionsActive,
+                        "Depth could not be preset while dive conditions are inactive.");
+                    foreach (var (recoveryValue, redValue) in new[] { (50.0, 0.0), (0.0, 50.0) })
+                    {
+                        editor.Strength = recoveryValue;
+                        editor.RedReconstruction = redValue;
+                        await Task.Delay(20);
+                        Check(editor.DiveConditionsActive && hint.Visibility == Visibility.Collapsed
+                            && inputs.All(input => input.Opacity == 1),
+                            "Dive conditions stayed dimmed while a depth-aware correction was active.");
+                    }
+                }
+                finally
+                {
+                    editor.Strength = strength;
+                    editor.RedReconstruction = red;
+                    editor.DepthMeters = depth;
+                }
             });
             await TestAsync("Adjustment pane scrolls and dropdown labels have readable contrast", async () =>
             {

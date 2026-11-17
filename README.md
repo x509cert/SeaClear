@@ -52,7 +52,7 @@ Open a folder or drop it onto SeaClear, then use the thumbnail ribbon or **Left 
 
 - **Fullscreen review.** Inspect photos or play video against a distraction-free black background, with original/edited switching. Fullscreen photos support Left/Right navigation and Delete-to-Recycle-Bin, with protection against deleting multiple files by holding the key.
 
-- **Photo and video export choices.** Export full-resolution JPEG or PNG photos and videos in H.264, HEVC, or lossless RGB, with source-size and smaller video presets. Video exports retain matching audio and offer verification options; available hardware acceleration can help with processing and encoding.
+- **Photo and video export choices.** Export full-resolution JPEG or PNG photos and videos in H.264, HEVC, or lossless RGB, with source-size and smaller video presets. Video exports retain matching audio, can fade in and out from black and silence, and offer verification options; available hardware acceleration can help with processing and encoding.
 
 - **Restoration outlook before you spend time editing.** See an estimated restoration likelihood and the channel findings behind it, colored green for 75-100%, yellow for 34-74%, and red for 33% or less. This is a statistical guide, not a guarantee or a judgment of focus, composition, or subject quality.
 

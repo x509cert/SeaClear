@@ -495,5 +495,132 @@ internal static partial class Program
                 && !File.Exists(reviewSource) && editor.ExportDetails.Contains("Quick verification passed"),
                 $"Quick Save edited failed, archived the wrong bytes, or lost its verification result: {editor.Status} / {editor.ExportDetails}");
         });
+        Test("Both video dialogs offer fade in and fade out, on by default with 1 second durations", () =>
+        {
+            var video = new VideoInfo("not-read.mp4", 1920, 1080, 2, 24);
+            foreach (bool combined in new[] { false, true })
+            {
+                Window dialog = combined
+                    ? new ExportNameWindow(Path.Combine(TemporaryDirectory, "fade-choice.mp4"), videoFormat: VideoExportFormat.H264, video: video)
+                    : new VideoVerificationWindow(video: video);
+                dialog.Show();
+                try
+                {
+                    var options = combined ? ((ExportNameWindow)dialog).VideoOptions! : ((VideoVerificationWindow)dialog).Options;
+                    var fadeIn = (CheckBox)options.FindName("FadeInChoice");
+                    var fadeOut = (CheckBox)options.FindName("FadeOutChoice");
+                    var inSeconds = (TextBox)options.FindName("FadeInSeconds");
+                    var outSeconds = (TextBox)options.FindName("FadeOutSeconds");
+                    var error = (TextBlock)options.FindName("FadeError");
+                    Check(fadeIn.IsChecked == true && fadeOut.IsChecked == true && inSeconds.Text == "1" && outSeconds.Text == "1"
+                        && inSeconds.IsEnabled && outSeconds.IsEnabled && options.SelectedFade == new VideoFadeSettings()
+                        && options.SelectedFade.InSeconds == 1 && options.SelectedFade.OutSeconds == 1 && fadeIn.IsVisible && inSeconds.IsVisible,
+                        "Fades were not offered on by default with 1 second durations.");
+                    inSeconds.Text = 1.5.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                    Check(options.ValidateFades()
+                        && options.SelectedFade == new VideoFadeSettings(true, 1.5, true, 1) && error.Visibility == Visibility.Collapsed,
+                        "Enabled fades did not report their durations.");
+                    foreach (string invalid in new[] { "abc", "0", "-1", "11" })
+                    {
+                        outSeconds.Text = invalid;
+                        Check(!options.ValidateFades() && error.Visibility == Visibility.Visible && error.Text.Contains("fade-out"),
+                            $"An invalid fade-out duration was accepted: {invalid}");
+                    }
+                    fadeOut.IsChecked = false;
+                    Check(options.ValidateFades() && error.Visibility == Visibility.Collapsed && options.SelectedFade.OutSeconds == 0,
+                        "An unused invalid fade-out duration blocked the dialog.");
+                    options.Configure(fade: new VideoFadeSettings(false, 2, true, 0.5));
+                    Check(options.SelectedFade == new VideoFadeSettings(false, 2, true, 0.5), "The dialog did not restore remembered fades.");
+                }
+                finally { dialog.Close(); }
+            }
+            using var editor = new EditorViewModel();
+            Check(editor.ExportFade is { FadeIn: true, FadeInSeconds: 1, FadeOut: true, FadeOutSeconds: 1 },
+                "The editor did not start with 1 second fades enabled.");
+            Throws<ArgumentOutOfRangeException>(() => editor.ExportFade = new VideoFadeSettings(true, 0));
+            Throws<ArgumentOutOfRangeException>(() => editor.ExportFade = new VideoFadeSettings(FadeOut: true, FadeOutSeconds: double.NaN));
+        });
+        await TestAsync("Video export fades picture and sound in and out, and lossless verification checks the faded result", async () =>
+        {
+            const int frameBytes = 64 * 48 * 4;
+            string fadeSource = Path.Combine(TemporaryDirectory, "fade-source.mkv");
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=25:duration=2",
+                    "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=48000:duration=2",
+                    "-c:v", "libx264rgb", "-crf", "0", "-c:a", "pcm_s16le", "-ac", "2", fadeSource]);
+            var video = await VideoService.ProbeAsync(fadeSource);
+            await ThrowsAsync<ArgumentOutOfRangeException>(() => VideoService.ExportAsync(video, Path.Combine(TemporaryDirectory, "fade-invalid.mp4"),
+                new(), options: new(false, false, VideoVerificationMode.Quick, VideoExportFormat.Lossless) { FadeInSeconds = double.NaN }));
+
+            async Task<(byte[] Frames, short[] Samples)> Decode(string path)
+            {
+                string frames = path + ".bgra", samples = path + ".s16";
+                await RunVideoToolAsync("ffmpeg", ["-v", "error", "-y", "-i", path, "-map", "0:v:0", "-pix_fmt", "bgra", "-f", "rawvideo", frames]);
+                await RunVideoToolAsync("ffmpeg", ["-v", "error", "-y", "-i", path, "-map", "0:a:0", "-c:a", "pcm_s16le", "-ac", "2", "-f", "s16le", samples]);
+                return (File.ReadAllBytes(frames), System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(File.ReadAllBytes(samples)).ToArray());
+            }
+            static double Mean(byte[] frames, int index)
+            {
+                long sum = 0;
+                for (int i = index * frameBytes; i < (index + 1) * frameBytes; i += 4)
+                    sum += frames[i] + frames[i + 1] + frames[i + 2];
+                return sum / (frameBytes / 4 * 3.0);
+            }
+            static double Rms(short[] samples, double startSeconds, double seconds)
+            {
+                int start = (int)(startSeconds * 48000) * 2, count = (int)(seconds * 48000) * 2;
+                double sum = 0;
+                for (int i = start; i < start + count; i++)
+                    sum += (double)samples[i] * samples[i];
+                return Math.Sqrt(sum / count);
+            }
+
+            string plainPath = Path.Combine(TemporaryDirectory, "fade-plain.mp4");
+            await VideoService.ExportAsync(video, plainPath, new(), options: new(false, false, VideoVerificationMode.Quick, VideoExportFormat.Lossless));
+            var plain = await Decode(plainPath);
+            int count = plain.Frames.Length / frameBytes;
+            double loud = Rms(plain.Samples, 0.9, 0.2);
+            foreach (var mode in new[] { VideoVerificationMode.Full, VideoVerificationMode.Quick })
+            {
+                string output = Path.Combine(TemporaryDirectory, $"fade-{mode}.mp4");
+                List<string> stages = [];
+                await VideoService.ExportAsync(video, output, new(),
+                    options: new(false, false, mode, VideoExportFormat.Lossless) { FadeInSeconds = 0.4, FadeOutSeconds = 0.6 },
+                    stage: new InlineExportStage(stages.Add));
+                var faded = await Decode(output);
+                Check(count == 50 && faded.Frames.Length == plain.Frames.Length && faded.Samples.Length == plain.Samples.Length,
+                    $"Fading changed the {mode} export length.");
+                Check(Mean(faded.Frames, 0) == 0 && Mean(faded.Frames, count - 1) == 0,
+                    $"The {mode} export did not start and end on black frames.");
+                Check(Math.Abs(Mean(faded.Frames, 5) / Mean(plain.Frames, 5) - 0.5) < 0.03
+                    && Math.Abs(Mean(faded.Frames, count - 7) / Mean(plain.Frames, count - 7) - 0.4) < 0.03,
+                    $"The {mode} fade did not scale brightness over its duration: {Mean(faded.Frames, 5) / Mean(plain.Frames, 5)}, " +
+                    $"{Mean(faded.Frames, count - 7) / Mean(plain.Frames, count - 7)}");
+                Check(faded.Frames.AsSpan(25 * frameBytes, frameBytes).SequenceEqual(plain.Frames.AsSpan(25 * frameBytes, frameBytes))
+                    && Math.Abs(Rms(faded.Samples, 0.9, 0.2) - loud) < 1,
+                    $"The {mode} fade changed the middle of the clip.");
+                Check(Rms(faded.Samples, 0, 0.02) < loud * 0.06 && Rms(faded.Samples, 1.98, 0.02) < loud * 0.06
+                    && Math.Abs(Rms(faded.Samples, 0.18, 0.04) / loud - 0.5) < 0.1,
+                    $"The {mode} export did not fade its audio in and out.");
+                Check(stages[^1].Contains(mode == VideoVerificationMode.Full ? "decoded CRC-64 verified" : "Quick verification passed"),
+                    $"The {mode} verification did not check the faded output: {stages[^1]}");
+            }
+
+            using var editor = new EditorViewModel();
+            await editor.LoadAsync(fadeSource);
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            editor.ExportFormat = VideoExportFormat.H264;
+            editor.VerificationMode = VideoVerificationMode.MetadataOnly;
+            editor.UseDirectXExport = editor.UseHardwareEncoding = false;
+            editor.ExportFade = new VideoFadeSettings(true, VideoFadeSettings.DefaultSeconds, true, VideoFadeSettings.DefaultSeconds);
+            string compressed = Path.Combine(TemporaryDirectory, "fade-compressed.mp4");
+            await editor.ExportAsync(compressed);
+            var lossy = await Decode(compressed);
+            int lossyCount = lossy.Frames.Length / frameBytes;
+            Check(lossyCount == 50 && Mean(lossy.Frames, 0) < 4 && Mean(lossy.Frames, lossyCount - 1) < 4 && Mean(lossy.Frames, 25) > 40
+                && Rms(lossy.Samples, 0.9, 0.2) > loud * 0.5,
+                $"The editor's compressed export did not apply its fades: {editor.Status} / {editor.ExportDetails}");
+        });
     }
 }

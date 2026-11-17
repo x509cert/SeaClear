@@ -19,7 +19,8 @@ public static partial class VideoService
         => "CRC64=" + Convert.ToHexString(Crc64.Hash(pixels));
 
     private static async Task VerifyQuickExportAsync(VideoInfo video, string path, int rotationDegrees, long frames,
-        IReadOnlyDictionary<long, string> samples, AudioExport? audio, Action<double> progress, CancellationToken token)
+        IReadOnlyDictionary<long, string> samples, AudioExport? audio, Action<double> progress, CancellationToken token,
+        string? audioFilter = null)
     {
         try
         {
@@ -38,7 +39,7 @@ public static partial class VideoService
                 double duration = actualAudio!.DurationSeconds is > 0 and < double.PositiveInfinity
                     ? Math.Min(video.EditedDurationSeconds, actualAudio.DurationSeconds) : video.EditedDurationSeconds;
                 var starts = AudioSampleStarts(duration, audio.SampleRate);
-                var expected = await AudioSampleHashAsync(video.Path, audio, video, starts, duration, token);
+                var expected = await AudioSampleHashAsync(video.Path, audio, video, starts, duration, token, audioFilter);
                 progress((videoSteps + 2) / total);
                 var actual = await AudioSampleHashAsync(path, audio, null, starts, duration, token);
                 if (expected.Bytes == 0 || actual.Bytes != expected.Bytes || actual.Hash != expected.Hash)
@@ -145,7 +146,7 @@ public static partial class VideoService
     }
 
     private static Task<(string Hash, long Bytes)> AudioSampleHashAsync(string path, AudioExport audio,
-        VideoInfo? trim, SortedSet<long> starts, double duration, CancellationToken token)
+        VideoInfo? trim, SortedSet<long> starts, double duration, CancellationToken token, string? fade = null)
     {
         long length = Math.Min(Math.Max(1, (long)Math.Floor(duration * audio.SampleRate)), Math.Max(1, audio.SampleRate / 4));
         List<string> arguments = ["-v", "error", "-nostdin"];
@@ -154,7 +155,7 @@ public static partial class VideoService
         arguments.AddRange(["-i", path]);
         var parts = starts.Select((start, index) =>
             $"[s{index}]atrim=start_sample={start}:end_sample={start + length},asetpts=PTS-STARTPTS[a{index}]").ToList();
-        string split = "[0:a:0]asplit=" + starts.Count + string.Concat(Enumerable.Range(0, starts.Count).Select(i => $"[s{i}]"));
+        string split = "[0:a:0]" + (fade is null ? "" : fade + ",") + "asplit=" + starts.Count + string.Concat(Enumerable.Range(0, starts.Count).Select(i => $"[s{i}]"));
         string concat = string.Concat(Enumerable.Range(0, starts.Count).Select(i => $"[a{i}]")) + $"concat=n={starts.Count}:v=0:a=1[out]";
         // Trim by decoded sample index, not independent seeks, to preserve exact AAC/PCM alignment.
         string filter = string.Join(";", new[] { split }.Concat(parts).Append(concat));

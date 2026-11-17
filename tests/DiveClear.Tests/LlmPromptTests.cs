@@ -449,6 +449,41 @@ internal static partial class Program
                 "A video without probe details or weaker frames described them.");
         });
 
+        Test("The combined picture tags image A in its corner and image B above its plot", () =>
+        {
+            var gray = new byte[400 * 300 * 4];
+            for (int i = 0; i < gray.Length; i += 4)
+                (gray[i], gray[i + 1], gray[i + 2], gray[i + 3]) = (100, 100, 100, 255);
+            var image = BitmapSource.Create(400, 300, 96, 96, PixelFormats.Bgra32, null, gray, 400 * 4);
+            var parade = BitmapSource.Create(960, 360, 96, 96, PixelFormats.Bgra32, null, new byte[960 * 360 * 4], 960 * 4);
+            var composite = LlmPromptService.RenderComposite(image, "Image A: caption", parade, "Image B: caption");
+            byte[] pixels = ReadPixels(composite);
+            int width = composite.PixelWidth, imageLeft = 16 + (960 - 400) / 2, imageTop = -1;
+            for (int y = 0; y < composite.PixelHeight && imageTop < 0; y++)
+            {
+                int i = (y * width + imageLeft + 2) * 4;
+                if (pixels[i] == 100 && pixels[i + 1] == 100 && pixels[i + 2] == 100)
+                    imageTop = y;
+            }
+            int a = 0, b = 0, misplaced = 0;
+            for (int y = 0; y < composite.PixelHeight; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    int i = (y * width + x) * 4;
+                    if (pixels[i + 2] > 140 || pixels[i + 1] < 170 || pixels[i] < 150)
+                        continue;
+                    if (x >= imageLeft + 250 && x < imageLeft + 400 && y >= imageTop && y < imageTop + 60)
+                        a++;
+                    else if (x >= 16 + 960 - 160 && x < 16 + 960 && y >= composite.PixelHeight - 16 - 360
+                        && y < composite.PixelHeight - 16 - 360 + LlmPromptService.ParadeTop)
+                        b++;
+                    else
+                        misplaced++;
+                }
+            Check(imageTop > 0 && a >= 40 && b >= 40 && misplaced == 0,
+                $"Badges were misplaced (image top {imageTop}, A {a}, B {b}, elsewhere {misplaced}).");
+        });
+
         await TestAsync("LLM prompt gathers a photo, copies rich clipboard data, and shows the prompt window", async () =>
         {
             string path = CreateFixture("llm-prompt.png", 64, 48);
@@ -819,8 +854,8 @@ internal static partial class Program
     // Every bright, saturated red, green, or blue pixel of image B must sit in its channel's panel at the level of that channel.
     private static void CheckParadeTraces(byte[] pixels, int width, int height, int[] levels)
     {
-        const double left = 44, top = 34;
-        double plotWidth = width - 56, plotHeight = height - 64;
+        const double left = 44, top = LlmPromptService.ParadeTop;
+        double plotWidth = width - 56, plotHeight = height - top - 30;
         var counts = new int[3];
         for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)

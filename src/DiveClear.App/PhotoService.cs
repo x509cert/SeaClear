@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
@@ -99,6 +100,20 @@ public static class PhotoService
         var (width, height) = orientation >= 5
             ? (frame.PixelHeight, frame.PixelWidth) : (frame.PixelWidth, frame.PixelHeight);
         var parts = new List<string> { $"{width:N0} x {height:N0}", $"{frame.Format.BitsPerPixel}-bit" };
+        CaptureTime? taken = null;
+        if (metadata is not null)
+        {
+            try
+            {
+                taken = ReadCaptureTime(metadata);
+            }
+            catch (Exception ex) when (ex is NotSupportedException or ArgumentException or FormatException or InvalidOperationException
+                or System.Runtime.InteropServices.COMException)
+            {
+                // An unreadable date is reported as unknown.
+            }
+        }
+        parts.Add(CaptureTime.Describe(taken));
         if (metadata is not null)
         {
             try
@@ -106,8 +121,6 @@ public static class PhotoService
                 string camera = $"{metadata.CameraManufacturer} {metadata.CameraModel}".Trim();
                 if (camera.Length > 0)
                     parts.Add(camera);
-                if (!string.IsNullOrWhiteSpace(metadata.DateTaken))
-                    parts.Add($"Taken {metadata.DateTaken}");
                 foreach (var (tag, label, rational) in new[]
                 {
                     (33434, "Exposure", true), (33437, "Aperture", true),
@@ -219,6 +232,29 @@ public static class PhotoService
             if (File.Exists(temporary))
                 File.Delete(temporary);
         }
+    }
+
+    private static CaptureTime? ReadCaptureTime(BitmapMetadata metadata)
+    {
+        string? Text(string ifd, int tag)
+        {
+            foreach (string prefix in new[] { "/app1" + ifd, ifd })
+            {
+                string query = $"{prefix}/{{ushort={tag}}}";
+                if (metadata.ContainsQuery(query) && metadata.GetQuery(query) is string value)
+                    return value;
+            }
+            return null;
+        }
+        // DateTimeOriginal, DateTimeDigitized, then DateTime, each with its EXIF offset tag.
+        foreach (var (ifd, date, offset) in new[] { ("/ifd/exif", 36867, 36881), ("/ifd/exif", 36868, 36882), ("/ifd", 306, 36880) })
+        {
+            if (CaptureTime.FromExif(Text(ifd, date), Text("/ifd/exif", offset)) is { } time)
+                return time;
+        }
+        // Other containers (for example XMP) only expose the date through the shell property, already in local camera time.
+        return DateTime.TryParse(metadata.DateTaken, CultureInfo.CurrentCulture, DateTimeStyles.None, out var taken)
+            ? new CaptureTime(taken, false) : null;
     }
 
     private static int ReadOrientation(BitmapMetadata? metadata)

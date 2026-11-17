@@ -21,6 +21,23 @@
             <Setter Property="Padding" Value="9,9,9,8"/>
             <Setter Property="Margin" Value="0,0,0,10"/>
         </Style>
+        <!-- Depth, water type, distance and dive light only feed Color recovery and Apply Red Filter; dim them while both are 0
+             but keep them editable so conditions can be preset. -->
+        <Style x:Key="DiveConditionInput" TargetType="FrameworkElement">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding DiveConditionsActive}" Value="False">
+                    <Setter Property="Opacity" Value="0.45"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DiveConditionsHint" TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding DiveConditionsActive}" Value="False">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <!-- Section header: chevron plus title; collapsing hides the section body but keeps header tools. -->
         <Style x:Key="SectionToggle" TargetType="ToggleButton">
             <Setter Property="Foreground" Value="#4DDCC3"/>
@@ -213,36 +230,54 @@
                                 AutomationProperties.AutomationId="ToggleAdjustments"/>
                     </StackPanel>
                     <StackPanel Margin="0,0,14,0" VerticalAlignment="Center">
-                        <DockPanel HorizontalAlignment="Left">
-                            <Grid DockPanel.Dock="Right" Width="20" Height="20" Margin="8,0,0,0"
-                                  Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
-                                <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
-                                      Data="M 2,3 L 18,3 18,17 2,17 Z M 2,14 L 7,9 11,13 14,10 18,14 M 12,7 A 1,1 0 1 0 14,7 A 1,1 0 1 0 12,7"
-                                      ToolTip="Photo" AutomationProperties.Name="Photo"
-                                      AutomationProperties.AutomationId="PhotoFileIcon">
-                                    <Path.Style>
-                                        <Style TargetType="Path">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsVideo}" Value="True">
-                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Path.Style>
-                                </Path>
-                                <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
-                                      Data="M 2,5 L 13,5 13,15 2,15 Z M 13,8 L 18,5 18,15 13,12"
-                                      Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
-                                      ToolTip="Video" AutomationProperties.Name="Video"
-                                      AutomationProperties.AutomationId="VideoFileIcon"/>
-                            </Grid>
-                            <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" FontWeight="SemiBold"
-                                       AutomationProperties.AutomationId="LoadedFileName"/>
-                        </DockPanel>
-                        <TextBlock x:Name="LoadedWorkingFolder" Text="{Binding WorkingFolder}" FontSize="12"
-                                   Foreground="#9EB2BE" TextWrapping="Wrap" ToolTip="{Binding WorkingFolder}"
-                                   AutomationProperties.AutomationId="LoadedWorkingFolder"/>
+                        <Grid HorizontalAlignment="Left">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel x:Name="LoadedFileNameRow" HorizontalAlignment="Left">
+                                <Grid DockPanel.Dock="Right" Width="20" Height="20" Margin="8,0,0,0"
+                                      Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
+                                    <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                          Data="M 2,3 L 18,3 18,17 2,17 Z M 2,14 L 7,9 11,13 14,10 18,14 M 12,7 A 1,1 0 1 0 14,7 A 1,1 0 1 0 12,7"
+                                          ToolTip="Photo" AutomationProperties.Name="Photo"
+                                          AutomationProperties.AutomationId="PhotoFileIcon">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsVideo}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                    <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                          Data="M 2,5 L 13,5 13,15 2,15 Z M 13,8 L 18,5 18,15 13,12"
+                                          Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                                          ToolTip="Video" AutomationProperties.Name="Video"
+                                          AutomationProperties.AutomationId="VideoFileIcon"/>
+                                </Grid>
+                                <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" FontWeight="SemiBold"
+                                           AutomationProperties.AutomationId="LoadedFileName"/>
+                            </DockPanel>
+                            <TextBlock x:Name="LoadedWorkingFolder" Grid.Row="1" Text="{Binding WorkingFolder}" FontSize="12"
+                                       Foreground="#9EB2BE" TextWrapping="Wrap" ToolTip="{Binding WorkingFolder}"
+                                       AutomationProperties.AutomationId="LoadedWorkingFolder"/>
+                            <Button x:Name="OpenFileLocationButton" Grid.Column="1" Grid.RowSpan="2" Click="OpenFileLocation_Click"
+                                    Padding="8,4" Margin="10,0,0,0" MinWidth="38" VerticalAlignment="Stretch"
+                                    Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}"
+                                    ToolTip="Open this file's folder in File Explorer"
+                                    AutomationProperties.Name="Open file location" AutomationProperties.AutomationId="OpenFileLocation">
+                                <Path Width="22" Height="18" Stretch="Uniform" Fill="#F6C761" Stroke="#C99A35" StrokeThickness="1" StrokeLineJoin="Round"
+                                      Data="M 1,4 L 1,17 19,17 19,6 9,6 7,3 2,3 Z"/>
+                            </Button>
+                        </Grid>
                         <Border x:Name="SeaClearEditIndicator" Background="#243E36" BorderBrush="#4DDCC3" BorderThickness="1"
                                 CornerRadius="3" Padding="7,3" Margin="0,4,0,4" HorizontalAlignment="Left"
                                 Visibility="{Binding PreviouslyEditedBySeaClear, Converter={StaticResource BoolVisibility}}"
@@ -519,77 +554,8 @@
                                Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}"
                                AutomationProperties.AutomationId="VideoTrimRange"/>
                     <WrapPanel x:Name="VideoControlRow" HorizontalAlignment="Center" Margin="0,2,0,0">
-                        <WrapPanel x:Name="VideoTransportControls"
-                                   IsEnabled="{Binding CanPlay}" AutomationProperties.AutomationId="VideoTransportControls">
-                            <WrapPanel.Resources>
-                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                    <Setter Property="Padding" Value="9,6"/>
-                                    <Setter Property="Margin" Value="3,0"/>
-                                    <Setter Property="MinHeight" Value="32"/>
-                                    <Setter Property="FontSize" Value="12"/>
-                                </Style>
-                                <Style TargetType="Path">
-                                    <Setter Property="Width" Value="12"/>
-                                    <Setter Property="Height" Value="12"/>
-                                    <Setter Property="Stretch" Value="Uniform"/>
-                                    <Setter Property="Margin" Value="0,0,6,0"/>
-                                    <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                </Style>
-                            </WrapPanel.Resources>
-                            <Button Click="VideoStart_Click" ToolTip="Go to the start of the playable clip"
-                                    AutomationProperties.Name="Start" AutomationProperties.AutomationId="VideoStart">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="M 0,0 L 2,0 2,12 0,12 Z M 12,0 L 3,6 12,12 Z"/>
-                                    <TextBlock Text="Start"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Click="VideoSkip_Click" Tag="-10" ToolTip="Skip back 10 seconds"
-                                    AutomationProperties.Name="Back 10 seconds" AutomationProperties.AutomationId="VideoBack10">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
-                                    <TextBlock Text="-10s"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Click="VideoSkip_Click" Tag="-5" ToolTip="Skip back 5 seconds"
-                                    AutomationProperties.Name="Back 5 seconds" AutomationProperties.AutomationId="VideoBack5">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
-                                    <TextBlock Text="-5s"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Click="VideoPlayback_Click" ToolTip="Play / stop (P). Stop keeps the current frame. Preview audio is muted."
-                                    AutomationProperties.Name="{Binding PlaybackLabel}" AutomationProperties.AutomationId="VideoPlaybackToggle">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path>
-                                        <Path.Style>
-                                            <Style TargetType="Path" BasedOn="{StaticResource {x:Type Path}}">
-                                                <Setter Property="Data" Value="M 1,0 L 11,6 1,12 Z"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                        <Setter Property="Data" Value="M 0,0 L 12,0 12,12 0,12 Z"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Path.Style>
-                                    </Path>
-                                    <TextBlock Text="{Binding PlaybackLabel}"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Click="VideoSkip_Click" Tag="5" ToolTip="Skip forward 5 seconds"
-                                    AutomationProperties.Name="Forward 5 seconds" AutomationProperties.AutomationId="VideoForward5">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
-                                    <TextBlock Text="+5s"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Click="VideoSkip_Click" Tag="10" ToolTip="Skip forward 10 seconds"
-                                    AutomationProperties.Name="Forward 10 seconds" AutomationProperties.AutomationId="VideoForward10">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
-                                    <TextBlock Text="+10s"/>
-                                </StackPanel>
-                            </Button>
-                        </WrapPanel>
+                        <local:VideoTransportBar x:Name="VideoTransportControls"
+                                                 IsEnabled="{Binding CanPlay}" AutomationProperties.AutomationId="VideoTransportControls"/>
                         <Border x:Name="VideoKeyframeControls" BorderBrush="#344A57" BorderThickness="1,0,0,0"
                                 Padding="14,0,0,0" Margin="14,0,0,0">
                             <WrapPanel>
@@ -678,8 +644,13 @@
                     </DockPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="22,14,22,8">
                         <DockPanel Margin="0,0,0,9">
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding PreviewLabel}" FontSize="9"
+                            <TextBlock x:Name="ScopeCaption" DockPanel.Dock="Right" Text="{Binding PreviewLabel}" FontSize="9"
                                        Foreground="#9EB2BE" VerticalAlignment="Center"/>
+                            <CheckBox x:Name="ParadeOutlineToggle" DockPanel.Dock="Right" Content="Original outline" FontSize="10" Margin="0,0,10,0"
+                                      VerticalAlignment="Center" IsChecked="{Binding ParadeOutlineEnabled}"
+                                      Visibility="{Binding CanOutlineOriginalParade, Converter={StaticResource BoolVisibility}}"
+                                      AutomationProperties.AutomationId="ParadeOutlineToggle"
+                                      ToolTip="Outline the original's levels in pastel red, green, and blue over the corrected RGB parade during side-by-side comparison. This changes only the scope, not the image or export."/>
                             <ComboBox x:Name="ScopeSelector" SelectedIndex="{Binding ScopeIndex}" Width="140" HorizontalAlignment="Left"
                                       AutomationProperties.Name="RGB scope view" AutomationProperties.AutomationId="ScopeSelector">
                                 <ComboBoxItem Content="RGB parade"/>
@@ -698,13 +669,16 @@
                             </StackPanel.Style>
                             <local:RgbParadeControl x:Name="ParadeChart" Source="{Binding Preview}" FrameVersion="{Binding PreviewVersion}" RotationDegrees="{Binding RotationDegrees}"
                                 Height="180" AutomationProperties.Name="RGB parade" AutomationProperties.AutomationId="RgbParade"
-                                ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. A white ! warns of persistent clipping or overexposure compressed by Protect highlights; it stays visible until the condition clears, then fades over 0.5 seconds. Brighter traces mean more pixels. Fully transparent pixels are excluded.">
+                                ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. A white ! warns of persistent clipping or overexposure compressed by Protect highlights; it stays visible until the condition clears, then fades over 0.5 seconds. Brighter traces mean more pixels. In side-by-side comparison, Original outline draws a pastel outline of where the original's levels fall in each channel. Fully transparent pixels are excluded.">
                                 <local:RgbParadeControl.Style>
                                     <Style TargetType="local:RgbParadeControl">
                                         <Setter Property="ProtectHighlights" Value="{Binding ProtectHighlights}"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding ShowOriginal}" Value="True">
                                                 <Setter Property="ProtectHighlights" Value="False"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ShowsOriginalParadeOutline}" Value="True">
+                                                <Setter Property="GhostSource" Value="{Binding OriginalPreview}"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -756,7 +730,11 @@
                                                   AutomationProperties.Name="Dive conditions section" AutomationProperties.AutomationId="DiveConditionsToggle"/>
                                     <StackPanel x:Name="DiveConditionsContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
                                                 Visibility="{Binding IsChecked, ElementName=DiveConditionsToggle, Converter={StaticResource BoolVisibility}}">
-                                        <Grid Margin="0,0,0,2">
+                                        <TextBlock x:Name="DiveConditionsHint" Style="{StaticResource DiveConditionsHint}"
+                                                   Text="Set Color recovery or Apply Red Filter above 0% to use these."
+                                                   FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,0,0,6"
+                                                   AutomationProperties.AutomationId="DiveConditionsHint"/>
+                                        <Grid x:Name="DepthRow" Margin="0,0,0,2" Style="{StaticResource DiveConditionInput}">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
@@ -768,7 +746,7 @@
                                                     SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True"
                                                     Height="20" Margin="0,0,8,0"
                                                     AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
-                                                    ToolTip="Estimated shooting depth. Switching units preserves the same physical depth."/>
+                                                    ToolTip="Estimated shooting depth. Switching units preserves the same physical depth. Used only by Color recovery and Apply Red Filter."/>
                                             <TextBlock Grid.Column="2" Text="{Binding DepthLabel}" FontSize="11" Foreground="#4DDCC3"
                                                        VerticalAlignment="Center" Margin="0,0,6,0"/>
                                             <ComboBox Grid.Column="3" Width="50" MinHeight="20" Height="20" Padding="2,0"
@@ -778,14 +756,15 @@
                                                 <ComboBoxItem Content="m"/>
                                             </ComboBox>
                                         </Grid>
-                                        <Grid Margin="0,0,0,6">
+                                        <Grid x:Name="WaterTypeRow" Margin="0,0,0,6" Style="{StaticResource DiveConditionInput}">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="Water type" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                             <ComboBox Grid.Column="1" MinHeight="20" Height="20" Padding="2,0" FontSize="11"
-                                                      SelectedIndex="{Binding WaterIndex}" AutomationProperties.Name="Water type">
+                                                      SelectedIndex="{Binding WaterIndex}" AutomationProperties.Name="Water type"
+                                                      ToolTip="Blue open-ocean or green coastal water. Used only by Color recovery and Apply Red Filter.">
                                                 <ComboBoxItem Content="Blue / open ocean"/>
                                                 <ComboBoxItem Content="Green / coastal water"/>
                                             </ComboBox>
@@ -849,13 +828,8 @@
                             <Border x:Name="RgbLuminosityGroup" Style="{StaticResource AdjustmentGroup}"
                                     AutomationProperties.Name="RGB channel luminosity" AutomationProperties.AutomationId="RgbLuminosityGroup">
                                 <StackPanel>
-                                    <DockPanel>
-                                        <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbLuminosity}" IsEnabled="{Binding CanEdit}" FontSize="10" Margin="6,0,0,0"
-                                                  AutomationProperties.Name="Link RGB luminosity" AutomationProperties.AutomationId="LinkRgbLuminosity"
-                                                  ToolTip="Move all three luminosity sliders by the same amount, preserving their offsets. The group stops when any channel reaches -100% or +100%."/>
-                                        <ToggleButton x:Name="RgbLuminosityToggle" Content="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionToggle}"
-                                                      AutomationProperties.Name="RGB channel luminosity section" AutomationProperties.AutomationId="RgbLuminosityToggle"/>
-                                    </DockPanel>
+                                    <ToggleButton x:Name="RgbLuminosityToggle" Content="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionToggle}"
+                                                  AutomationProperties.Name="RGB channel luminosity section" AutomationProperties.AutomationId="RgbLuminosityToggle"/>
                                     <StackPanel x:Name="RgbLuminosityContent" Margin="0,4,0,0" IsEnabled="{Binding CanEdit}"
                                                 Visibility="{Binding IsChecked, ElementName=RgbLuminosityToggle, Converter={StaticResource BoolVisibility}}">
                                         <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
@@ -867,6 +841,11 @@
                                         <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
                                             Value="{Binding BlueLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
                                             ToolTip="Lift or lower blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
+                                        <DockPanel Margin="0,2,0,2">
+                                            <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbLuminosity}" FontSize="11" Margin="6,0,0,0" HorizontalAlignment="Right"
+                                                      AutomationProperties.Name="Link RGB luminosity" AutomationProperties.AutomationId="LinkRgbLuminosity"
+                                                      ToolTip="Move all three luminosity sliders by the same amount, preserving their offsets. The group stops when any channel reaches -100% or +100%."/>
+                                        </DockPanel>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -879,11 +858,11 @@
                                                 Visibility="{Binding IsChecked, ElementName=ColorCorrectionToggle, Converter={StaticResource BoolVisibility}}">
                                         <local:AdjustmentControl Label="Color recovery (%)" CompactLabel="Color recovery (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Strength}"
                                             ToolTip="How strongly to compensate for the underwater color cast."/>
-                                        <local:AdjustmentControl Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
+                                        <local:AdjustmentControl x:Name="DistanceControl" Style="{StaticResource DiveConditionInput}" Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
                                             Value="{Binding Distance}" ValueText="{Binding DistanceValueText}" Maximum="15" Step="{Binding DistanceStep}"
-                                            ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance."/>
-                                        <local:AdjustmentControl Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
-                                            ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation."/>
+                                            ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance. Used only by Color recovery and Apply Red Filter."/>
+                                        <local:AdjustmentControl x:Name="DiveLightControl" Style="{StaticResource DiveConditionInput}" Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
+                                            ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation. Used only by Color recovery and Apply Red Filter."/>
                                         <local:AdjustmentControl Label="Apply Red Filter (%)" CompactLabel="Apply Red Filter (%)" IsCompact="True" CompactLabelWidth="124"
                                             Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
                                             ToolTip="0% is off. Estimate missing red from green/blue detail using Depth, Water type, subject distance and Dive light. Stronger at depth; reduced by artificial light. Only fills red deficits. Estimated color, not recovered original color."/>

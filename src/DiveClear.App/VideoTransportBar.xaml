@@ -1,0 +1,73 @@
+<WrapPanel x:Class="DiveClear.App.VideoTransportBar"
+           xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Shared by the main timeline and fullscreen; the DataContext is the EditorViewModel. -->
+    <WrapPanel.Resources>
+        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="9,6"/>
+            <Setter Property="Margin" Value="3,0"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style TargetType="Path">
+            <Setter Property="Width" Value="12"/>
+            <Setter Property="Height" Value="12"/>
+            <Setter Property="Stretch" Value="Uniform"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+        </Style>
+    </WrapPanel.Resources>
+    <Button Click="Start_Click" ToolTip="Go to the start of the playable clip"
+            AutomationProperties.Name="Start" AutomationProperties.AutomationId="VideoStart">
+        <StackPanel Orientation="Horizontal">
+            <Path Data="M 0,0 L 2,0 2,12 0,12 Z M 12,0 L 3,6 12,12 Z"/>
+            <TextBlock Text="Start"/>
+        </StackPanel>
+    </Button>
+    <Button Click="Skip_Click" Tag="-10" ToolTip="Skip back 10 seconds"
+            AutomationProperties.Name="Back 10 seconds" AutomationProperties.AutomationId="VideoBack10">
+        <StackPanel Orientation="Horizontal">
+            <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
+            <TextBlock Text="-10s"/>
+        </StackPanel>
+    </Button>
+    <Button Click="Skip_Click" Tag="-5" ToolTip="Skip back 5 seconds"
+            AutomationProperties.Name="Back 5 seconds" AutomationProperties.AutomationId="VideoBack5">
+        <StackPanel Orientation="Horizontal">
+            <Path Data="M 6,0 L 0,6 6,12 Z M 12,0 L 6,6 12,12 Z"/>
+            <TextBlock Text="-5s"/>
+        </StackPanel>
+    </Button>
+    <Button Click="Playback_Click" ToolTip="Play / stop (P). Stop keeps the current frame. Preview audio is muted."
+            AutomationProperties.Name="{Binding PlaybackLabel}" AutomationProperties.AutomationId="VideoPlaybackToggle">
+        <StackPanel Orientation="Horizontal">
+            <Path>
+                <Path.Style>
+                    <Style TargetType="Path" BasedOn="{StaticResource {x:Type Path}}">
+                        <Setter Property="Data" Value="M 1,0 L 11,6 1,12 Z"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                <Setter Property="Data" Value="M 0,0 L 12,0 12,12 0,12 Z"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Path.Style>
+            </Path>
+            <TextBlock Text="{Binding PlaybackLabel}"/>
+        </StackPanel>
+    </Button>
+    <Button Click="Skip_Click" Tag="5" ToolTip="Skip forward 5 seconds"
+            AutomationProperties.Name="Forward 5 seconds" AutomationProperties.AutomationId="VideoForward5">
+        <StackPanel Orientation="Horizontal">
+            <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
+            <TextBlock Text="+5s"/>
+        </StackPanel>
+    </Button>
+    <Button Click="Skip_Click" Tag="10" ToolTip="Skip forward 10 seconds"
+            AutomationProperties.Name="Forward 10 seconds" AutomationProperties.AutomationId="VideoForward10">
+        <StackPanel Orientation="Horizontal">
+            <Path Data="M 0,0 L 6,6 0,12 Z M 6,0 L 12,6 6,12 Z"/>
+            <TextBlock Text="+10s"/>
+        </StackPanel>
+    </Button>
+</WrapPanel>

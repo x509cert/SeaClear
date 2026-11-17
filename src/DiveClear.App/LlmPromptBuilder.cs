@@ -631,7 +631,7 @@ internal static class LlmPromptBuilder
     {
         // The capture date does not help color advice, so it stays out of the prompt.
         var parts = Clean(input.MediaSummary).Replace('`', '\'').Split(" | ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(part => !part.StartsWith("Taken ", StringComparison.Ordinal));
+            .Where(part => !CaptureTime.IsLabel(part));
         return string.Join(" | ", parts);
     }
 

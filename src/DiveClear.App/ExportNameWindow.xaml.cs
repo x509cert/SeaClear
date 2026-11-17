@@ -15,7 +15,7 @@ public partial class ExportNameWindow : Window
 
     internal ExportNameWindow(string requestedPath, FrameworkElement? saveAnchor = null, VideoExportFormat? videoFormat = null,
         VideoVerificationMode? verification = null, VideoExportResolution resolution = VideoExportResolution.Original,
-        VideoInfo? video = null)
+        VideoInfo? video = null, VideoFadeSettings? fade = null)
     {
         InitializeComponent();
         this.requestedPath = Destination = requestedPath;
@@ -23,7 +23,7 @@ public partial class ExportNameWindow : Window
         if (videoFormat.HasValue)
         {
             Width = 680;
-            VideoSettings.Configure(verification, videoFormat.Value, resolution, video);
+            VideoSettings.Configure(verification, videoFormat.Value, resolution, video, fade);
             VideoSettings.Visibility = Visibility.Visible;
         }
         if (saveAnchor is not null)
@@ -88,6 +88,8 @@ public partial class ExportNameWindow : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
+        if (VideoOptions?.ValidateFades() == false)
+            return;
         try { Destination = ExportFileNames.WithBaseName(requestedPath, BaseFileName.Text); }
         catch (ArgumentException ex)
         {

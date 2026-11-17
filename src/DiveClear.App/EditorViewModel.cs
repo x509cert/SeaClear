@@ -63,6 +63,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private bool feet = true;
     private bool showOriginal;
     private bool linkRgbGains;
+    private bool paradeOutlineEnabled = true;
     private bool linkRgbLuminosity;
     private bool pickingNeutral;
     private bool busy;
@@ -73,6 +74,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private VideoVerificationMode verificationMode = VideoVerificationMode.MetadataOnly;
     private VideoExportFormat exportFormat = VideoExportFormat.H264;
     private VideoExportResolution exportResolution = VideoExportResolution.Original;
+    private VideoFadeSettings exportFade = new();
     private string exportDetails = "";
     private string exportBackend = "";
     private string exportElapsed = "";
@@ -127,6 +129,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool CanPrevious => CanOpen && selectedMediaIndex > 0;
     public bool CanNext => CanOpen && selectedMediaIndex < MediaItems.Count - 1;
     public string Metadata => metadata;
+    public string? SourcePath => sourcePath;
     public string WorkingFolder => sourcePath is null ? folderPath ?? "" : Path.GetDirectoryName(sourcePath) ?? "";
     public bool UseDirectXExport { get => useDirectXExport; set { if (CanOpen) { useDirectXExport = value; Notify(); } } }
     public bool UseHardwareEncoding { get => useHardwareEncoding; set { if (CanOpen) { useHardwareEncoding = value; Notify(); } } }
@@ -159,6 +162,20 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             if (!CanOpen)
                 return;
             exportResolution = value;
+            Notify();
+        }
+    }
+    public VideoFadeSettings ExportFade
+    {
+        get => exportFade;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (!VideoFade.IsValidSeconds(value.FadeInSeconds) || !VideoFade.IsValidSeconds(value.FadeOutSeconds))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            if (!CanOpen)
+                return;
+            exportFade = value;
             Notify();
         }
     }
@@ -212,7 +229,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             if (scopeIndex == value)
                 return;
             scopeIndex = value;
-            Notify(); Notify(nameof(VisibleHistogram));
+            RefreshShownOriginal();
+            Notify(); Notify(nameof(VisibleHistogram)); Notify(nameof(CanOutlineOriginalParade)); Notify(nameof(ShowsOriginalParadeOutline));
         }
     }
     internal int HistogramCalculations => histogramCalculations;
@@ -244,9 +262,25 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             RefreshShownOriginal();
         }
     }
+    // Side-by-side comparison can outline the original over the corrected RGB parade.
+    public bool CanOutlineOriginalParade => IsSplit && scopeIndex == 0;
+    // A view preference like the RGB links: it carries between media and survives Reset.
+    public bool ParadeOutlineEnabled
+    {
+        get => paradeOutlineEnabled;
+        set
+        {
+            if (paradeOutlineEnabled == value)
+                return;
+            paradeOutlineEnabled = value;
+            RefreshShownOriginal();
+            Notify(); Notify(nameof(ShowsOriginalParadeOutline));
+        }
+    }
+    public bool ShowsOriginalParadeOutline => CanOutlineOriginalParade && paradeOutlineEnabled;
     // Playback uploads the original bitmap only while something can display it.
     private bool OriginalPreviewShown => fullscreenOriginal == true || (ShowOriginal && scopesVisible)
-        || (!mainPreviewCovered && (ShowOriginal || IsSplit));
+        || (ShowsOriginalParadeOutline && scopesVisible) || (!mainPreviewCovered && (ShowOriginal || IsSplit));
 
     // Null when no fullscreen window is open; otherwise whether it displays the original.
     internal void SetFullscreenOriginal(bool? showing)
@@ -281,6 +315,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 ShowOriginal = false;
             RefreshShownOriginal();
             Notify(); Notify(nameof(IsSplit)); Notify(nameof(IsVerticalSplit));
+            Notify(nameof(CanOutlineOriginalParade)); Notify(nameof(ShowsOriginalParadeOutline));
         }
     }
     public bool IsSplit => Comparison != ComparisonMode.Single;
@@ -427,6 +462,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     }
     public double Strength { get => settings.Strength * 100; set => Update(settings with { Strength = value / 100 }); }
     public double RedReconstruction { get => settings.RedReconstruction * 100; set => Update(settings with { RedReconstruction = value / 100 }); }
+    /// <summary>Depth, water type, distance, and dive light only feed Color recovery and Apply Red Filter.</summary>
+    public bool DiveConditionsActive => IsDiveConditionsActive(settings);
+    private static bool IsDiveConditionsActive(CorrectionSettings value) => value.Strength > 0 || value.RedReconstruction > 0;
     public double RedSourceGreen
     {
         get => settings.EffectiveRedSourceGreen * 100;
@@ -657,7 +695,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 var corrected = PhotoService.CorrectInto(frame, correctedPixels, fitted, cancellation.Token);
                 var photoDetails = info is null ? PhotoService.ReadDetails(path) : default;
                 string details = info is null ? photoDetails.Description
-                    : $"{info.Width:N0} x {info.Height:N0} | {info.FrameRate:0.##} fps | {TimeLabel(info.DurationSeconds)}";
+                    : $"{info.Width:N0} x {info.Height:N0} | {info.FrameRate:0.##} fps | {TimeLabel(info.DurationSeconds)} | {CaptureTime.Describe(info.CaptureTime)}";
                 details += $" | {Path.GetExtension(path).TrimStart('.').ToUpperInvariant()} | {new FileInfo(path).Length / 1048576.0:0.##} MB";
                 return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, Video: info,
                     Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
@@ -746,6 +784,14 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
 
     internal Task<SavedExport?> ExportVersionedAsync(string destination) => ExportCoreAsync(destination, versioned: true);
 
+    private VideoExportOptions CreateVideoExportOptions()
+        => new(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution)
+        {
+            Corrections = correctionTimeline,
+            FadeInSeconds = exportFade.InSeconds,
+            FadeOutSeconds = exportFade.OutSeconds
+        };
+
     private async Task<SavedExport?> ExportCoreAsync(string destination, bool versioned)
     {
         if (!(versioned ? CanReview : CanExport) || sourcePath is null || disposed)
@@ -756,10 +802,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
-        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution)
-        {
-            Corrections = correctionTimeline
-        };
+        var exportOptions = CreateVideoExportOptions();
         var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
         IsBusy = true;
@@ -947,10 +990,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
-        var exportOptions = new VideoExportOptions(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution)
-        {
-            Corrections = correctionTimeline
-        };
+        var exportOptions = CreateVideoExportOptions();
         int index = selectedMediaIndex;
         string? savedPath = existingExport;
         string? movedPath = null;
@@ -1707,6 +1747,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         if (previous.Strength != settings.Strength) Notify(nameof(Strength));
         if (previous.RedReconstruction != settings.RedReconstruction) Notify(nameof(RedReconstruction));
+        if (IsDiveConditionsActive(previous) != DiveConditionsActive) Notify(nameof(DiveConditionsActive));
         if (previous.EffectiveRedSourceGreen != settings.EffectiveRedSourceGreen) Notify(nameof(RedSourceGreen));
         if (previous.ArtificialLight != settings.ArtificialLight) Notify(nameof(ArtificialLight));
         if (previous.Warmth != settings.Warmth) Notify(nameof(Warmth));
@@ -1872,8 +1913,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         next.Validate();
         if (settings == next)
             return;
+        bool wasActive = DiveConditionsActive;
         settings = next;
         Notify(name);
+        if (wasActive != DiveConditionsActive)
+            Notify(nameof(DiveConditionsActive));
         if (name is nameof(Depth) or nameof(DepthMeters))
         {
             Notify(nameof(DepthLabel));

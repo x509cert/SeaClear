@@ -18,6 +18,7 @@ public sealed record VideoInfo(string Path, int Width, int Height, double Durati
     internal string PixelFormat { get; init; } = "";
     internal bool FullResolutionPreview { get; init; }
     public bool PreviouslyEditedBySeaClear { get; init; }
+    internal CaptureTime? CaptureTime { get; init; }
     public double TrimStartSeconds { get; init; }
     public double? TrimEndSeconds { get; init; }
     public double EndSeconds => TrimEndSeconds ?? DurationSeconds;
@@ -94,7 +95,7 @@ public static partial class VideoService
         arguments.AddRange(
         [
             "-select_streams", "v:0", "-show_entries",
-            "stream=width,height,avg_frame_rate,duration,nb_frames,codec_name,pix_fmt,sample_aspect_ratio,color_transfer:stream_side_data=rotation:format=duration:format_tags=comment",
+            "stream=width,height,avg_frame_rate,duration,nb_frames,codec_name,pix_fmt,sample_aspect_ratio,color_transfer:stream_side_data=rotation:format=duration:format_tags=comment,creation_time",
             "-of", "json", "-i", path
         ]);
         using var process = Start("ffprobe", arguments, background: background);
@@ -134,12 +135,16 @@ public static partial class VideoService
                 throw new NotSupportedException("Video frames must be between 1 and 100 megapixels.");
             if (!double.IsFinite(rate) || rate < 0.1 || rate > 240 || !double.IsFinite(duration) || duration <= 0)
                 throw new NotSupportedException("The video needs a finite duration and a frame rate between 0.1 and 240 fps.");
-            bool previouslyEdited = root.TryGetProperty("format", out var container)
-                && container.TryGetProperty("tags", out var tags) && tags.EnumerateObject().Any(tag =>
-                    tag.Name.Equals("comment", StringComparison.OrdinalIgnoreCase) && ExportMetadata.IsSeaClearEdit(tag.Value.ToString()));
+            var tags = root.TryGetProperty("format", out var container) && container.TryGetProperty("tags", out var found)
+                ? found.EnumerateObject().ToArray() : [];
+            bool previouslyEdited = tags.Any(tag =>
+                tag.Name.Equals("comment", StringComparison.OrdinalIgnoreCase) && ExportMetadata.IsSeaClearEdit(tag.Value.ToString()));
+            var created = CaptureTime.FromVideoTag(tags.Where(tag => tag.Name.Equals("creation_time", StringComparison.OrdinalIgnoreCase)
+                && tag.Value.ValueKind == JsonValueKind.String).Select(tag => tag.Value.GetString()).FirstOrDefault());
             return new(path, width, height, duration, rate)
             {
                 PreviouslyEditedBySeaClear = previouslyEdited,
+                CaptureTime = created,
                 Codec = Text(stream, "codec_name"),
                 PixelFormat = Text(stream, "pix_fmt"),
                 FrameCount = long.TryParse(Text(stream, "nb_frames"), out long frames) && frames > 0 ? frames : null
@@ -436,6 +441,14 @@ public static partial class VideoService
             throw new NotSupportedException("Metadata-only verification is available only for lossy H.264 or HEVC exports.");
         if (rotationDegrees is not (0 or 90 or 180 or 270))
             throw new ArgumentOutOfRangeException(nameof(rotationDegrees));
+        if (!(options.FadeInSeconds is >= 0 and <= VideoFadeSettings.MaximumSeconds)
+            || !(options.FadeOutSeconds is >= 0 and <= VideoFadeSettings.MaximumSeconds))
+            throw new ArgumentOutOfRangeException(nameof(options), "Fade durations must be between 0 and 10 seconds.");
+        options = options with
+        {
+            FadeInSeconds = Math.Min(options.FadeInSeconds, video.EditedDurationSeconds),
+            FadeOutSeconds = Math.Min(options.FadeOutSeconds, video.EditedDurationSeconds)
+        };
         video = SizeForExport(video, options.Resolution);
         destination = Path.GetFullPath(destination);
         if (string.Equals(video.Path, destination, StringComparison.OrdinalIgnoreCase))
@@ -539,7 +552,7 @@ public static partial class VideoService
         var audio = await ReadAudioExportAsync(video.Path, token, options.Format == VideoExportFormat.Lossless);
         (string Hash, long Bytes)? audioHash = audio is not null && options.Format == VideoExportFormat.Lossless
             && options.Verification == VideoVerificationMode.Full
-            ? await AudioHashAsync(video.Path, audio, video, token) : null;
+            ? await AudioHashAsync(video.Path, audio, video, token, filter: AudioFade(video, options)) : null;
         bool hardwareDecode = CanDecodeInHardware(video), hardwareDecodeFailed = false;
         async Task AttemptAsync(bool hardwareEncode)
         {
@@ -632,6 +645,11 @@ public static partial class VideoService
                 "-colorspace", lossless ? "rgb" : "bt709", "-color_range", lossless ? "pc" : "tv",
                 "-color_primaries", "bt709", "-color_trc", "iec61966-2-1",
                 "-vf", rotation + (lossless ? "setsar=1" : "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,setsar=1"),
+            ]);
+            if (audio is not null && AudioFade(video, options) is { } audioFade)
+                encoding.AddRange(["-af", audioFade]);
+            encoding.AddRange(
+            [
                 "-c:a", lossless ? audio?.Codec ?? "pcm_f64le" : "aac",
             ]);
             if (!lossless && audio is not null)
@@ -676,6 +694,8 @@ public static partial class VideoService
                         processor.ProcessInto(source, target, frameSettings, stageToken);
                         if (!lossless && HasTransparency(target))
                             throw new NotSupportedException("MP4 video export cannot preserve transparency. The original is unchanged.");
+                        VideoFade.Apply(target, VideoFade.Factor(corrected, video.FrameRate, video.EditedDurationSeconds,
+                            options.FadeInSeconds, options.FadeOutSeconds));
                         expected?.Append(target);
                         if (sampleIndices?.Contains(corrected) == true)
                             samples![corrected] = QuickFrameHash(target);
@@ -744,7 +764,8 @@ public static partial class VideoService
                     {
                         // The pipeline has finished, so the last corrected buffer still holds the final frame.
                         samples![frames - 1] = QuickFrameHash(lastFrame!);
-                        await VerifyQuickExportAsync(video, destination, rotationDegrees, frames, samples, audio, ReportVerification, token);
+                        await VerifyQuickExportAsync(video, destination, rotationDegrees, frames, samples, audio, ReportVerification, token,
+                            AudioFade(video, options));
                     }
                 }
                 catch (IOException ex) when (!token.IsCancellationRequested)
@@ -855,8 +876,11 @@ public static partial class VideoService
         finally { await StopAsync(probe); }
     }
 
+    private static string? AudioFade(VideoInfo video, VideoExportOptions options)
+        => VideoFade.AudioFilter(video.EditedDurationSeconds, options.FadeInSeconds, options.FadeOutSeconds);
+
     private static Task<(string Hash, long Bytes)> AudioHashAsync(string path, AudioExport audio, VideoInfo? trim, CancellationToken token,
-        Action<long>? progress = null)
+        Action<long>? progress = null, string? filter = null)
     {
         List<string> arguments = ["-v", "error", "-nostdin"];
         if (trim is not null)
@@ -864,6 +888,8 @@ public static partial class VideoService
         arguments.AddRange(["-i", path, "-map", "0:a:0", "-vn"]);
         if (trim is not null)
             arguments.AddRange(["-t", Seconds(trim.EditedDurationSeconds)]);
+        if (filter is not null)
+            arguments.AddRange(["-af", filter]);
         arguments.AddRange(["-c:a", audio.Codec, "-f", audio.Codec["pcm_".Length..]]);
         return HashAsync(arguments, token, progress);
     }
