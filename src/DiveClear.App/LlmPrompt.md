@@ -93,7 +93,7 @@ How the light path sets the strength of Color recovery (channel multipliers at C
 
 {{light_path_table}}
 
-The Adjustments pane groups the controls into collapsible sections; clicking a section's title expands or collapses it. Dive conditions has Depth (with an ft / m unit list) and Water type. RGB channel gain has Pick neutral, Auto RGB, the three gains, Link RGB, and Protect highlights. RGB channel luminosity has the three luminosities and Link RGB. Color and detail has the rest.
+The Adjustments pane groups the controls into collapsible sections; clicking a section's title expands or collapses it. RGB channel gain has Pick neutral, Auto RGB, the three gains, Link RGB, and Protect highlights. RGB channel luminosity has the three luminosities and Link RGB. Color and detail has Depth (with an ft / m unit list), Water type, and the remaining color and detail corrections.
 
 Controls, in the order the Adjustments pane shows them (the JSON keys are those of Response format):
 

@@ -10,7 +10,46 @@ public static class RecycleBinService
     internal static Task<string?> MoveTrackedAsync(string path) => OnShellThread(() => Move(Path.GetFullPath(path)));
 
     internal static Task<string> RestoreAsync(string path, string recycledItem) =>
-        OnShellThread(() => Restore(Path.GetFullPath(path), recycledItem));
+        OnShellThread(() => Transfer(Path.GetFullPath(path), recycledItem, copy: false));
+
+    internal static async Task<ViewingCopy> CopyForViewingAsync(string path, string recycledItem)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "SeaClear-view-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var copy = new ViewingCopy(Path.Combine(directory, Path.GetFileName(path)));
+        try
+        {
+            string copied = await OnShellThread(() => Transfer(copy.Path, recycledItem, copy: true));
+            return new ViewingCopy(copied);
+        }
+        catch
+        {
+            await copy.DisposeAsync();
+            throw;
+        }
+    }
+
+    internal sealed class ViewingCopy(string path) : IAsyncDisposable
+    {
+        public string Path { get; } = path;
+
+        public async ValueTask DisposeAsync()
+        {
+            // Canceled video seeks can still be releasing their decoder's file handle.
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Delete(Path);
+                    string directory = System.IO.Path.GetDirectoryName(Path)!;
+                    if (Directory.Exists(directory))
+                        Directory.Delete(directory);
+                    return;
+                }
+                catch (IOException) when (attempt < 40) { await Task.Delay(50); }
+            }
+        }
+    }
 
     private static Task<T> OnShellThread<T>(Func<T> action)
     {
@@ -58,7 +97,7 @@ public static class RecycleBinService
         }
     }
 
-    private static string Restore(string path, string recycledItem)
+    private static string Transfer(string path, string recycledItem, bool copy)
     {
         if (File.Exists(path) || Directory.Exists(path))
             throw new IOException("The original location is already occupied. Move or rename that file before restoring this one.");
@@ -75,11 +114,14 @@ public static class RecycleBinService
             // Rename on collision also protects a file created after the initial existence check.
             operation.SetOperationFlags(0x00100000 | 0x00000400 | 0x00000004 | 0x00000008 | 0x00000200);
             var sink = new OperationSink();
-            operation.MoveItem(item, folder, Path.GetFileName(path), sink);
+            if (copy)
+                operation.CopyItem(item, folder, Path.GetFileName(path), sink);
+            else
+                operation.MoveItem(item, folder, Path.GetFileName(path), sink);
             operation.PerformOperations();
             operation.GetAnyOperationsAborted(out bool aborted);
             if (aborted || sink.ResultPath is not { } restored || !File.Exists(restored))
-                throw new IOException("The file could not be restored. It may have been removed from the Recycle Bin.");
+                throw new IOException($"The file could not be {(copy ? "copied for viewing" : "restored")}. It may have been removed from the Recycle Bin.");
             return restored;
         }
         finally
@@ -126,7 +168,8 @@ public static class RecycleBinService
         public void PostMoveItem(uint flags, IShellItem item, IShellItem destination, string name, int result, IShellItem? created)
             => Capture(result, created);
         public void PreCopyItem(uint flags, IShellItem item, IShellItem destination, string name) { }
-        public void PostCopyItem(uint flags, IShellItem item, IShellItem destination, string name, int result, IShellItem? created) { }
+        public void PostCopyItem(uint flags, IShellItem item, IShellItem destination, string name, int result, IShellItem? created)
+            => Capture(result, created);
         public void PreDeleteItem(uint flags, IShellItem item) { }
         public void PostDeleteItem(uint flags, IShellItem item, int result, IShellItem? created) => Capture(result, created);
         public void PreNewItem(uint flags, IShellItem destination, string name) { }
@@ -176,7 +219,7 @@ public static class RecycleBinService
         void RenameItems();
         void MoveItem(IShellItem item, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name, IFileOperationProgressSink sink);
         void MoveItems();
-        void CopyItem();
+        void CopyItem(IShellItem item, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name, IFileOperationProgressSink sink);
         void CopyItems();
         void DeleteItem(IShellItem item, IFileOperationProgressSink sink);
         void DeleteItems();

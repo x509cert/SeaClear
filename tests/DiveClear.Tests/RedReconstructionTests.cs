@@ -232,26 +232,27 @@ internal static partial class Program
                     "The adjustment pane retained light gray support paragraphs.");
                 Check(!FindVisuals<TextBlock>(window).Any(value => value.Text is "APPLY RED FILTER" or "COLOR BALANCE" or "LIGHT & DETAIL"),
                     "The compact adjustment controls retained a removed section heading.");
-                var groups = new[] { "DiveConditionsGroup", "RgbGainGroup", "RgbLuminosityGroup", "ColorCorrectionGroup", "VideoExportGroup" }
+                var groups = new[] { "RgbGainGroup", "RgbLuminosityGroup", "ColorCorrectionGroup", "VideoExportGroup" }
                     .Select(name => (Border)window.FindName(name)).ToArray();
                 Check(groups.All(group => group.BorderThickness.Left > 0 && group.Background is not null)
                     && ((StackPanel)groups[0].Parent).Children.Cast<UIElement>().SequenceEqual(groups),
-                    "Related settings were not presented as five separate, ordered visual groups.");
-                Check(FindVisuals<ComboBox>(groups[0]).Contains(waterChoice)
-                    && FindVisuals<ComboBox>(groups[0]).Contains(depthUnit)
-                    && FindVisuals<AdjustmentControl>(groups[1]).Select(value => value.Label)
+                    "Related settings were not presented as four separate, ordered visual groups.");
+                Check(window.FindName("DiveConditionsGroup") is null
+                    && FindVisuals<ComboBox>(groups[2]).Contains(waterChoice)
+                    && FindVisuals<ComboBox>(groups[2]).Contains(depthUnit)
+                    && FindVisuals<AdjustmentControl>(groups[0]).Select(value => value.Label)
                         .SequenceEqual(new[] { "Red (%)", "Green (%)", "Blue (%)" })
-                    && FindVisuals<AdjustmentControl>(groups[2]).Select(value => value.Label)
+                    && FindVisuals<AdjustmentControl>(groups[1]).Select(value => value.Label)
                         .SequenceEqual(new[] { "Red luminosity (%)", "Green luminosity (%)", "Blue luminosity (%)" })
-                    && FindVisuals<AdjustmentControl>(groups[3]).Select(value => value.Label)
+                    && FindVisuals<AdjustmentControl>(groups[2]).Select(value => value.Label)
                         .SequenceEqual(new[] { "Color recovery (%)", editor.DistanceLabel, "Dive light / strobe (%)",
                             "Apply Red Filter (%)", "Red source: green (%)", "Warmth", "Tint", "Saturation", "Exposure (EV)", "Contrast", "Haze reduction (%)" })
-                    && FindVisuals<ComboBox>(groups[4]).Contains((ComboBox)window.FindName("VideoExportFormat"))
-                    && FindVisuals<Button>(groups[4]).Contains((Button)window.FindName("VerificationOptions")),
+                    && FindVisuals<ComboBox>(groups[3]).Contains((ComboBox)window.FindName("VideoExportFormat"))
+                    && FindVisuals<Button>(groups[3]).Contains((Button)window.FindName("VerificationOptions")),
                     "The adjustment groups separated related settings or included unrelated controls.");
                 ((Button)window.FindName("FloatAdjustmentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(groups.All(group => ReferenceEquals(Window.GetWindow(group), window.FloatingAdjustmentsWindow)),
-                    "Floating adjustments did not preserve all five groups.");
+                    "Floating adjustments did not preserve all four groups.");
                 window.FloatingAdjustmentsWindow!.Close();
                 var control = FindVisuals<AdjustmentControl>(window).Single(value => value.Label == "Apply Red Filter (%)");
                 var slider = FindVisuals<Slider>(control).Single();
@@ -305,7 +306,7 @@ internal static partial class Program
             {
                 await ShowLinkedRgbWindowAsync(window);
                 var editor = window.Editor;
-                string[] names = ["DiveConditions", "RgbGain", "RgbLuminosity", "ColorCorrection", "VideoExport"];
+                string[] names = ["RgbGain", "RgbLuminosity", "ColorCorrection", "VideoExport"];
                 var groups = names.Select(name => (Border)window.FindName(name + "Group")).ToArray();
                 var toggles = names.Select(name => (ToggleButton)window.FindName(name + "Toggle")).ToArray();
                 var contents = names.Select(name => (FrameworkElement)window.FindName(name + "Content")).ToArray();
@@ -338,22 +339,24 @@ internal static partial class Program
                     "Collapsed sections kept their settings visible, or hid header tools or the scope.");
                 editor.Warmth = 25;
                 await WaitForPreview(editor);
-                Toggle(toggles[3]);
+                Toggle(toggles[2]);
                 window.UpdateLayout();
-                Check(contents[3].IsVisible
-                    && FindVisuals<AdjustmentControl>(contents[3]).Single(control => control.Label == "Warmth").Value == 25,
+                Check(contents[2].IsVisible
+                    && FindVisuals<AdjustmentControl>(contents[2]).Single(control => control.Label == "Warmth").Value == 25
+                    && ((FrameworkElement)window.FindName("DepthRow")).IsVisible
+                    && ((FrameworkElement)window.FindName("WaterTypeRow")).IsVisible,
                     "A collapsed section lost a correction made while it was hidden.");
                 ((Button)window.FindName("FloatAdjustmentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var floating = window.FloatingAdjustmentsWindow!;
                 floating.UpdateLayout();
-                Check(ReferenceEquals(Window.GetWindow(toggles[1]), floating) && !contents[1].IsVisible && contents[3].IsVisible,
+                Check(ReferenceEquals(Window.GetWindow(toggles[0]), floating) && !contents[0].IsVisible && contents[2].IsVisible,
                     "Floating adjustments did not keep each section's collapsed state.");
-                Toggle(toggles[1]);
+                Toggle(toggles[0]);
                 floating.UpdateLayout();
-                Check(contents[1].IsVisible, "A section could not expand in floating adjustments.");
+                Check(contents[0].IsVisible, "A section could not expand in floating adjustments.");
                 floating.Close();
                 window.UpdateLayout();
-                Check(contents[1].IsVisible && !contents[2].IsVisible && contents[3].IsVisible,
+                Check(contents[0].IsVisible && !contents[1].IsVisible && contents[2].IsVisible,
                     "Docking the adjustments lost section states.");
             }
             finally { window.Close(); }

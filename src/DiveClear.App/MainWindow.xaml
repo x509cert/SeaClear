@@ -744,55 +744,6 @@
                     </StackPanel>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12,0,12,16">
                         <StackPanel>
-                            <Border x:Name="DiveConditionsGroup" Style="{StaticResource AdjustmentGroup}"
-                                    AutomationProperties.Name="Dive conditions" AutomationProperties.AutomationId="DiveConditionsGroup">
-                                <StackPanel>
-                                    <ToggleButton x:Name="DiveConditionsToggle" Content="DIVE CONDITIONS" Style="{StaticResource SectionToggle}"
-                                                  AutomationProperties.Name="Dive conditions section" AutomationProperties.AutomationId="DiveConditionsToggle"/>
-                                    <StackPanel x:Name="DiveConditionsContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
-                                                Visibility="{Binding IsChecked, ElementName=DiveConditionsToggle, Converter={StaticResource BoolVisibility}}">
-                                        <TextBlock x:Name="DiveConditionsHint" Style="{StaticResource DiveConditionsHint}"
-                                                   Text="Set Color recovery or Apply Red Filter above 0% to use these."
-                                                   FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,0,0,6"
-                                                   AutomationProperties.AutomationId="DiveConditionsHint"/>
-                                        <Grid x:Name="DepthRow" Margin="0,0,0,2" Style="{StaticResource DiveConditionInput}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="Depth" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <Slider Grid.Column="1" Minimum="0" Maximum="60" Value="{Binding DepthMeters, Mode=TwoWay}"
-                                                    SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True"
-                                                    Height="20" Margin="0,0,8,0"
-                                                    AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
-                                                    ToolTip="Estimated shooting depth. Switching units preserves the same physical depth. Used only by Color recovery and Apply Red Filter."/>
-                                            <TextBlock Grid.Column="2" Text="{Binding DepthLabel}" FontSize="11" Foreground="#4DDCC3"
-                                                       VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <ComboBox Grid.Column="3" Width="50" MinHeight="20" Height="20" Padding="2,0"
-                                                      FontSize="11" SelectedIndex="{Binding UnitIndex}"
-                                                      AutomationProperties.Name="Depth unit">
-                                                <ComboBoxItem Content="ft"/>
-                                                <ComboBoxItem Content="m"/>
-                                            </ComboBox>
-                                        </Grid>
-                                        <Grid x:Name="WaterTypeRow" Margin="0,0,0,6" Style="{StaticResource DiveConditionInput}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="Water type" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                            <ComboBox Grid.Column="1" MinHeight="20" Height="20" Padding="2,0" FontSize="11"
-                                                      SelectedIndex="{Binding WaterIndex}" AutomationProperties.Name="Water type"
-                                                      ToolTip="Blue open-ocean or green coastal water. Used only by Color recovery and Apply Red Filter.">
-                                                <ComboBoxItem Content="Blue / open ocean"/>
-                                                <ComboBoxItem Content="Green / coastal water"/>
-                                            </ComboBox>
-                                        </Grid>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
                             <Border x:Name="RgbGainGroup" Style="{StaticResource AdjustmentGroup}"
                                     AutomationProperties.Name="RGB channel gain" AutomationProperties.AutomationId="RgbGainGroup">
                                 <StackPanel>
@@ -877,6 +828,45 @@
                                                   AutomationProperties.Name="Color and detail section" AutomationProperties.AutomationId="ColorCorrectionToggle"/>
                                     <StackPanel x:Name="ColorCorrectionContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
                                                 Visibility="{Binding IsChecked, ElementName=ColorCorrectionToggle, Converter={StaticResource BoolVisibility}}">
+                                        <TextBlock x:Name="DiveConditionsHint" Style="{StaticResource DiveConditionsHint}"
+                                                   Text="Set Color recovery or Apply Red Filter above 0% to use these."
+                                                   FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,0,0,6"
+                                                   AutomationProperties.AutomationId="DiveConditionsHint"/>
+                                        <Grid x:Name="DepthRow" Margin="0,0,0,2" Style="{StaticResource DiveConditionInput}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Depth" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <Slider Grid.Column="1" Minimum="0" Maximum="60" Value="{Binding DepthMeters, Mode=TwoWay}"
+                                                    SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True"
+                                                    Height="20" Margin="0,0,8,0"
+                                                    AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
+                                                    ToolTip="Estimated shooting depth. Switching units preserves the same physical depth. Used only by Color recovery and Apply Red Filter."/>
+                                            <TextBlock Grid.Column="2" Text="{Binding DepthLabel}" FontSize="11" Foreground="#4DDCC3"
+                                                       VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <ComboBox Grid.Column="3" Width="50" MinHeight="20" Height="20" Padding="2,0"
+                                                      FontSize="11" SelectedIndex="{Binding UnitIndex}"
+                                                      AutomationProperties.Name="Depth unit">
+                                                <ComboBoxItem Content="ft"/>
+                                                <ComboBoxItem Content="m"/>
+                                            </ComboBox>
+                                        </Grid>
+                                        <Grid x:Name="WaterTypeRow" Margin="0,0,0,6" Style="{StaticResource DiveConditionInput}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Water type" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <ComboBox Grid.Column="1" MinHeight="20" Height="20" Padding="2,0" FontSize="11"
+                                                      SelectedIndex="{Binding WaterIndex}" AutomationProperties.Name="Water type"
+                                                      ToolTip="Blue open-ocean or green coastal water. Used only by Color recovery and Apply Red Filter.">
+                                                <ComboBoxItem Content="Blue / open ocean"/>
+                                                <ComboBoxItem Content="Green / coastal water"/>
+                                            </ComboBox>
+                                        </Grid>
                                         <local:AdjustmentControl Label="Color recovery (%)" CompactLabel="Color recovery (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Strength}"
                                             ToolTip="How strongly to compensate for the underwater color cast."/>
                                         <local:AdjustmentControl x:Name="DistanceControl" Style="{StaticResource DiveConditionInput}" Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"

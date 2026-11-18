@@ -75,6 +75,7 @@ public sealed class FileActivity : INotifyPropertyChanged
             state = value;
             PropertyChanged?.Invoke(this, new(nameof(State)));
             PropertyChanged?.Invoke(this, new(nameof(IsAvailable)));
+            PropertyChanged?.Invoke(this, new(nameof(CanView)));
             PropertyChanged?.Invoke(this, new(nameof(CanReload)));
             PropertyChanged?.Invoke(this, new(nameof(ReloadLabel)));
             PropertyChanged?.Invoke(this, new(nameof(LocationLabel)));
@@ -84,6 +85,7 @@ public sealed class FileActivity : INotifyPropertyChanged
 
     public bool IsAvailable => state == FileActivityState.Available;
     public bool CanReload => IsAvailable || state == FileActivityState.Recycled && RecycledItem is not null;
+    public bool CanView => CanReload;
     public string ReloadLabel => state == FileActivityState.Recycled ? "Restore to edit" : "Reload to edit";
     public string LocationLabel => state == FileActivityState.Recycled ? "Open Recycle Bin" : "Show in File Explorer";
 

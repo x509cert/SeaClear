@@ -25,7 +25,7 @@
         </DockPanel>
         <Border Grid.Row="1" Background="#050C11" CornerRadius="8" BorderBrush="#24343F" BorderThickness="1" ClipToBounds="True">
             <Grid>
-                <TextBlock Text="{Binding Status}" Foreground="#9EB2BE" TextWrapping="Wrap" TextAlignment="Center"
+                <TextBlock x:Name="PeekStatus" Text="{Binding Status}" Foreground="#9EB2BE" TextWrapping="Wrap" TextAlignment="Center"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
