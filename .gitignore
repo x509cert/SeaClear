@@ -4,3 +4,4 @@
 *.user
 artifacts/
 tools/ffmpeg/
+tools/ffmpeg-arm64/

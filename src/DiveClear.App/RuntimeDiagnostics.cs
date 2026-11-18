@@ -20,6 +20,7 @@ internal readonly record struct RuntimeSample
     internal int Gen0Collections { get; init; }
     internal int Gen1Collections { get; init; }
     internal int Gen2Collections { get; init; }
+    internal GpuSnapshot? Gpu { get; init; }
 }
 
 internal sealed class DiagnosticsHistory
@@ -81,6 +82,7 @@ internal sealed class RuntimeDiagnostics : IDisposable
             privateBytes = process.PrivateMemorySize64;
             text.AppendLine($"Working set:          {MiB(workingSet.Value)}");
             text.AppendLine($"Private committed:    {MiB(privateBytes.Value)}");
+            text.AppendLine($"Process threads:      {process.Threads.Count}");
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds optimized Release binaries for Windows x64 or ARM64, with optional tests and launch.
+Builds optimized Release binaries, optionally creating self-contained x64 and ARM64 ZIPs.
 .EXAMPLE
 .\build.ps1
 .EXAMPLE
@@ -9,6 +9,8 @@ Builds optimized Release binaries for Windows x64 or ARM64, with optional tests 
 .\build.ps1 -Test -Run
 .EXAMPLE
 .\build.ps1 -Setup -Run
+.EXAMPLE
+.\build.ps1 -Bundle
 #>
 [CmdletBinding()]
 param(
@@ -16,7 +18,8 @@ param(
     [string]$Architecture = 'Auto',
     [switch]$Test,
     [switch]$Run,
-    [switch]$Setup
+    [switch]$Setup,
+    [switch]$Bundle
 )
 
 Set-StrictMode -Version Latest
@@ -36,6 +39,12 @@ $architectures = switch ($Architecture) {
     'Auto' { $nativeArchitecture }
     'All' { 'x64'; 'arm64' }
     default { $Architecture.ToLowerInvariant() }
+}
+if ($Bundle) {
+    if ($Architecture -notin @('Auto', 'All')) {
+        throw '-Bundle creates both architectures. Omit -Architecture or use -Architecture All.'
+    }
+    $architectures = @('x64', 'arm64')
 }
 if (($Run -or $Test) -and $nativeArchitecture -notin $architectures) {
     throw "Testing and launching require a native $nativeArchitecture build. Use -Architecture Auto or All."
@@ -67,6 +76,79 @@ if ($Test) {
     & $testExecutable
     if ($LASTEXITCODE -ne 0) {
         throw "SeaClear tests failed with exit code $LASTEXITCODE."
+    }
+}
+
+if ($Bundle) {
+    $appProject = Join-Path $PSScriptRoot 'src\DiveClear.App\DiveClear.App.csproj'
+    $artifacts = Join-Path $PSScriptRoot 'artifacts'
+    New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
+    $staging = Join-Path $artifacts ('bundle-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    try {
+        foreach ($target in $architectures) {
+            & (Join-Path $PSScriptRoot 'setup-video.ps1') -Architecture $target
+            $videoDirectory = Join-Path $PSScriptRoot 'tools\ffmpeg'
+            if ($target -eq 'arm64') {
+                $videoDirectory = Join-Path $PSScriptRoot 'tools\ffmpeg-arm64'
+            }
+            $runtime = "win-$target"
+            $publishDirectory = Join-Path $staging "SeaClear-$runtime"
+            Write-Host "Publishing self-contained SeaClear for $runtime..."
+            & dotnet publish $appProject --configuration Release --runtime $runtime --self-contained true --nologo `
+                --output $publishDirectory "-p:PlatformTarget=$target" "-p:VideoToolsDirectory=$videoDirectory" `
+                -p:PublishSingleFile=false -p:PublishTrimmed=false -p:PublishAot=false `
+                -p:DebugType=None -p:DebugSymbols=false -p:Optimize=true -p:TieredCompilation=true `
+                -p:TieredPGO=true -p:TieredCompilationQuickJitForLoops=true
+            if ($LASTEXITCODE -ne 0) {
+                throw "SeaClear $runtime publish failed with exit code $LASTEXITCODE."
+            }
+            foreach ($file in @('SeaClear.exe', 'SeaClear.runtimeconfig.json', 'coreclr.dll', 'hostfxr.dll',
+                    'hostpolicy.dll', 'PresentationFramework.dll', 'PresentationNative_cor3.dll',
+                    'LlmPrompt.md', 'tools\ffmpeg\ffmpeg.exe', 'tools\ffmpeg\ffprobe.exe')) {
+                if (-not (Test-Path -LiteralPath (Join-Path $publishDirectory $file) -PathType Leaf)) {
+                    throw "SeaClear $runtime bundle is missing $file."
+                }
+            }
+            $expectedMachine = if ($target -eq 'x64') { 0x8664 } else { 0xaa64 }
+            foreach ($file in @('SeaClear.exe', 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll',
+                    'PresentationNative_cor3.dll', 'tools\ffmpeg\ffmpeg.exe', 'tools\ffmpeg\ffprobe.exe')) {
+                $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead((Join-Path $publishDirectory $file)))
+                try {
+                    $reader.BaseStream.Position = 0x3c
+                    $header = $reader.ReadInt32()
+                    $reader.BaseStream.Position = $header
+                    if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $expectedMachine) {
+                        throw "SeaClear $runtime bundle contains an invalid or wrong-architecture binary: $file."
+                    }
+                }
+                finally {
+                    $reader.Dispose()
+                }
+            }
+            @"
+SeaClear for Windows 11 ($target)
+
+Extract this entire ZIP to a folder, then double-click SeaClear.exe.
+Keep all extracted files and folders together. Do not run inside the ZIP.
+
+The .NET desktop runtime and native $target FFmpeg/ffprobe tools are included.
+No SDK, runtime installation, administrator access, PATH changes, or setup script is needed.
+Editing runs locally and does not require an internet connection.
+
+Third-party licenses and notices are included alongside the runtime and in tools\ffmpeg.
+"@ | Set-Content -LiteralPath (Join-Path $publishDirectory 'START-HERE.txt') -Encoding UTF8
+            $archive = Join-Path $staging "SeaClear-$runtime.zip"
+            Compress-Archive -Path (Join-Path $publishDirectory '*') -DestinationPath $archive -CompressionLevel Optimal
+        }
+        foreach ($target in $architectures) {
+            $name = "SeaClear-win-$target.zip"
+            Move-Item -LiteralPath (Join-Path $staging $name) -Destination (Join-Path $artifacts $name) -Force
+            Write-Host "Bundle created: $(Join-Path $artifacts $name)"
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $staging -Recurse -Force
     }
 }
 

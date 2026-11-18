@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace DiveClear.App;
 
-public enum DiagnosticsGraphKind { Memory, Allocations, Collections }
+public enum DiagnosticsGraphKind { Memory, Allocations, Collections, GpuMemory, GpuUtilization, GpuEngines }
 
 public sealed class DiagnosticsGraph : FrameworkElement
 {
@@ -21,6 +21,7 @@ public sealed class DiagnosticsGraph : FrameworkElement
         MakePen("#F6C761"), MakePen("#FF6A75"), MakePen("#4DDCC3")
     ];
     private static readonly Typeface Typeface = new("Segoe UI");
+    private static readonly string[] EngineTypes = ["3D", "Compute", "Copy", "VideoDecode", "VideoEncode"];
     internal DiagnosticsHistory? History { get; set; }
 
     public DiagnosticsGraphKind Kind
@@ -39,12 +40,27 @@ public sealed class DiagnosticsGraph : FrameworkElement
         var plot = new Rect(64, 8, Math.Max(0, width - 76), Math.Max(0, height - 30));
         if (plot.Width <= 0 || plot.Height <= 0 || History is not { Count: > 0 } history)
             return;
-        double peak = 1;
-        int seriesCount = Kind == DiagnosticsGraphKind.Memory ? 6 : Kind == DiagnosticsGraphKind.Allocations ? 1 : 3;
+        bool percentage = Kind is DiagnosticsGraphKind.GpuUtilization or DiagnosticsGraphKind.GpuEngines;
+        double peak = percentage ? 100 : 1;
+        int seriesCount = Kind switch
+        {
+            DiagnosticsGraphKind.Memory or DiagnosticsGraphKind.GpuEngines => 6,
+            DiagnosticsGraphKind.GpuMemory => 4,
+            DiagnosticsGraphKind.GpuUtilization => 2,
+            DiagnosticsGraphKind.Allocations => 1,
+            _ => 3
+        };
+        bool hasData = false;
         for (int i = 0; i < history.Count; i++)
             for (int series = 0; series < seriesCount; series++)
-                peak = Math.Max(peak, Value(history[i], series) ?? 0);
-        peak = Math.Ceiling(peak * 1.1);
+                if (Value(history[i], series) is double value)
+                {
+                    hasData = true;
+                    if (!percentage)
+                        peak = Math.Max(peak, value);
+                }
+        if (!percentage)
+            peak = Math.Ceiling(peak * 1.1);
         long latest = history[history.Count - 1].Timestamp;
         for (int i = 0; i <= 4; i++)
         {
@@ -58,6 +74,8 @@ public sealed class DiagnosticsGraph : FrameworkElement
         Label(context, "-5 min", new Point(plot.Left, plot.Bottom + 2));
         Label(context, "-2.5 min", new Point(plot.Left + plot.Width / 2 - 22, plot.Bottom + 2));
         Label(context, "now", new Point(plot.Right - 24, plot.Bottom + 2));
+        if (!hasData && Kind is DiagnosticsGraphKind.GpuMemory or DiagnosticsGraphKind.GpuUtilization or DiagnosticsGraphKind.GpuEngines)
+            Label(context, "GPU data unavailable / collecting baseline", new Point(plot.Left + 4, plot.Top + 8));
         if (Kind == DiagnosticsGraphKind.Collections)
         {
             for (int generation = 0; generation < 3; generation++)
@@ -111,6 +129,15 @@ public sealed class DiagnosticsGraph : FrameworkElement
     private double? Value(RuntimeSample sample, int series) => Kind switch
     {
         DiagnosticsGraphKind.Allocations => sample.AllocationMiBPerSecond,
+        DiagnosticsGraphKind.GpuMemory => (series switch
+        {
+            0 => sample.Gpu?.ProcessDedicatedBytes,
+            1 => sample.Gpu?.ProcessSharedBytes,
+            2 => sample.Gpu?.SystemDedicatedBytes,
+            _ => sample.Gpu?.SystemSharedBytes
+        }) / 1048576.0,
+        DiagnosticsGraphKind.GpuUtilization => series == 0 ? sample.Gpu?.ProcessEngines?.BusiestPercent : sample.Gpu?.SystemEngines?.BusiestPercent,
+        DiagnosticsGraphKind.GpuEngines => EngineValue(sample.Gpu, series),
         DiagnosticsGraphKind.Collections => series switch
         {
             0 => sample.Gen0Collections,
@@ -127,6 +154,16 @@ public sealed class DiagnosticsGraph : FrameworkElement
             _ => sample.PinnedObjectBytes
         }) / 1048576.0
     };
+
+    private static double? EngineValue(GpuSnapshot? gpu, int series)
+    {
+        if (gpu?.SystemEngines is not { } engines)
+            return null;
+        return engines.ByType.Where(pair => series < EngineTypes.Length
+                ? pair.Key.StartsWith(EngineTypes[series], StringComparison.OrdinalIgnoreCase)
+                : !EngineTypes.Any(type => pair.Key.StartsWith(type, StringComparison.OrdinalIgnoreCase)))
+            .Select(pair => pair.Value).DefaultIfEmpty().Max();
+    }
 
     private void Label(DrawingContext context, string value, Point point)
         => context.DrawText(new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,

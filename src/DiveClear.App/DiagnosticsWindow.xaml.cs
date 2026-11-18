@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -7,9 +8,11 @@ namespace DiveClear.App;
 public partial class DiagnosticsWindow : Window
 {
     private readonly RuntimeDiagnostics diagnostics = new();
+    private readonly GpuDiagnostics gpu = new();
     private readonly DispatcherTimer timer;
     private readonly EditorViewModel? editor;
     internal bool IsSampling => timer.IsEnabled;
+    internal Task GpuSamplingCompletion => gpu.Completion;
     internal DiagnosticsHistory History { get; } = new();
 
     public DiagnosticsWindow() : this(null) { }
@@ -18,7 +21,8 @@ public partial class DiagnosticsWindow : Window
     {
         this.editor = editor;
         InitializeComponent();
-        MemoryGraph.History = AllocationGraph.History = CollectionGraph.History = History;
+        MemoryGraph.History = AllocationGraph.History = CollectionGraph.History
+            = GpuMemoryGraph.History = GpuUtilizationGraph.History = GpuEnginesGraph.History = History;
         CommandBindings.Add(new CommandBinding(MainWindow.DiagnosticsCommand, (_, _) => Close()));
         timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += Refresh;
@@ -27,6 +31,7 @@ public partial class DiagnosticsWindow : Window
             timer.Stop();
             timer.Tick -= Refresh;
             diagnostics.Dispose();
+            gpu.Dispose();
         };
         Sample();
         timer.Start();
@@ -47,14 +52,23 @@ public partial class DiagnosticsWindow : Window
 
     private void Sample()
     {
-        DiagnosticsText.Text = diagnostics.Sample() + (editor is null ? "" : Environment.NewLine + editor.PlaybackDiagnostics.Describe());
-        var sample = diagnostics.Latest;
+        var gpuSample = gpu.Latest;
+        GpuSummary.Text = gpuSample.Summary;
+        DiagnosticsText.Text = diagnostics.Sample() + Environment.NewLine + gpuSample.Describe()
+            + (editor is null ? "" : Environment.NewLine + editor.PlaybackDiagnostics.Describe());
+        var sample = diagnostics.Latest with
+        {
+            Gpu = gpuSample.Timestamp != 0 && Stopwatch.GetElapsedTime(gpuSample.Timestamp).TotalSeconds <= 3 ? gpuSample : null
+        };
         History.Add(sample);
         CollectionSummary.Text = $"GC collections since last sample: Gen 0 +{sample.Gen0Collections} / Gen 1 +{sample.Gen1Collections} / Gen 2 +{sample.Gen2Collections}"
             + (sample.PauseMilliseconds is double pause ? $" | pause {pause:F1} ms" : " | collecting baseline");
         MemoryGraph.InvalidateVisual();
         AllocationGraph.InvalidateVisual();
         CollectionGraph.InvalidateVisual();
+        GpuMemoryGraph.InvalidateVisual();
+        GpuUtilizationGraph.InvalidateVisual();
+        GpuEnginesGraph.InvalidateVisual();
     }
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 

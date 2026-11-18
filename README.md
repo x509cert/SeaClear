@@ -62,7 +62,11 @@ Open a folder or drop it onto SeaClear, then use the thumbnail ribbon or **Left 
 
 ## Get started
 
-SeaClear is a **Windows desktop application** (tested on Windows 11), built with C# / WPF on .NET 10. Install the .NET 10 SDK with Windows desktop support, then run this from the repository folder:
+SeaClear is a **Windows desktop application** (tested on Windows 11). For a portable download, choose `SeaClear-win-x64.zip` for Intel/AMD PCs or `SeaClear-win-arm64.zip` for ARM64 PCs, extract the **entire ZIP**, and double-click `SeaClear.exe`. Keep the extracted files together. These bundles include the .NET desktop runtime and native FFmpeg video tools: no installer, administrator access, separate downloads, or internet connection is needed to run them.
+
+### Build from source
+
+Install the .NET 10 SDK with Windows desktop support, then run this from the repository folder:
 
 ```powershell
 .\build.ps1 -Setup -Run
@@ -73,6 +77,14 @@ The first `-Setup` run downloads portable FFmpeg tools for video support. For ph
 ```powershell
 .\build.ps1 -Run
 ```
+
+To create **both** portable ZIPs in `artifacts`:
+
+```powershell
+.\build.ps1 -Bundle
+```
+
+Bundling downloads missing video tools automatically and publishes a self-contained app for each CPU architecture. Internet access is required on the build machine to restore dependencies and download missing tools, not on the recipient's PC.
 
 ## Keep expectations realistic
 

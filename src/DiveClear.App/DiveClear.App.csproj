@@ -9,8 +9,12 @@
     <Content Include="LlmPrompt.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('..\..\tools\ffmpeg')">
-    <Content Include="..\..\tools\ffmpeg\**\*">
+  <PropertyGroup>
+    <VideoToolsDirectory Condition="'$(VideoToolsDirectory)' == ''">$(MSBuildThisFileDirectory)..\..\tools\ffmpeg</VideoToolsDirectory>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('$(VideoToolsDirectory)')">
+    <Content Include="$(VideoToolsDirectory)\**\*">
       <Link>tools\ffmpeg\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
@@ -32,5 +36,15 @@
     <Product>SeaClear</Product>
     <ApplicationIcon>Assets\SeaClear.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <Target Name="CopyRuntimeNotices" AfterTargets="Publish" Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <_RuntimeNotice Include="%(ResolvedRuntimePack.PackageDirectory)\LICENSE*;%(ResolvedRuntimePack.PackageDirectory)\THIRD-PARTY-NOTICES*">
+        <RuntimePack>%(ResolvedRuntimePack.Identity)</RuntimePack>
+      </_RuntimeNotice>
+    </ItemGroup>
+    <Copy SourceFiles="@(_RuntimeNotice)"
+          DestinationFiles="@(_RuntimeNotice->'$(PublishDir)licenses\%(RuntimePack)\%(Filename)%(Extension)')" />
+  </Target>
 
 </Project>

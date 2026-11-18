@@ -258,6 +258,62 @@ internal static partial class Program
 
     private static async Task RunDiagnosticsTests()
     {
+        Test("GPU diagnostics separate process memory and aggregate utilization by physical engine across adapters", () =>
+        {
+            var sample = GpuSnapshot.FromCounters(42,
+                [new("pid_42_luid_A", 3 * 1048576), new("pid_42_luid_B", 4 * 1048576), new("pid_420_luid_A", 100 * 1048576)],
+                [new("pid_42_luid_A", 2 * 1048576)],
+                [new("luid_A", 100 * 1048576), new("luid_B", 200 * 1048576)], null,
+                [
+                    new("pid_42_luid_A_phys_0_eng_0_engtype_3D", 20),
+                    new("pid_7_luid_A_phys_0_eng_0_engtype_3D", 50),
+                    new("pid_42_luid_A_phys_0_eng_1_engtype_Compute", 45),
+                    new("pid_7_luid_A_phys_0_eng_1_engtype_Compute", 10),
+                    new("pid_42_luid_B_phys_0_eng_0_engtype_3D", 40),
+                    new("pid_420_luid_B_phys_0_eng_0_engtype_3D", 50),
+                    new("pid_42_luid_A_phys_0_eng_2_engtype_Copy", 0),
+                    new("pid_7_luid_A_phys_0_eng_3_engtype_VideoEncode", 80)
+                ]);
+            Check(sample.ProcessDedicatedBytes == 7 * 1048576 && sample.ProcessSharedBytes == 2 * 1048576
+                && sample.SystemDedicatedBytes == 300 * 1048576 && sample.SystemSharedBytes is null,
+                "GPU memory mixed process IDs, omitted an adapter or treated an unavailable counter as zero.");
+            Check(sample.ProcessEngines is { BusiestPercent: 45, ActiveCount: 3 } process
+                && process.ByType["3D"] == 40 && process.ByType["Compute"] == 45 && process.ByType["Copy"] == 0
+                && sample.SystemEngines is { BusiestPercent: 90 } system
+                && system.ByType["3D"] == 90 && system.ByType["Compute"] == 55 && system.ByType["VideoEncode"] == 80,
+                "GPU utilization summed different engines or adapters, or omitted other applications on the same engine.");
+            string text = sample.Describe();
+            Check(text.Contains("GPU threads:") && text.Contains("Not exposed") && text.Contains("FFmpeg GPU work")
+                && text.Contains("System shared:        Unavailable") && sample.Summary.Contains("MiB"),
+                "GPU diagnostics hid thread-count limitations, process scope or missing counters.");
+            var baseline = GpuSnapshot.FromCounters(42, null, null, null, null, null);
+            Check(baseline.ProcessEngines is null && baseline.ProcessDedicatedBytes is null
+                && baseline.Describe().Contains("collecting baseline") && baseline.Summary.Contains("Unavailable"),
+                "Missing GPU data invented zero utilization or memory usage.");
+            var idle = GpuSnapshot.FromCounters(99, [], [], [], [],
+                [new("pid_42_luid_A_phys_0_eng_0_engtype_3D", 150)]);
+            Check(idle.ProcessDedicatedBytes == 0 && idle.ProcessEngines is { BusiestPercent: 0, ActiveCount: 0 }
+                && idle.SystemEngines?.BusiestPercent == 100,
+                "An idle process was attributed another process's GPU activity or percentages exceeded 100.");
+        });
+        await TestAsync("Windows GPU telemetry samples off-thread and releases its query when stopped", async () =>
+        {
+            using var gpu = new GpuDiagnostics();
+            await WaitUntil(() => gpu.Latest.Time != default, "GPU sampling did not publish data or an unavailable status.");
+            await Task.Delay(1200);
+            var sample = gpu.Latest;
+            Console.WriteLine("GPU probe: " + sample.Summary.ReplaceLineEndings(" | "));
+            Check(sample.ProcessDedicatedBytes is null or >= 0 && sample.ProcessSharedBytes is null or >= 0
+                && sample.SystemDedicatedBytes is null or >= 0 && sample.SystemSharedBytes is null or >= 0
+                && (sample.ProcessEngines is null || sample.ProcessEngines.BusiestPercent is >= 0 and <= 100)
+                && (sample.SystemEngines is null || sample.SystemEngines.BusiestPercent is >= 0 and <= 100),
+                "Windows GPU sampling returned invalid memory or utilization.");
+            gpu.Dispose();
+            await gpu.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+            var stopped = gpu.Latest;
+            await Task.Delay(100);
+            Check(ReferenceEquals(stopped, gpu.Latest), "GPU counters kept refreshing after disposal.");
+        });
         Test("Playback diagnostics bound slow history and exclude paused time and superseded playback", () =>
         {
             var diagnostics = new PlaybackDiagnostics();
@@ -347,10 +403,16 @@ internal static partial class Program
         {
             var history = new DiagnosticsHistory();
             for (int i = 0; i <= 2 * DiagnosticsHistory.DurationSeconds; i++)
-                history.Add(new RuntimeSample { Timestamp = i * Stopwatch.Frequency, ManagedBytes = i });
+                history.Add(new RuntimeSample
+                {
+                    Timestamp = i * Stopwatch.Frequency,
+                    ManagedBytes = i,
+                    Gpu = new GpuSnapshot { ProcessDedicatedBytes = i }
+                });
             Check(history.Count == DiagnosticsHistory.Capacity, "Diagnostics history grew without a bound or lost recent samples.");
             for (int i = 0; i < history.Count; i++)
-                Check(history[i].ManagedBytes == DiagnosticsHistory.DurationSeconds + i, "History wrapped in the wrong order.");
+                Check(history[i].ManagedBytes == DiagnosticsHistory.DurationSeconds + i
+                    && history[i].Gpu?.ProcessDedicatedBytes == history[i].ManagedBytes, "Runtime/GPU history wrapped in the wrong order.");
             long resumed = (3 * DiagnosticsHistory.DurationSeconds + 1) * Stopwatch.Frequency;
             history.Add(new RuntimeSample { Timestamp = resumed });
             Check(history.Count == 1 && history[0].Timestamp == resumed, "Delayed sampling kept values outside the five-minute window.");
@@ -372,7 +434,7 @@ internal static partial class Program
                 && second.CommittedBytes > 0 && second.LargeObjectBytes is not null && second.PinnedObjectBytes is not null,
                 "The graph did not capture collection events, interval rates, or available GC heap counters.");
         });
-        Test("Diagnostics graphs render memory series, allocations, and generation events", () =>
+        Test("Diagnostics graphs render runtime and GPU memory, utilization, engine activity and GC events", () =>
         {
             var history = new DiagnosticsHistory();
             for (int i = 0; i < 2; i++)
@@ -388,7 +450,25 @@ internal static partial class Program
                     AllocationMiBPerSecond = i == 0 ? null : 10,
                     Gen0Collections = 3,
                     Gen1Collections = 2,
-                    Gen2Collections = 1
+                    Gen2Collections = 1,
+                    Gpu = new GpuSnapshot
+                    {
+                        ProcessDedicatedBytes = 10 * 1048576,
+                        ProcessSharedBytes = 20 * 1048576,
+                        SystemDedicatedBytes = 30 * 1048576,
+                        SystemSharedBytes = 40 * 1048576,
+                        ProcessEngines = new GpuEngineStatistics(20, 1, new Dictionary<string, double>()),
+                        SystemEngines = new GpuEngineStatistics(80, 7, new Dictionary<string, double>
+                        {
+                            ["3D"] = 10,
+                            ["Compute_0"] = 20,
+                            ["Compute_1"] = 30,
+                            ["Copy"] = 40,
+                            ["VideoDecode"] = 50,
+                            ["VideoEncode"] = 60,
+                            ["VideoProcessing"] = 80
+                        })
+                    }
                 });
             foreach (var kind in Enum.GetValues<DiagnosticsGraphKind>())
             {
@@ -403,15 +483,73 @@ internal static partial class Program
                 for (int i = 0; i < pixels.Length; i += 4)
                     hasSeries |= pixels[i] > pixels[i + 1] + 40 && pixels[i + 1] > pixels[i + 2] + 40;
                 Check(hasSeries, $"{kind} graph drew only its labels/background, not sample data.");
-                if (kind == DiagnosticsGraphKind.Memory)
-                    foreach (string color in new[] { "#61A8FF", "#B697FF", "#55DD98", "#F6C761", "#FF6A75", "#4DDCC3" })
+                int expectedSeries = kind switch
+                {
+                    DiagnosticsGraphKind.Memory or DiagnosticsGraphKind.GpuEngines => 6,
+                    DiagnosticsGraphKind.GpuMemory => 4,
+                    DiagnosticsGraphKind.GpuUtilization => 2,
+                    _ => 0
+                };
+                foreach (string color in new[] { "#61A8FF", "#B697FF", "#55DD98", "#F6C761", "#FF6A75", "#4DDCC3" }.Take(expectedSeries))
+                {
+                    var expected = (Color)ColorConverter.ConvertFromString(color);
+                    bool found = false;
+                    for (int i = 0; i < pixels.Length; i += 4)
+                        found |= pixels[i] == expected.B && pixels[i + 1] == expected.G && pixels[i + 2] == expected.R;
+                    Check(found, $"{kind} graph omitted the {color} series.");
+                }
+                if (kind is DiagnosticsGraphKind.GpuUtilization or DiagnosticsGraphKind.GpuEngines)
+                {
+                    int y = kind == DiagnosticsGraphKind.GpuUtilization ? 30 : 85;
+                    var expected = (Color)ColorConverter.ConvertFromString("#B697FF");
+                    var points = Enumerable.Range(0, pixels.Length / 4).Where(pixel =>
                     {
-                        var expected = (Color)ColorConverter.ConvertFromString(color);
-                        bool found = false;
-                        for (int i = 0; i < pixels.Length; i += 4)
-                            found |= pixels[i] == expected.B && pixels[i + 1] == expected.G && pixels[i + 2] == expected.R;
-                        Check(found, $"Memory graph omitted the {color} series.");
-                    }
+                        int offset = pixel * 4;
+                        return pixels[offset] == expected.B && pixels[offset + 1] == expected.G && pixels[offset + 2] == expected.R;
+                    }).Select(pixel => (X: pixel % 400, Y: pixel / 400)).ToArray();
+                    Check(points.Any(point => point.X >= 385 && Math.Abs(point.Y - y) <= 2),
+                        $"{kind} did not use a fixed 0-100% scale or the busiest compute engine: {string.Join(", ", points.Take(8))}.");
+                }
+            }
+        });
+        Test("GPU graphs leave missing samples as gaps instead of connecting them or drawing zero usage", () =>
+        {
+            foreach (var kind in new[] { DiagnosticsGraphKind.GpuMemory, DiagnosticsGraphKind.GpuUtilization, DiagnosticsGraphKind.GpuEngines })
+            {
+                var history = new DiagnosticsHistory();
+                for (int i = 0; i < 5; i++)
+                    history.Add(new RuntimeSample
+                    {
+                        Timestamp = i * 60 * Stopwatch.Frequency,
+                        Gpu = i == 2 ? null : new GpuSnapshot
+                        {
+                            ProcessDedicatedBytes = 20 * 1048576,
+                            ProcessEngines = new GpuEngineStatistics(20, 1, new Dictionary<string, double>()),
+                            SystemEngines = new GpuEngineStatistics(80, 1, new Dictionary<string, double> { ["3D"] = 20 })
+                        }
+                    });
+                byte[] Render(DiagnosticsHistory samples)
+                {
+                    var graph = new DiagnosticsGraph { History = samples, Kind = kind };
+                    graph.Measure(new Size(400, 140));
+                    graph.Arrange(new Rect(0, 0, 400, 140));
+                    var bitmap = new RenderTargetBitmap(400, 140, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(graph);
+                    return ReadPixels(bitmap);
+                }
+                bool Colored(byte[] pixels, int x) => Enumerable.Range(8, 112).Any(y =>
+                {
+                    int offset = (y * 400 + x) * 4;
+                    return pixels[offset] > pixels[offset + 1] + 40 && pixels[offset + 1] > pixels[offset + 2] + 40;
+                });
+                var rendered = Render(history);
+                Check(Colored(rendered, 160) && !Colored(rendered, 258) && Colored(rendered, 350),
+                    $"{kind} bridged a missing GPU sample or failed to resume after it.");
+                var unavailable = new DiagnosticsHistory();
+                unavailable.Add(new RuntimeSample { Timestamp = Stopwatch.Frequency });
+                rendered = Render(unavailable);
+                Check(!Enumerable.Range(64, 325).Any(x => Colored(rendered, x)),
+                    $"{kind} drew unavailable GPU counters as a zero-usage line.");
             }
         });
         await TestAsync("Alt+D diagnostics routes from editing controls, refreshes, and stops when closed", async () =>
@@ -437,15 +575,20 @@ internal static partial class Program
                 var memoryGraph = (DiagnosticsGraph)diagnostics.FindName("MemoryGraph");
                 var allocationGraph = (DiagnosticsGraph)diagnostics.FindName("AllocationGraph");
                 var collectionGraph = (DiagnosticsGraph)diagnostics.FindName("CollectionGraph");
+                var gpuGraphs = new[] { "GpuMemoryGraph", "GpuUtilizationGraph", "GpuEnginesGraph" }
+                    .Select(name => (DiagnosticsGraph)diagnostics.FindName(name)).ToArray();
                 Check(ReferenceEquals(memoryGraph.History, diagnostics.History)
                     && ReferenceEquals(allocationGraph.History, diagnostics.History)
-                    && ReferenceEquals(collectionGraph.History, diagnostics.History) && diagnostics.History.Count == 1,
+                    && ReferenceEquals(collectionGraph.History, diagnostics.History)
+                    && gpuGraphs.All(graph => ReferenceEquals(graph.History, diagnostics.History)) && diagnostics.History.Count == 1,
                     "Diagnostics graphs are not sharing the initial sample.");
                 Check(text.IsReadOnly && !text.IsUndoEnabled && text.Text.Contains("PROCESS MEMORY")
                     && text.Text.Contains("Managed heap estimate") && text.Text.Contains("MEMORY PRESSURE")
                     && text.Text.Contains("Collections Gen 0/1/2") && text.Text.Contains("Total GC pause")
-                    && text.Text.Contains("PLAYBACK STAGE TIMINGS"),
-                    "The diagnostics panel is missing memory, pressure, or GC counters.");
+                    && text.Text.Contains("PLAYBACK STAGE TIMINGS") && text.Text.Contains("GPU (ALL ADAPTERS)")
+                    && text.Text.Contains("GPU threads:") && text.Text.Contains("Process threads:")
+                    && ((TextBlock)diagnostics.FindName("GpuSummary")).Text.Contains("SeaClear:"),
+                    "The diagnostics panel is missing memory, pressure, GC or GPU counters.");
                 string first = text.Text;
                 text.Select(0, 7);
                 var timer = Stopwatch.StartNew();
@@ -455,10 +598,23 @@ internal static partial class Program
                     "Diagnostics did not refresh its rates or preserve text selection.");
                 Check(diagnostics.History.Count >= 2 && ((TextBlock)diagnostics.FindName("CollectionSummary")).Text.Contains("Gen 2"),
                     "The live graphs did not advance alongside the text counters.");
+                await WaitUntil(() => Enumerable.Range(0, diagnostics.History.Count).Any(index => diagnostics.History[index].Gpu is not null),
+                    "GPU samples were not included in the live history.");
+                diagnostics.Width = diagnostics.MinWidth;
+                diagnostics.Height = diagnostics.MinHeight;
+                diagnostics.UpdateLayout();
+                var graphScroller = (ScrollViewer)diagnostics.FindName("GraphScroller");
+                graphScroller.ScrollToEnd();
+                diagnostics.UpdateLayout();
+                Check(graphScroller.ScrollableHeight > 0 && graphScroller.ViewportWidth >= graphScroller.ExtentWidth
+                    && gpuGraphs.All(graph => graph.ActualWidth >= 200 && graph.ActualHeight >= 40)
+                    && gpuGraphs[0].TranslatePoint(new Point(), diagnostics).X > memoryGraph.TranslatePoint(new Point(), diagnostics).X,
+                    "The GPU graphs were clipped or unreadable at the dialog's minimum size.");
                 var closeBinding = diagnostics.InputBindings.OfType<System.Windows.Input.KeyBinding>().Single(key =>
                     key.Key == System.Windows.Input.Key.D && key.Modifiers == System.Windows.Input.ModifierKeys.Alt);
                 ((System.Windows.Input.RoutedCommand)closeBinding.Command).Execute(null, text);
                 Check(!diagnostics.IsVisible && !diagnostics.IsSampling, "Closing diagnostics left its sampling timer running.");
+                await diagnostics.GpuSamplingCompletion.WaitAsync(TimeSpan.FromSeconds(10));
                 string closed = text.Text;
                 int closedSamples = diagnostics.History.Count;
                 await Task.Delay(1100);
@@ -472,6 +628,7 @@ internal static partial class Program
                 { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
                 reopened.RaiseEvent(escape);
                 Check(escape.Handled && !reopened.IsVisible && !reopened.IsSampling, "Escape did not close and stop diagnostics.");
+                await reopened.GpuSamplingCompletion.WaitAsync(TimeSpan.FromSeconds(10));
             }
             finally { window.Close(); }
         });
@@ -487,6 +644,7 @@ internal static partial class Program
                 await Task.Delay(30);
                 Check(!diagnostics.IsVisible && !diagnostics.IsSampling,
                     "Closing the diagnostics owner left a window or sampling timer alive.");
+                await diagnostics.GpuSamplingCompletion.WaitAsync(TimeSpan.FromSeconds(10));
             }
             finally
             {
