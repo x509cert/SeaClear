@@ -2294,7 +2294,7 @@ internal static partial class Program
         }
     }
 
-    private static readonly string[] AdjustmentSections = ["DiveConditions", "RgbGain", "RgbLuminosity", "ColorCorrection", "VideoExport"];
+    private static readonly string[] AdjustmentSections = ["RgbGain", "RgbLuminosity", "ColorCorrection", "VideoExport"];
 
     // The app's startup window opens maximized with most sections collapsed; tests that reuse it expect the normal layout.
     private static void RestoreNormalLayout(MainWindow window)
@@ -3040,17 +3040,17 @@ internal static partial class Program
                 var recovery = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Color recovery (%)");
                 var gains = new[] { "Red (%)", "Green (%)", "Blue (%)" }
                     .Select(label => FindVisuals<AdjustmentControl>(window).Single(control => control.Label == label)).ToArray();
-                double previousBottom = water.TranslatePoint(new Point(0, water.ActualHeight), window).Y;
+                double previousBottom = double.NegativeInfinity;
                 foreach (var gain in gains)
                 {
                     double top = gain.TranslatePoint(new Point(), window).Y;
-                    Check(top >= previousBottom && top < recovery.TranslatePoint(new Point(), window).Y,
-                        "RGB gains are not ordered directly below Water Type and before recovery.");
+                    Check(top >= previousBottom && top < water.TranslatePoint(new Point(), window).Y,
+                        "RGB gains are not ordered before the Color and Detail options.");
                     previousBottom = top + gain.ActualHeight;
                 }
-                Check(gains[0].TranslatePoint(new Point(), window).Y
+                Check(recovery.TranslatePoint(new Point(), window).Y
                     - water.TranslatePoint(new Point(0, water.ActualHeight), window).Y < 35,
-                    "Excessive spacing separates Water Type from the RGB gains.");
+                    "Excessive spacing separates Water type from Color recovery.");
                 var rgb = FindVisuals<AdjustmentControl>(window).Where(control =>
                     control.Label is "Red (%)" or "Green (%)" or "Blue (%)"
                     or "Red luminosity (%)" or "Green luminosity (%)" or "Blue luminosity (%)").ToArray();

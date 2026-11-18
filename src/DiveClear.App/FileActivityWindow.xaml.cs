@@ -25,9 +25,10 @@ public partial class FileActivityWindow : Window
     internal void View(FileActivity entry)
     {
         entry.Refresh();
-        if (!entry.IsAvailable)
+        if (!entry.CanView)
             return;
-        if (Peek is { } open && string.Equals(open.PeekPath, entry.Path, StringComparison.OrdinalIgnoreCase))
+        if (Peek is { } open && string.Equals(open.PeekPath, entry.Path, StringComparison.OrdinalIgnoreCase)
+            && open.RecycledItem == entry.RecycledItem)
         {
             open.Activate();
             return;

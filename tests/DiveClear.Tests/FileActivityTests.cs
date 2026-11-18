@@ -24,8 +24,25 @@ internal static partial class Program
             Check(firstItem != secondItem && !File.Exists(path), "Repeated recycling did not retain distinct identities.");
             try
             {
+                string firstCopyPath, secondCopyPath;
+                await using (var firstCopy = await RecycleBinService.CopyForViewingAsync(path, firstItem))
+                await using (var secondCopy = await RecycleBinService.CopyForViewingAsync(path, secondItem))
+                {
+                    firstCopyPath = firstCopy.Path;
+                    secondCopyPath = secondCopy.Path;
+                    Check(firstCopyPath != secondCopyPath && Path.GetFileName(firstCopyPath) == Path.GetFileName(path)
+                        && File.ReadAllBytes(firstCopyPath).SequenceEqual(first)
+                        && File.ReadAllBytes(secondCopyPath).SequenceEqual(second) && !File.Exists(path),
+                        "Viewing copies changed the original location or selected the wrong recycled file.");
+                }
+                Check(!File.Exists(firstCopyPath) && !Directory.Exists(Path.GetDirectoryName(firstCopyPath))
+                    && !File.Exists(secondCopyPath) && !Directory.Exists(Path.GetDirectoryName(secondCopyPath)),
+                    "Temporary viewing copies or their folders were not removed.");
                 Check(await RecycleBinService.RestoreAsync(path, firstItem) == path && File.ReadAllBytes(path).SequenceEqual(first),
                     "Restoring the older entry selected the wrong file.");
+                await using (var copy = await RecycleBinService.CopyForViewingAsync(path, secondItem))
+                    Check(File.ReadAllBytes(copy.Path).SequenceEqual(second) && File.ReadAllBytes(path).SequenceEqual(first),
+                        "Viewing a recycled file replaced an occupied original path or copied its occupant.");
                 await ThrowsAsync<IOException>(() => RecycleBinService.RestoreAsync(path, secondItem));
                 Check(File.ReadAllBytes(path).SequenceEqual(first), "An occupied restore path was overwritten.");
                 File.Move(path, path + ".first");
@@ -39,6 +56,46 @@ internal static partial class Program
                 if (!File.Exists(path))
                     await RecycleBinService.RestoreAsync(path, secondItem);
             }
+        });
+
+        await TestAsync("Recycled photos can be viewed without restoring them, and unavailable recycled files report a viewing error", async () =>
+        {
+            string path = CreateFixture("recycled-photo-view.png", 48, 32);
+            byte[] original = File.ReadAllBytes(path);
+            string recycledItem = await RecycleBinService.MoveTrackedAsync(path)
+                ?? throw new InvalidOperationException("Recycling did not capture a viewable Shell item.");
+            var log = new FileActivityLog();
+            var entry = log.Record(FileActivityKind.Recycled, path, recycledItem: recycledItem);
+            var peek = new MediaPeekWindow(entry);
+            try
+            {
+                peek.Show();
+                await peek.Loading;
+                string copyPath = peek.Editor.SourcePath!;
+                Check(entry.CanView && peek.Editor.HasImage && !peek.Editor.IsVideo
+                    && peek.PeekPath == path && peek.PeekFileName == Path.GetFileName(path)
+                    && copyPath != path && File.ReadAllBytes(copyPath).SequenceEqual(original)
+                    && !File.Exists(path) && entry.State == FileActivityState.Recycled && log.Count == 1,
+                    "Viewing a recycled photo restored it, changed its bytes, or did not display it.");
+                peek.Close();
+                await peek.Released;
+                Check(!File.Exists(copyPath) && !Directory.Exists(Path.GetDirectoryName(copyPath)),
+                    "Closing the photo viewer kept its temporary copy.");
+            }
+            finally { await peek.CloseAndReleaseAsync(); }
+
+            await RecycleBinService.RestoreAsync(path, recycledItem);
+            var unavailable = new MediaPeekWindow(entry);
+            try
+            {
+                unavailable.Show();
+                await unavailable.Loading;
+                Check(!unavailable.Editor.HasImage
+                    && ((TextBlock)unavailable.FindName("PeekStatus")).Text.StartsWith("Could not view ", StringComparison.Ordinal)
+                    && entry.State == FileActivityState.Recycled && File.ReadAllBytes(path).SequenceEqual(original),
+                    "An unavailable recycled item did not report a viewing error or changed the recovered file.");
+            }
+            finally { await unavailable.CloseAndReleaseAsync(); }
         });
 
         await TestAsync("Restoring a recycled photo reopens it and failures preserve the current edit", async () =>
@@ -222,7 +279,7 @@ internal static partial class Program
                     .Where(presenter => presenter.Content is FileActivity).ToArray();
                 Check(!peek.IsVisible && activity.Peek is null && cards.Length == 3
                     && cards[1].Content is FileActivity { State: FileActivityState.Recycled }
-                    && !Action(1, "ActivityView").IsEnabled && !Action(1, "ActivityRecycle").IsEnabled
+                    && Action(1, "ActivityView").IsEnabled && !Action(1, "ActivityRecycle").IsEnabled
                     && Action(1, "ActivityReload").IsEnabled && (string)Action(1, "ActivityReload").Content == "Restore to edit",
                     "Recycling did not close its viewer and enable restoring the recycled card.");
                 Click(Action(1, "ActivityShowInFolder"));
@@ -231,11 +288,40 @@ internal static partial class Program
                     && (string)Action(1, "ActivityShowInFolder").ToolTip == "Open Recycle Bin"
                     && AutomationProperties.GetName(Action(1, "ActivityShowInFolder")) == "Open Recycle Bin",
                     "The recycled item's folder action did not open or describe the Recycle Bin.");
-                Click(Action(1, "ActivityReload"));
                 string clip = Path.Combine(folder, "color_correction_not_needed", "b clip.mp4");
-                Check(!Action(1, "ActivityReload").IsEnabled, "Restore stayed enabled while restoration was running.");
+                var recycledEntry = (FileActivity)cards[1].Content;
+                string? recycledIdentity = recycledEntry.RecycledItem;
+                Click(Action(1, "ActivityView"));
+                peek = activity.Peek!;
+                await peek.Loading;
+                await WaitUntil(() => peek.Editor.IsPlaying && peek.Editor.OriginalPreview is not null,
+                    "The recycled video viewer did not play.");
+                string copyPath = peek.Editor.SourcePath!;
+                Check(copyPath != clip && File.Exists(copyPath) && !File.Exists(clip)
+                    && peek.PeekFileName == "b clip.mp4" && recycledEntry.State == FileActivityState.Recycled
+                    && recycledEntry.RecycledItem == recycledIdentity && editor.FileName == "c photo.png"
+                    && editor.ActivityLog.Count == 3,
+                    "Viewing the recycled video restored it, lost its identity, or disturbed the current edit.");
+                Click(Action(0, "ActivityView"));
+                Check(ReferenceEquals(activity.Peek, peek), "The same recycled file opened duplicate viewers.");
+                peek.Close();
+                await peek.Released;
+                Check(!File.Exists(copyPath) && !Directory.Exists(Path.GetDirectoryName(copyPath)) && !File.Exists(clip),
+                    "Closing the video viewer did not remove the temporary copy or restored the original.");
+                Click(Action(1, "ActivityView"));
+                peek = activity.Peek!;
+                await peek.Loading;
+                await WaitUntil(() => peek.Editor.IsPlaying, "The recycled video did not reopen.");
+                copyPath = peek.Editor.SourcePath!;
+                peek.Editor.PausePlayback();
+                peek.Editor.VideoPosition = 1;
+                Click(Action(1, "ActivityReload"));
+                Check(!peek.IsVisible, "Restore did not close the temporary viewer before restoring.");
                 await WaitUntil(() => editor.SourcePath == clip && !editor.IsBusy, "Restore did not reopen the recycled video.");
                 await WaitForPreview(editor);
+                await peek.Released;
+                Check(!peek.IsVisible && !File.Exists(copyPath) && !Directory.Exists(Path.GetDirectoryName(copyPath)),
+                    "Restoring from a seeking viewer did not close the viewer and remove its temporary copy.");
                 activity.UpdateLayout();
                 Check(editor.ActivityLog.Count == 3 && editor.ActivityLog.Entries.Take(2).All(entry => entry.IsAvailable)
                     && Action(0, "ActivityView").IsEnabled && Action(1, "ActivityRecycle").IsEnabled

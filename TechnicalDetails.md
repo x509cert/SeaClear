@@ -71,7 +71,7 @@ Canceling video work terminates the owned FFmpeg process directly instead of tra
 
 Use **- / +** beside **Files** in the main header to hide or restore the entire file ribbon. When hidden, **+ Show files** also appears at the bottom right. Navigation still works while it is hidden. **Float** moves the same ribbon into a separate window, retaining its selection, filters, thumbnails, and photo hover previews. **Dock**, or closing the floating window, returns it to the editor.
 
-Click an Adjustments section header (**DIVE CONDITIONS**, **RGB CHANNEL GAIN (%)**, **RGB CHANNEL LUMINOSITY (%)**, **COLOR AND DETAIL**, or **VIDEO EXPORT**) to collapse that section to its header row. Click the header again to expand it; the chevron points down while expanded. The RGB parade / histogram above the sections cannot be collapsed. Collapsing only hides controls, so their values still apply. **Pick neutral** and **Auto RGB** stay available in the gain header; each group's **Link RGB** checkbox sits below its sliders. Sections keep their state when you open other media, press **Reset**, or float and dock Adjustments; when SeaClear starts, only **RGB CHANNEL GAIN (%)** is expanded.
+Click an Adjustments section header (**RGB CHANNEL GAIN (%)**, **RGB CHANNEL LUMINOSITY (%)**, **COLOR AND DETAIL**, or **VIDEO EXPORT**) to collapse that section to its header row. Click the header again to expand it; the chevron points down while expanded. **COLOR AND DETAIL** includes Depth, its ft / m unit selector, and Water type alongside the color corrections. The RGB parade / histogram above the sections cannot be collapsed. Collapsing only hides controls, so their values still apply. **Pick neutral** and **Auto RGB** stay available in the gain header; each group's **Link RGB** checkbox sits below its sliders. Sections keep their state when you open other media, press **Reset**, or float and dock Adjustments; when SeaClear starts, only **RGB CHANNEL GAIN (%)** is expanded.
 
 Video playback and correction-keyframe controls share one row, with a small separator before keyframes. They wrap on narrower windows instead of clipping. File details replace the scrub instructions above the timeline; scrubbing and cutting instructions remain in its tooltip.
 
@@ -157,14 +157,14 @@ Review shortcuts work outside text fields, dropdowns, sliders, and checkboxes. H
 
 Each entry offers:
 
-- **View** opens the file in a small, separate viewer. It shows the file as stored, without the automatic correction, and plays videos with a timeline and transport controls. Esc closes it. It does not change the current edit.
+- **View** opens the file in a small, separate viewer. It shows the file as stored, without the automatic correction, and plays videos with a timeline and transport controls. For a recycled file, it uses a temporary copy and leaves the original in the Recycle Bin; the copy is removed when the viewer closes. Esc closes it. It does not change the current edit.
 - **Reload to edit** opens the file in the editor. The folder ribbon stays as it is; if the file is in the current folder it is selected there.
 - **Recycle** sends the file to the Recycle Bin and logs that too. Recycling the file that is open in the editor works like **Delete**.
 - The folder icon shows the file in File Explorer, or opens the Windows Recycle Bin for a recycled item.
 
 For recycled files, **Restore to edit** retrieves the exact file from the Windows Recycle Bin and opens it in the editor. Its original location must be free; an existing file is never replaced. If the Recycle Bin has been emptied or restoration fails, the current edit stays open and the status explains the failure. Once restored, related entries become available for viewing, reloading, and recycling again. Restoration is available for files recycled during this session; the activity log is not retained after closing SeaClear.
 
-View and Recycle are disabled for files that are no longer on disk; Reload becomes Restore to edit for recoverable recycled files. Reload, Restore, and Recycle are disabled while the editor is busy. A viewer showing a file closes before that file is reloaded or recycled.
+View remains available for recoverable recycled files; Reload becomes Restore to edit. Recycle is disabled for files that are no longer on disk. Reload, Restore, and Recycle are disabled while the editor is busy. A viewer showing a file closes before that file is reloaded or recycled.
 ## Video workflow
 
 Purple diamond markers on the video timeline show correction keyframes at their original source times. They follow resizing and keyframe edits; markers outside the retained clip are dimmed rather than removed. Markers do not block scrubbing or the timeline cut menu. Use the keyframe dropdown to jump to one.

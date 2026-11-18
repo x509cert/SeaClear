@@ -78,7 +78,7 @@ public partial class MainWindow : Window
     internal void ApplyStartupLayout()
     {
         WindowState = WindowState.Maximized;
-        foreach (var section in new[] { DiveConditionsToggle, RgbGainToggle, RgbLuminosityToggle, ColorCorrectionToggle, VideoExportToggle })
+        foreach (var section in new[] { RgbGainToggle, RgbLuminosityToggle, ColorCorrectionToggle, VideoExportToggle })
             section.IsChecked = section == RgbGainToggle;
     }
 
