@@ -426,7 +426,7 @@ internal static partial class Program
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 window.RaiseEvent(enter);
                 Check(enter.Handled && !window.Editor.IsBusy && !File.Exists(settings) && File.ReadAllBytes(source).SequenceEqual(original)
-                    && !Directory.Exists(Path.Combine(folder, "original")) && window.Editor.ExportFormat == VideoExportFormat.H264
+                    && !Directory.Exists(Path.Combine(folder, "Original")) && window.Editor.ExportFormat == VideoExportFormat.H264
                     && window.Editor.ExportResolution == VideoExportResolution.Original,
                     "Canceling first Save edited moved a source or saved a preference.");
                 Choose(window, VideoVerificationMode.Quick, VideoVerificationMode.MetadataOnly, VideoExportFormat.Hevc, VideoExportResolution.Hd720);
@@ -490,8 +490,8 @@ internal static partial class Program
             editor.VerificationMode = VideoVerificationMode.Full;
             Check(editor.VerificationMode == VideoVerificationMode.Quick, "Save edited allowed its verification mode to change while busy.");
             await reviewing;
-            Check(File.Exists(Path.Combine(reviewFolder, "color_corrected", "video.mp4"))
-                && File.ReadAllBytes(Path.Combine(reviewFolder, "original", "video.mp4")).SequenceEqual(original)
+            Check(File.Exists(Path.Combine(reviewFolder, "Corrected", "video.mp4"))
+                && File.ReadAllBytes(Path.Combine(reviewFolder, "Original", "video.mp4")).SequenceEqual(original)
                 && !File.Exists(reviewSource) && editor.ExportDetails.Contains("Quick verification passed"),
                 $"Quick Save edited failed, archived the wrong bytes, or lost its verification result: {editor.Status} / {editor.ExportDetails}");
         });

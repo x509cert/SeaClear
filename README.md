@@ -16,6 +16,8 @@ You stay in control: adjust the red, green, and blue channels when the baseline 
 
 Open a folder or drop it onto SeaClear, then use the thumbnail ribbon or **Left / Right** to move through its photos and videos. Check the original beside the corrected image, make only the changes the shot needs, and use **Save edited**, **Keep original**, or **Delete** to finish reviewing it and advance.
 
+Use the mouse wheel or two-finger trackpad scrolling over the ribbon to browse thumbnails without opening files. Click a thumbnail to open it; **Left / Right** opens the previous or next file and keeps its thumbnail visible. Scrolling works with the ribbon docked or floating.
+
 **Save edited** can archive the unchanged source after saving successfully, or leave you editing the same asset. **Keep original** moves an already-good shot into its own folder, and **Delete** sends an unwanted source to the Windows Recycle Bin. This keeps the remaining review queue focused on what still needs attention.
 
 ## Top 19 features
@@ -48,7 +50,7 @@ Open a folder or drop it onto SeaClear, then use the thumbnail ribbon or **Left 
 
 - **Non-destructive video trimming.** Cut unwanted material from the beginning or end on the timeline and review the retained section before saving. Export includes only that range, with its matching audio, while the source stays unmodified.
 
-- **Save, sort, and move on.** Save edited versions into `color_corrected`, optionally archive unchanged sources into `original`, or move already-good files into `color_correction_not_needed`. Versioned output names avoid replacing earlier edits, and unwanted originals go to the Recycle Bin.
+- **Save, sort, and move on.** Save edited versions into `Corrected`, optionally archive unchanged sources into `Original`, or move already-good files into `Unchanged`. Versioned output names avoid replacing earlier edits, and unwanted originals go to the Recycle Bin.
 
 - **Session file activity.** **Activity** lists every file saved, moved, or recycled since SeaClear started, newest first, with a thumbnail. View any of them in a small window, reload one for further editing, recycle it, or show it in File Explorer.
 

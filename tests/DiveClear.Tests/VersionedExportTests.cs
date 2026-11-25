@@ -102,9 +102,9 @@ internal static partial class Program
                         "An invalid filename started a save or closed the prompt.");
                 });
                 save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(File.ReadAllBytes(source).SequenceEqual(original) && !Directory.Exists(Path.Combine(folder, "color_corrected")),
+                Check(File.ReadAllBytes(source).SequenceEqual(original) && !Directory.Exists(Path.Combine(folder, "Corrected")),
                     "Canceling the filename prompt created output or changed the source.");
-                string output = Path.Combine(folder, "color_corrected", "reef.day two.32x24.00.png");
+                string output = Path.Combine(folder, "Corrected", "reef.day two.32x24.00.png");
                 ChooseExportName(window, "reef.day two");
                 save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var timeout = System.Diagnostics.Stopwatch.StartNew();
@@ -384,13 +384,13 @@ internal static partial class Program
                 editor.RedGain = 120;
                 editor.RotateRight();
                 await WaitForPreview(editor);
-                string requested = Path.Combine(folder, "color_corrected", "01-first.png");
+                string requested = Path.Combine(folder, "Corrected", "01-first.png");
                 string first = editor.NextExportPath(requested);
                 ChooseExportName(window);
                 await window.ExportWithCompletionAsync(requested);
                 Check(first is not null && File.Exists(first) && File.Exists(source) && editor.FileName == "01-first.png"
                     && editor.MediaItems.Count == 2 && editor.RedGain == 120 && editor.RotationDegrees == 90
-                    && !Directory.Exists(Path.Combine(folder, "original")),
+                    && !Directory.Exists(Path.Combine(folder, "Original")),
                     "Continue editing moved the original, advanced, dropped edits or lost the saved copy.");
                 byte[] saved = File.ReadAllBytes(first!);
                 CheckSavedFileStatus(editor, first!);
@@ -399,9 +399,9 @@ internal static partial class Program
                 await window.ExportWithCompletionAsync(requested);
                 Check(second is not null && Path.GetFileName(second) == "01-first.24x32.01.png"
                     && File.ReadAllBytes(first!).SequenceEqual(saved) && File.Exists(second) && !File.Exists(source)
-                    && File.ReadAllBytes(Path.Combine(folder, "original", "01-first.png")).SequenceEqual(original)
+                    && File.ReadAllBytes(Path.Combine(folder, "Original", "01-first.png")).SequenceEqual(original)
                     && editor.FileName == "02-next.png" && editor.MediaItems.Count == 1 && editor.Warmth == 0 && editor.Strength == 0
-                    && Directory.GetFiles(Path.Combine(folder, "color_corrected")).Length == 2,
+                    && Directory.GetFiles(Path.Combine(folder, "Corrected")).Length == 2,
                     "Archive/advance failed, changed original bytes, overwrote a version or encoded another copy.");
                 await editor.ThumbnailsLoaded;
                 CheckSavedFileStatus(editor, second!);
@@ -417,13 +417,13 @@ internal static partial class Program
             using var editor = new EditorViewModel();
             await editor.LoadAsync(source);
             await WaitForPreview(editor);
-            var saved = await editor.ExportVersionedAsync(Path.Combine(folder, "color_corrected", "source.png"));
+            var saved = await editor.ExportVersionedAsync(Path.Combine(folder, "Corrected", "source.png"));
             Check(saved is not null, "The preview race fixture was not saved.");
             Thread.Sleep(100);
             await editor.ArchiveExportedAsync(saved!);
             await Task.Delay(150);
             Check(!editor.HasImage && !editor.IsBusy && File.Exists(saved!.Path)
-                && File.Exists(Path.Combine(folder, "original", "source.png"))
+                && File.Exists(Path.Combine(folder, "Original", "source.png"))
                 && editor.ImageChange == RgbImageChange.Empty,
                 "Archiving did not cancel the pending preview and retain the saved file.");
             CheckSavedFileStatus(editor, saved!.Path);
@@ -437,14 +437,14 @@ internal static partial class Program
             byte[] original = File.ReadAllBytes(source);
             using var editor = new EditorViewModel();
             await editor.LoadAsync(source);
-            var saved = await editor.ExportVersionedAsync(Path.Combine(folder, "color_corrected", "source.png"));
+            var saved = await editor.ExportVersionedAsync(Path.Combine(folder, "Corrected", "source.png"));
             Check(saved is not null, "Failure fixture did not export.");
-            File.WriteAllText(Path.Combine(folder, "original"), "block directory creation");
+            File.WriteAllText(Path.Combine(folder, "Original"), "block directory creation");
             await editor.ArchiveExportedAsync(saved!);
             Check(File.Exists(saved!.Path) && File.ReadAllBytes(source).SequenceEqual(original) && editor.CanEdit
                 && editor.Status.Contains(saved.Path) && editor.Status.Contains("could not be moved"),
                 "An archive failure lost the saved edit, source, current item or useful error.");
-            File.Delete(Path.Combine(folder, "original"));
+            File.Delete(Path.Combine(folder, "Original"));
             File.Delete(saved.Path);
             await editor.ArchiveExportedAsync(saved);
             Check(File.Exists(source), "An absent export was allowed to archive the original.");
@@ -452,7 +452,7 @@ internal static partial class Program
             await editor.LoadAsync(other);
             File.WriteAllText(saved.Path, "restored fixture");
             await editor.ArchiveExportedAsync(saved);
-            Check(File.Exists(source) && File.Exists(other) && !Directory.Exists(Path.Combine(folder, "original")),
+            Check(File.Exists(source) && File.Exists(other) && !Directory.Exists(Path.Combine(folder, "Original")),
                 "A stale export archived the newly selected source.");
         });
         await TestAsync("Video Save edited chooses options, filename and post-save action in one dialog before encoding", async () =>
@@ -486,14 +486,14 @@ internal static partial class Program
                 });
                 ((Button)window.FindName("SaveEditedButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(!File.Exists(window.VerificationSettingsPath) && File.ReadAllBytes(source).SequenceEqual(original)
-                    && !Directory.Exists(Path.Combine(folder, "color_corrected")),
+                    && !Directory.Exists(Path.Combine(folder, "Corrected")),
                     "Canceling the combined video dialog changed preferences or files.");
                 for (int version = 0; version < 2; version++)
                 {
                     bool chose = false;
                     var format = version == 0 ? VideoExportFormat.Hevc : VideoExportFormat.Lossless;
                     var verification = version == 0 ? VideoVerificationMode.MetadataOnly : VideoVerificationMode.Quick;
-                    string output = Path.Combine(folder, "color_corrected", $"dive.720p.{version:D2}.mp4");
+                    string output = Path.Combine(folder, "Corrected", $"dive.720p.{version:D2}.mp4");
                     ChooseExportName(window, archive: version == 1, inspect: dialog =>
                     {
                         var options = dialog.VideoOptions!;
@@ -536,8 +536,8 @@ internal static partial class Program
                             "Continue editing moved or closed the video.");
                     else
                         Check(!File.Exists(source) && !editor.CanEdit
-                            && File.ReadAllBytes(Path.Combine(folder, "original", "dive.mp4")).SequenceEqual(original)
-                            && Directory.GetFiles(Path.Combine(folder, "color_corrected"), "*.mp4").Length == 2,
+                            && File.ReadAllBytes(Path.Combine(folder, "Original", "dive.mp4")).SequenceEqual(original)
+                            && Directory.GetFiles(Path.Combine(folder, "Corrected"), "*.mp4").Length == 2,
                             $"A later archive did not preserve the save/source: source={File.Exists(source)}, editable={editor.CanEdit}; {editor.Status}");
                 }
             }

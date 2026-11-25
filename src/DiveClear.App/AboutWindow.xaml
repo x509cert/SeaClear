@@ -1,0 +1,38 @@
+<Window x:Class="DiveClear.App.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="About SeaClear" Icon="Assets/SeaClear.ico" Width="560" SizeToContent="Height"
+        MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width}"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#14232D" Foreground="#E8F0F4" FontFamily="Segoe UI" FontSize="14"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,24">
+            <Image Source="Assets/SeaClear.png" Width="96" Height="96" Margin="0,0,20,0"
+                   RenderOptions.BitmapScalingMode="HighQuality"
+                   AutomationProperties.Name="SeaClear logo" AutomationProperties.AutomationId="AboutLogo"/>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock FontSize="28" FontWeight="SemiBold"><Run Text="Sea"/><Run Text="Clear" Foreground="#4DDCC3"/></TextBlock>
+                <TextBlock Text="Color correction for a whole dive" Foreground="#9EB2BE" Margin="0,6,0,0"/>
+            </StackPanel>
+        </StackPanel>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <TextBlock Text="Why I wrote SeaClear" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                <TextBlock TextWrapping="Wrap" Margin="0,0,0,12"
+                           Text="I wrote SeaClear to make the dive picture workflow fast: open a folder, review hundreds of photos and video clips, correct the color, and save, keep, or delete each shot."/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="Most tools for good dive photo and video editing are heavy, complex editors. I wanted a tool that does one thing and does it well. SeaClear focuses only on color correction, with a quick workflow from one shot to the next."/>
+            </StackPanel>
+        </ScrollViewer>
+        <Button x:Name="CloseButton" Grid.Row="2" Content="Close" Click="Close_Click" IsCancel="True" IsDefault="True"
+                HorizontalAlignment="Right" MinWidth="90" Margin="0,24,0,0"
+                AutomationProperties.AutomationId="AboutClose"/>
+    </Grid>
+</Window>

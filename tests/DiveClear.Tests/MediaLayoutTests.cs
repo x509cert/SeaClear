@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DiveClear.App;
@@ -14,6 +15,161 @@ internal static partial class Program
 {
     private static async Task RunMediaLayoutTests()
     {
+        await TestAsync("About opens beside Open folder, displays the logo, and closes without disturbing edits", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "about dialog");
+            Directory.CreateDirectory(folder);
+            File.Copy(CreateFixture("about-photo.png", 40, 30), Path.Combine(folder, "photo.png"));
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                await window.Editor.OpenFolderAsync(folder);
+                await window.Editor.ThumbnailsLoaded;
+                window.Editor.Exposure = 0.5;
+                await WaitForPreview(window.Editor);
+                var preview = window.Editor.Preview;
+                window.Width = window.MinWidth;
+                window.Height = window.MinHeight;
+                window.UpdateLayout();
+                var about = (Button)window.FindName("AboutButton");
+                var open = (Button)window.FindName("OpenFolderButton");
+                Rect Bounds(FrameworkElement element) => element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
+                var appIcon = FindVisuals<Image>(window).Single(image =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(image) == "AppIcon");
+                var branding = (FrameworkElement)VisualTreeHelper.GetParent(appIcon);
+                var toolbar = (FrameworkElement)VisualTreeHelper.GetParent(open);
+                Check(about.IsVisible && about.IsEnabled && Bounds(about).Left >= Bounds(open).Right + 7
+                    && Bounds(about).Right <= window.ActualWidth - 20 && Bounds(branding).Right <= Bounds(toolbar).Left,
+                    "The About icon is not beside Open folder, or the header overlaps at minimum width with a folder open.");
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    int closeMode = attempt;
+                    var inspect = window.Dispatcher.InvokeAsync(() =>
+                    {
+                        var dialog = window.OwnedWindows.OfType<AboutWindow>().Single();
+                        try
+                        {
+                            dialog.UpdateLayout();
+                            var logo = FindVisuals<Image>(dialog).Single();
+                            Check(dialog.IsVisible && dialog.Owner == window && !dialog.ShowInTaskbar
+                                && logo.Source is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 }
+                                && logo.IsVisible && logo.ActualWidth > 0 && logo.ActualHeight > 0,
+                                "The About dialog did not open with its owner and a rendered SeaClear logo.");
+                            Check(FindVisuals<TextBlock>(dialog).All(text =>
+                                text.TranslatePoint(new Point(0, text.ActualHeight), dialog).Y <= dialog.ActualHeight),
+                                "The About explanation is clipped.");
+                            if (closeMode == 0)
+                                ((Button)dialog.FindName("CloseButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            else
+                            {
+                                var escape = new KeyEventArgs(Keyboard.PrimaryDevice,
+                                    PresentationSource.FromVisual(dialog), Environment.TickCount, Key.Escape)
+                                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                                dialog.RaiseEvent(escape);
+                                Check(escape.Handled, "Escape did not close the About dialog.");
+                            }
+                            Check(!dialog.IsVisible, "The About dialog remained open after closing.");
+                        }
+                        finally { if (dialog.IsVisible) dialog.Close(); }
+                    }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    about.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await inspect.Task;
+                    Check(!window.OwnedWindows.OfType<AboutWindow>().Any() && window.Editor.Exposure == 0.5
+                        && window.Editor.SelectedMediaIndex == 0 && ReferenceEquals(window.Editor.Preview, preview),
+                        "Closing About left a dialog behind or changed the current photo and edits.");
+                }
+            }
+            finally { window.Close(); }
+        });
+        await TestAsync("Wheel and trackpad scrolling browse docked and floating thumbnails without changing the open video", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "ribbon scrolling");
+            Directory.CreateDirectory(folder);
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=32x24:rate=5:duration=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", Path.Combine(folder, "00-video.mp4")]);
+            string photo = CreateFixture("ribbon-scroll.png", 40, 30);
+            for (int i = 1; i <= 12; i++)
+                File.Copy(photo, Path.Combine(folder, $"{i:00}-photo.png"));
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                await editor.OpenFolderAsync(folder);
+                editor.PausePlayback();
+                await editor.ThumbnailsLoaded;
+                editor.Exposure = 0.5;
+                await WaitForPreview(editor);
+                var preview = editor.Preview;
+                double frame = editor.FramePosition;
+                string file = editor.FileName;
+                var ribbon = (ListBox)window.FindName("MediaRibbon");
+                ribbon.Width = 400;
+                for (int floating = 0; floating < 2; floating++)
+                {
+                    if (floating == 1)
+                        ((Button)window.FindName("FloatMediaRibbonButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    window.UpdateLayout();
+                    window.FloatingMediaRibbonWindow?.UpdateLayout();
+                    await Task.Delay(30);
+                    var viewer = FindVisuals<ScrollViewer>(ribbon).Single();
+                    void Wheel(int delta) => ribbon.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+                    { RoutedEvent = Mouse.PreviewMouseWheelEvent });
+                    var source = (HwndSource)PresentationSource.FromVisual(ribbon);
+                    void HorizontalWheel(int delta, Point position)
+                    {
+                        long coordinates = ((long)(ushort)(short)position.Y << 16) | (ushort)(short)position.X;
+                        SendMessage(source.Handle, 0x020E, (nint)(delta << 16), (nint)coordinates);
+                    }
+                    Point inside = ribbon.PointToScreen(new Point(ribbon.ActualWidth / 2, ribbon.ActualHeight / 2));
+                    viewer.ScrollToLeftEnd();
+                    await Task.Delay(30);
+                    Wheel(-120);
+                    await Task.Delay(30);
+                    double notch = viewer.HorizontalOffset;
+                    Check(notch > 0, "A downward mouse wheel did not browse toward later thumbnails.");
+                    Wheel(120);
+                    await Task.Delay(30);
+                    Check(viewer.HorizontalOffset == 0, "An upward mouse wheel did not return toward earlier thumbnails.");
+                    Wheel(-15);
+                    Wheel(-15);
+                    await Task.Delay(30);
+                    Check(Math.Abs(viewer.HorizontalOffset - notch / 4) < 1,
+                        "Small trackpad deltas were rounded away or a rapid scroll event was lost.");
+                    viewer.ScrollToLeftEnd();
+                    await Task.Delay(30);
+                    HorizontalWheel(15, inside);
+                    HorizontalWheel(15, inside);
+                    await Task.Delay(30);
+                    Check(Math.Abs(viewer.HorizontalOffset - notch / 4) < 1,
+                        "Native horizontal trackpad scrolling did not preserve small, consecutive deltas.");
+                    HorizontalWheel(-30, inside);
+                    await Task.Delay(30);
+                    Check(viewer.HorizontalOffset == 0, "Horizontal trackpad scrolling ran in the wrong direction.");
+                    HorizontalWheel(120, ribbon.PointToScreen(new Point(0, -20)));
+                    await Task.Delay(30);
+                    Check(viewer.HorizontalOffset == 0, "A horizontal gesture outside the ribbon scrolled its thumbnails.");
+                    HorizontalWheel(32760, inside);
+                    await Task.Delay(30);
+                    Check(viewer.HorizontalOffset == viewer.ScrollableWidth, "Scrolling did not reach the final thumbnails.");
+                    Wheel(-120);
+                    await Task.Delay(30);
+                    Check(viewer.HorizontalOffset == viewer.ScrollableWidth, "Scrolling beyond the end wrapped or moved the ribbon.");
+                    HorizontalWheel(-32760, inside);
+                    await Task.Delay(30);
+                    Wheel(120);
+                    await Task.Delay(30);
+                    Check(viewer.HorizontalOffset == 0, "Scrolling beyond the start moved the ribbon.");
+                    Check(editor.IsVideo && !editor.IsPlaying && !editor.IsBusy && editor.SelectedMediaIndex == 0
+                        && ribbon.SelectedIndex == 0 && editor.FileName == file && editor.FramePosition == frame
+                        && editor.Exposure == 0.5 && ReferenceEquals(editor.Preview, preview),
+                        "Browsing thumbnails opened media, changed edits, or disturbed the paused video.");
+                }
+            }
+            finally { window.Close(); }
+        });
         await RunParadeClippingTests();
         await TestAsync("Video info shows the container capture time in UTC, or says the date is unknown", async () =>
         {

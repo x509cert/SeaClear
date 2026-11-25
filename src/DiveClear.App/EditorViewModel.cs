@@ -201,7 +201,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     }
     public string VerificationDescription => VerificationMode switch
     {
-        VideoVerificationMode.MetadataOnly => "Metadata only: no video/audio decode checks. Serious failures are rare but can be missed; the unchanged original remains available, including in the original subfolder after archival.",
+        VideoVerificationMode.MetadataOnly => "Metadata only: no video/audio decode checks. Serious failures are rare but can be missed; the unchanged original remains available, including in the Original subfolder after archival.",
         VideoVerificationMode.Quick => "Quick: sampled checks only; unsampled errors can be missed.",
         _ => ExportFormat == VideoExportFormat.Lossless
             ? "Full: every decoded pixel and audio sample is checked with CRC-64."
@@ -1018,7 +1018,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         Status = action switch
         {
             ReviewAction.Delete => "Moving original to the Recycle Bin...",
-            ReviewAction.KeepAsIs => "Moving original to color_correction_not_needed...",
+            ReviewAction.KeepAsIs => "Moving original to Unchanged...",
             _ => existingExport is not null ? "Archiving original..."
                 : sourceVideo is null ? "Saving full-resolution correction..." : "Rendering corrected video... 0%"
         };
@@ -1032,7 +1032,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             var originalThumbnail = FileActivityLog.Snapshot(originalBitmap, rotation);
             if (action == ReviewAction.KeepCorrected && existingExport is null)
             {
-                string directory = Path.Combine(Path.GetDirectoryName(source)!, "color_corrected");
+                string directory = Path.Combine(Path.GetDirectoryName(source)!, "Corrected");
                 Directory.CreateDirectory(directory);
                 string extension = sourceVideo is not null ? ".mp4"
                     : Path.GetExtension(source).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
@@ -1067,7 +1067,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             else
             {
                 string directory = Path.Combine(Path.GetDirectoryName(source)!,
-                    action == ReviewAction.KeepCorrected ? "original" : "color_correction_not_needed");
+                    action == ReviewAction.KeepCorrected ? "Original" : "Unchanged");
                 movedPath = MoveToDirectory(source, directory, Path.GetFileName(source));
                 ActivityLog.Record(action == ReviewAction.KeepCorrected ? FileActivityKind.ArchivedOriginal : FileActivityKind.KeptUnchanged,
                     movedPath, source, originalThumbnail);
@@ -1088,7 +1088,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         catch (Exception ex) when (IsPhotoError(ex))
         {
             Status = (savedPath is null ? $"Could not complete review. Original kept: {ex.Message}"
-                : $"Correction saved to {savedPath}, but original could not be moved to the original folder: {ex.Message}") + VerificationNotice;
+                : $"Correction saved to {savedPath}, but original could not be moved to the Original folder: {ex.Message}") + VerificationNotice;
         }
         finally
         {

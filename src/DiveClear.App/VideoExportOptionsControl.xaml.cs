@@ -116,7 +116,7 @@ public partial class VideoExportOptionsControl : UserControl
             : "High-quality compressed video + AAC audio. Some compression loss.";
         VerificationDescription.Text = SelectedMode switch
         {
-            VideoVerificationMode.MetadataOnly => "Checks stream metadata without decoding video or audio. Serious export failures are rare but can be missed. The unchanged original remains available, including in the original subfolder after archival.",
+            VideoVerificationMode.MetadataOnly => "Checks stream metadata without decoding video or audio. Serious export failures are rare but can be missed. The unchanged original remains available, including in the Original subfolder after archival.",
             VideoVerificationMode.Quick => "Checks selected frames and audio segments; unsampled problems can be missed. Lossless archival also compares sampled CRC-64 checksums.",
             _ => "Decodes the entire output for errors. Lossless archival also compares every decoded pixel and audio sample using CRC-64. Compressed pixels/audio are not exact matches. These checks are not authentication."
         };

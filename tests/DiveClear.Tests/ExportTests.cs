@@ -469,11 +469,11 @@ internal static partial class Program
                     Check(editor.ExportFormat == selected, "An active export's format changed.");
                     await exporting;
                     if (review)
-                        output = Path.Combine(TemporaryDirectory, "color_corrected", $"compressed-ui-{review}.mp4");
+                        output = Path.Combine(TemporaryDirectory, "Corrected", $"compressed-ui-{review}.mp4");
                     Check(File.Exists(output) && (await VideoService.ProbeAsync(output)).Codec == (review ? "h264" : "hevc")
                         && editor.ExportDetails.Contains("Quick decode checks verified") && editor.Status.StartsWith("Saved"),
                         $"The format snapshot or compressed verification status was lost: {editor.Status} / {editor.ExportDetails}");
-                    Check(review ? !File.Exists(input) && File.ReadAllBytes(Path.Combine(TemporaryDirectory, "original", Path.GetFileName(input))).SequenceEqual(original)
+                    Check(review ? !File.Exists(input) && File.ReadAllBytes(Path.Combine(TemporaryDirectory, "Original", Path.GetFileName(input))).SequenceEqual(original)
                         : File.ReadAllBytes(input).SequenceEqual(original), "Compressed review/export failed source handling.");
                     editor.Reset();
                     Check(editor.ExportFormat == selected, "Reset changed the selected export format.");
@@ -575,7 +575,7 @@ internal static partial class Program
                 VerificationMode = VideoVerificationMode.MetadataOnly
             };
             await editor.LoadAsync(input);
-            var exporting = editor.ExportVersionedAsync(Path.Combine(folder, "color_corrected", "edited.mp4"));
+            var exporting = editor.ExportVersionedAsync(Path.Combine(folder, "Corrected", "edited.mp4"));
             editor.VerificationMode = VideoVerificationMode.Full;
             Check(editor.VerificationMode == VideoVerificationMode.MetadataOnly, "The active metadata-only choice changed.");
             var saved = await exporting;
@@ -584,7 +584,7 @@ internal static partial class Program
                 && editor.VerificationDescription.Contains("original"),
                 "Metadata-only save lost the original, its mode, or its limited-coverage description.");
             await editor.ArchiveExportedAsync(saved!);
-            string archived = Path.Combine(folder, "original", "source.mkv");
+            string archived = Path.Combine(folder, "Original", "source.mkv");
             Check(File.Exists(saved!.Path) && File.ReadAllBytes(archived).SequenceEqual(original),
                 "Archiving after metadata-only verification deleted or changed the original.");
         });
@@ -690,11 +690,11 @@ internal static partial class Program
                 Check(editor.ExportResolution == VideoExportResolution.Hd720, "An active save's resolution changed.");
                 await export;
                 if (review)
-                    output = Path.Combine(TemporaryDirectory, "color_corrected", $"resolution-editor-{review}.mp4");
+                    output = Path.Combine(TemporaryDirectory, "Corrected", $"resolution-editor-{review}.mp4");
                 var actual = await VideoService.ProbeAsync(output);
                 Check(actual.Width == 1280 && actual.Height == 720 && editor.Status.StartsWith("Saved"),
                     $"The selected resolution was not included in the save snapshot: {editor.Status}");
-                Check(File.ReadAllBytes(review ? Path.Combine(TemporaryDirectory, "original", Path.GetFileName(input)) : input).SequenceEqual(original),
+                Check(File.ReadAllBytes(review ? Path.Combine(TemporaryDirectory, "Original", Path.GetFileName(input)) : input).SequenceEqual(original),
                     "A resized export changed the original file.");
                 editor.Reset();
                 Check(editor.ExportResolution == VideoExportResolution.Hd720, "Reset discarded the selected output size.");
@@ -1050,8 +1050,8 @@ internal static partial class Program
                     && !statuses[finalizing].Contains('%') && statuses[verifying].Contains('%')
                     && editor.Status.StartsWith("Saved", StringComparison.Ordinal) && !editor.IsBusy && !editor.IsExporting,
                     $"Finishing phases were missing, misleading, or overwrote completion (review={review}): {string.Join(" | ", statuses)}");
-                Check(review ? File.Exists(Path.Combine(TemporaryDirectory, "original", Path.GetFileName(source)))
-                    && File.Exists(Path.Combine(TemporaryDirectory, "color_corrected", $"phase-status-{review}.mp4"))
+                Check(review ? File.Exists(Path.Combine(TemporaryDirectory, "Original", Path.GetFileName(source)))
+                    && File.Exists(Path.Combine(TemporaryDirectory, "Corrected", $"phase-status-{review}.mp4"))
                     : File.Exists(source) && File.Exists(output), "Phase reporting changed export or review file handling.");
                 Check(finishingBackends.Count >= 2 && finishingBackends.All(value =>
                         value == "Correction: SW (CPU); encoding: SW (software libx264rgb)")

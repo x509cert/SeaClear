@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media.Animation;
 using Microsoft.Win32;
 
@@ -26,6 +27,7 @@ public partial class MainWindow : Window
     private double scrubStartSeconds;
     private bool navigatingMedia;
     private double navigationStartX;
+    private double? mediaRibbonScrollOffset;
     private double videoCutPosition;
     private readonly SemaphoreSlim photoHoverDecoder = new(1, 1);
     private CancellationTokenSource? photoHoverCancellation;
@@ -47,6 +49,7 @@ public partial class MainWindow : Window
     {
         Editor = editor;
         InitializeComponent();
+        SourceInitialized += MediaRibbonWindow_SourceInitialized;
         NameScope.SetNameScope(AdjustmentsPanel, NameScope.GetNameScope(this));
         DataContext = Editor;
         // Keep selection bindings intact while the ribbon moves between windows.
@@ -145,6 +148,7 @@ public partial class MainWindow : Window
             AllowDrop = true
         };
         BindRestoreCorrection(mediaRibbonWindow);
+        mediaRibbonWindow.SourceInitialized += MediaRibbonWindow_SourceInitialized;
         mediaRibbonWindow.PreviewKeyDown += Window_PreviewKeyDown;
         mediaRibbonWindow.PreviewMouseLeftButtonDown += Window_PreviewMouseLeftButtonDown;
         mediaRibbonWindow.PreviewMouseMove += Window_PreviewMouseMove;
@@ -376,6 +380,8 @@ public partial class MainWindow : Window
             await Editor.OpenFolderAsync(dialog.FolderName);
     }
 
+    private void About_Click(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
+
     private async void Previous_Click(object sender, RoutedEventArgs e) => await Editor.MoveMediaAsync(-1);
     private async void Next_Click(object sender, RoutedEventArgs e) => await Editor.MoveMediaAsync(1);
 
@@ -440,7 +446,51 @@ public partial class MainWindow : Window
     private void MediaRibbon_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         if (e.HorizontalChange != 0 || e.ExtentWidthChange != 0)
+        {
+            mediaRibbonScrollOffset = null;
             HidePhotoHover();
+        }
+    }
+
+    private void MediaRibbon_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        ScrollMediaRibbon(-e.Delta);
+        e.Handled = true;
+    }
+
+    private void MediaRibbonWindow_SourceInitialized(object? sender, EventArgs e)
+    {
+        if (sender is Window window && PresentationSource.FromVisual(window) is HwndSource source)
+            source.AddHook(MediaRibbonWindow_Message);
+    }
+
+    private nint MediaRibbonWindow_Message(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        // WPF does not route native horizontal wheel messages as MouseWheel events.
+        const int mouseHorizontalWheel = 0x020E;
+        if (message != mouseHorizontalWheel || !MediaRibbon.IsVisible || !MediaRibbon.IsEnabled
+            || PresentationSource.FromVisual(MediaRibbon) is not HwndSource source || source.Handle != hwnd)
+            return 0;
+        long coordinates = lParam.ToInt64();
+        var point = MediaRibbon.PointFromScreen(new Point(
+            unchecked((short)coordinates), unchecked((short)(coordinates >> 16))));
+        if (!new Rect(MediaRibbon.RenderSize).Contains(point))
+            return 0;
+        ScrollMediaRibbon(unchecked((short)(wParam.ToInt64() >> 16)));
+        handled = true;
+        return 0;
+    }
+
+    private void ScrollMediaRibbon(int delta)
+    {
+        if (MediaRibbon.Template.FindName("PART_ScrollViewer", MediaRibbon) is not ScrollViewer viewer)
+            return;
+        int lines = SystemParameters.WheelScrollLines;
+        double distance = delta / 120.0 * (lines < 0 ? viewer.ViewportWidth : lines * 48);
+        mediaRibbonScrollOffset = Math.Clamp((mediaRibbonScrollOffset ?? viewer.HorizontalOffset) + distance,
+            0, viewer.ScrollableWidth);
+        HidePhotoHover();
+        viewer.ScrollToHorizontalOffset(mediaRibbonScrollOffset.Value);
     }
 
     private void HidePhotoHover()
@@ -826,7 +876,7 @@ public partial class MainWindow : Window
         {
             string extension = Editor.IsVideo ? ".mp4"
                 : Path.GetExtension(Editor.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
-            string destination = Path.Combine(Editor.WorkingFolder, "color_corrected",
+            string destination = Path.Combine(Editor.WorkingFolder, "Corrected",
                 Path.GetFileNameWithoutExtension(Editor.FileName) + extension);
             await ExportWithCompletionAsync(destination);
         }

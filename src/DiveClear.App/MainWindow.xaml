@@ -177,6 +177,15 @@
                     <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}"
                         ToolTip="Open a folder of photos and videos (Ctrl+Shift+O)"
                         AutomationProperties.Name="Open folder" AutomationProperties.AutomationId="OpenFolder"/>
+                    <Button x:Name="AboutButton" Click="About_Click" Padding="10" Margin="8,0,0,0"
+                            ToolTip="About SeaClear" AutomationProperties.Name="About SeaClear"
+                            AutomationProperties.AutomationId="About">
+                        <Grid Width="18" Height="18">
+                            <Ellipse Stroke="#E8F0F4" StrokeThickness="1.6"/>
+                            <Path Stroke="#E8F0F4" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Data="M 9,5 L 9,5.2 M 9,8 L 9,13"/>
+                        </Grid>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
@@ -431,10 +440,9 @@
                                 <Image Source="Assets/SeaClear.png" Width="200" Height="200" Margin="0,0,0,24"
                                        RenderOptions.BitmapScalingMode="HighQuality"
                                        AutomationProperties.Name="SeaClear" AutomationProperties.AutomationId="EmptyStateIcon"/>
-                                <TextBlock Text="Bring your dive back to life." FontSize="25" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                                <TextBlock Text="Drop a photo or video here to start restoring its underwater colors."
-                                           TextWrapping="Wrap" TextAlignment="Center" Foreground="#9EB2BE" Margin="15,12,15,23" LineHeight="23"/>
-                                <Button Content="Choose a folder" Click="OpenFolder_Click" HorizontalAlignment="Center"
+                                <TextBlock Text="Open a folder and let's get this done" FontSize="25" FontWeight="SemiBold"
+                                           TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center"/>
+                                <Button Content="Choose a folder" Click="OpenFolder_Click" HorizontalAlignment="Center" Margin="0,23,0,0"
                                         IsEnabled="{Binding CanOpen}" Background="#4DDCC3" Foreground="#10252B"/>
                                 <TextBlock Text="Photos + MP4, MOV, MKV, AVI and more" Foreground="#6F8998" HorizontalAlignment="Center" Margin="0,16,0,0" FontSize="12"/>
                             </StackPanel>
@@ -621,11 +629,11 @@
                             AutomationProperties.AutomationId="DeleteMedia"/>
                     <Button x:Name="SaveEditedButton" Content="Save edited (Enter)" Click="KeepCorrected_Click" Margin="0,0,8,0" Padding="12,6"
                             IsEnabled="{Binding CanReview}"
-                            ToolTip="Choose a base filename and save a resolution/version-named edit in color_corrected, then choose Archive and move on or Continue editing"
+                            ToolTip="Choose a base filename and save a resolution/version-named edit in Corrected, then choose Archive and move on or Continue editing"
                             AutomationProperties.AutomationId="KeepCorrected"/>
                     <Button Content="Keep original (Space)" Click="KeepAsIs_Click" Padding="12,6"
                             IsEnabled="{Binding CanReview}"
-                            ToolTip="Move the unchanged original to color_correction_not_needed without creating an original-folder copy, then review the next item"
+                            ToolTip="Move the unchanged original to Unchanged without creating an Original-folder copy, then review the next item"
                             AutomationProperties.AutomationId="KeepAsIs"/>
                     <Button x:Name="CancelExportButton" Content="Cancel export" Click="CancelExport_Click" Margin="8,0,0,0" Padding="12,6"
                             Visibility="{Binding IsExporting, Converter={StaticResource BoolVisibility}}"
@@ -657,9 +665,9 @@
                             <Button x:Name="FloatAdjustmentsButton" Content="Float" Padding="8,5" FontSize="11" Margin="0,0,4,0"
                                     Click="FloatAdjustments_Click" ToolTip="Move adjustments into a separate window"
                                     AutomationProperties.AutomationId="FloatAdjustments"/>
-                            <Button Content="-" Padding="8,5" FontSize="11" Click="HideAdjustments_Click"
+                            <Button Content="Hide" Padding="8,5" FontSize="11" Click="HideAdjustments_Click"
                                     ToolTip="Hide adjustments; use + next to the original / edited toggle to restore"
-                                    AutomationProperties.Name="Minimize adjustments" AutomationProperties.AutomationId="HideAdjustments"/>
+                                    AutomationProperties.Name="Hide adjustments" AutomationProperties.AutomationId="HideAdjustments"/>
                         </StackPanel>
                         <TextBlock Text="Adjustments" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </DockPanel>
@@ -960,7 +968,7 @@
                             <Button x:Name="DockMediaRibbonButton" Content="Dock" Click="FloatMediaRibbon_Click" Padding="8,4" FontSize="11"
                                     Margin="12,0,0,0" Visibility="Collapsed" ToolTip="Return the file ribbon to the main window"
                                     AutomationProperties.AutomationId="DockMediaRibbon"/>
-                            <Button Content="-" Click="ToggleMediaRibbon_Click" Padding="10,4" Margin="4,0,0,0"
+                            <Button Content="Hide" Click="ToggleMediaRibbon_Click" Padding="10,4" Margin="4,0,0,0"
                                     ToolTip="Hide the file ribbon; use + beside Files in the main header to restore"
                                     AutomationProperties.Name="Hide file ribbon" AutomationProperties.AutomationId="HideMediaRibbon"/>
                         </StackPanel>
@@ -972,9 +980,10 @@
                              Height="122" Background="#101E27" BorderThickness="0"
                              ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
                              ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
-                             VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.AutomationId="MediaRibbon"
+                             VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                             AutomationProperties.AutomationId="MediaRibbon" PreviewMouseWheel="MediaRibbon_PreviewMouseWheel"
                              ScrollViewer.ScrollChanged="MediaRibbon_ScrollChanged"
-                             ToolTip="Hover over another photo to preview it without selecting. Left/Right or Ctrl+drag left/right on the ribbon or preview selects the previous/next item.">
+                             ToolTip="Mouse wheel or two-finger trackpad scrolling browses the ribbon without opening files. Click a thumbnail to open it. Hover over another photo to preview it. Left/Right or Ctrl+drag selects the previous/next item.">
                         <ListBox.Template>
                             <ControlTemplate TargetType="ListBox">
                                 <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"

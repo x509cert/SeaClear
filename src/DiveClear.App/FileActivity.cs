@@ -60,8 +60,8 @@ public sealed class FileActivity : INotifyPropertyChanged
     public string Detail => Kind switch
     {
         FileActivityKind.SavedEdit => SourcePath is null ? "Corrected copy written" : $"Corrected copy of {System.IO.Path.GetFileName(SourcePath)}",
-        FileActivityKind.ArchivedOriginal => "Original moved to the original folder",
-        FileActivityKind.KeptUnchanged => "Moved to color_correction_not_needed",
+        FileActivityKind.ArchivedOriginal => "Original moved to the Original folder",
+        FileActivityKind.KeptUnchanged => "Moved to Unchanged",
         _ => "Moved to the Recycle Bin"
     };
 
