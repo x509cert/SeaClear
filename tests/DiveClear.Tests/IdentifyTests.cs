@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DiveClear.App;
@@ -76,7 +77,7 @@ internal static partial class Program
             await WaitForReleaseAsync(clip);
         });
 
-        await TestAsync("Identify? and Show metadata open their windows; the AI prompt moved into Adjustments", async () =>
+        await TestAsync("AI Prompt Identify and Show metadata open their windows; the AI prompt moved into Adjustments", async () =>
         {
             var copies = new List<IDataObject>();
             var sink = LlmPromptClipboard.Sink;
@@ -92,7 +93,7 @@ internal static partial class Program
                 window.UpdateLayout();
                 var identifyButton = (Button)window.FindName("IdentifyButton");
                 Check(identifyButton.IsDescendantOf((Border)window.FindName("FilesGroup")) && identifyButton.IsEnabled
-                    && Equals(identifyButton.Content, "Identify?"), "Identify? was not an enabled Files button.");
+                    && Equals(identifyButton.Content, "AI Prompt Identify"), "AI Prompt Identify was not an enabled Files button.");
                 Check(((Button)window.FindName("LlmPromptButton")).IsDescendantOf((Border)window.FindName("AdjustmentsGroup")),
                     "The AI prompt button was not in the Adjustments box.");
 
@@ -127,6 +128,23 @@ internal static partial class Program
                     "The filter did not narrow the list: " + metadata.MetadataStatus.Text);
                 metadata.FilterText.Text = "";
 
+                metadata.CollapseAllButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                metadata.UpdateLayout();
+                var sections = metadata.SectionExpanders().ToList();
+                Check(sections.Count > 1 && sections.All(section => !section.IsExpanded) && metadata.IsSectionCollapsed("File"),
+                    $"Collapse all did not collapse every section ({sections.Count} shown).");
+                var fileSection = sections.Single(section => ((CollectionViewGroup)section.DataContext).Name as string == "File");
+                fileSection.IsExpanded = true;
+                Check(!metadata.IsSectionCollapsed("File") && metadata.IsSectionCollapsed("EXIF"),
+                    "Expanding one section did not leave the others collapsed.");
+                metadata.FilterText.Text = "seacam";
+                metadata.UpdateLayout();
+                Check(metadata.SectionExpanders().All(section => section.IsExpanded),
+                    "Filtering did not expand the matching sections.");
+                metadata.FilterText.Text = "";
+                metadata.UpdateLayout();
+                Check(metadata.IsSectionCollapsed("EXIF") && metadata.SectionExpanders().Any(section => !section.IsExpanded),
+                    "Clearing the filter did not restore the collapsed sections.");
                 await editor.SelectMediaAsync(1);
                 await WaitUntil(() => metadata.MediaPath == clip && metadata.LoadTask.IsCompleted
                     && metadata.AllEntries.Any(entry => entry.Value == "Reef wall"), "The metadata window did not follow the selection.");

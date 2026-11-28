@@ -8,6 +8,7 @@
     <EmbeddedResource Include="Shaders\ColorCorrection.hlsl" LogicalName="SeaClear.ColorCorrection.hlsl" />
     <Content Include="LlmPrompt.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="FishIdPrompt.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Help\*.png;Help\*.jpg;Help\*.jpeg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -20,6 +20,11 @@
                        AutomationProperties.AutomationId="MetadataStatus"/>
         </StackPanel>
         <DockPanel Grid.Row="1" Margin="0,0,0,10">
+            <Button x:Name="ExpandAllButton" DockPanel.Dock="Right" Content="_Expand all" Click="ExpandAll_Click" Margin="8,0,0,0"
+                    IsEnabled="False" ToolTip="Expand every section" AutomationProperties.AutomationId="MetadataExpandAll"/>
+            <Button x:Name="CollapseAllButton" DockPanel.Dock="Right" Content="C_ollapse all" Click="CollapseAll_Click" Margin="12,0,0,0"
+                    IsEnabled="False" ToolTip="Collapse every section to its header, then open only the ones you need"
+                    AutomationProperties.AutomationId="MetadataCollapseAll"/>
             <Label x:Name="FilterLabel" Content="_Filter" Target="{Binding ElementName=FilterText}" Foreground="#E8F0F5"
                    Padding="0" VerticalAlignment="Center" Margin="0,0,10,0"/>
             <TextBox x:Name="FilterText" Padding="6,4" Background="#14212A" Foreground="#E8F0F4" BorderBrush="#3A5566" CaretBrush="#E8F0F4"
@@ -65,16 +70,67 @@
             </DataGrid.Resources>
             <DataGrid.GroupStyle>
                 <GroupStyle>
-                    <GroupStyle.HeaderTemplate>
-                        <DataTemplate>
-                            <Border Background="#1B2F3B" BorderBrush="#293C48" BorderThickness="0,1,0,1" Padding="8,5">
-                                <TextBlock FontWeight="SemiBold" Foreground="#7FD4FF">
-                                    <Run Text="{Binding Name, Mode=OneWay}"/>
-                                    <Run Text="{Binding ItemCount, Mode=OneWay, StringFormat=' ({0})'}" Foreground="#9EB2BE" FontWeight="Normal"/>
-                                </TextBlock>
-                            </Border>
-                        </DataTemplate>
-                    </GroupStyle.HeaderTemplate>
+                    <GroupStyle.ContainerStyle>
+                        <Style TargetType="GroupItem">
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="GroupItem">
+                                        <Expander Tag="{Binding Name, Mode=OneWay, Converter={StaticResource SectionLookup}}"
+                                                  IsExpanded="{Binding Tag.IsExpanded, RelativeSource={RelativeSource Self}, Mode=TwoWay}"
+                                                  AutomationProperties.Name="{Binding Name, Mode=OneWay}">
+                                            <Expander.Template>
+                                                <ControlTemplate TargetType="Expander">
+                                                    <DockPanel>
+                                                        <ToggleButton DockPanel.Dock="Top" Cursor="Hand"
+                                                                      IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                                                      ToolTip="Click to collapse or expand this section">
+                                                            <ToggleButton.Template>
+                                                                <ControlTemplate TargetType="ToggleButton">
+                                                                    <Border x:Name="HeaderBorder" Background="#1B2F3B" BorderBrush="#293C48" BorderThickness="0,1,0,1" Padding="8,5">
+                                                                        <StackPanel Orientation="Horizontal">
+                                                                            <Path x:Name="Chevron" Width="10" Height="10" Margin="0,0,8,0" VerticalAlignment="Center"
+                                                                                  Stroke="#7FD4FF" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                                  StrokeLineJoin="Round" Data="M 3,1 L 7,5 3,9" RenderTransformOrigin="0.5,0.5"/>
+                                                                            <TextBlock FontWeight="SemiBold" Foreground="#7FD4FF">
+                                                                                <Run Text="{Binding Name, Mode=OneWay}"/>
+                                                                                <Run Text="{Binding ItemCount, Mode=OneWay, StringFormat=' ({0})'}" Foreground="#9EB2BE" FontWeight="Normal"/>
+                                                                            </TextBlock>
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                    <ControlTemplate.Triggers>
+                                                                        <Trigger Property="IsChecked" Value="True">
+                                                                            <Setter TargetName="Chevron" Property="RenderTransform">
+                                                                                <Setter.Value>
+                                                                                    <RotateTransform Angle="90"/>
+                                                                                </Setter.Value>
+                                                                            </Setter>
+                                                                        </Trigger>
+                                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                                            <Setter TargetName="HeaderBorder" Property="Background" Value="#22394A"/>
+                                                                        </Trigger>
+                                                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                            <Setter TargetName="HeaderBorder" Property="BorderBrush" Value="#4DDCC3"/>
+                                                                        </Trigger>
+                                                                    </ControlTemplate.Triggers>
+                                                                </ControlTemplate>
+                                                            </ToggleButton.Template>
+                                                        </ToggleButton>
+                                                        <ContentPresenter x:Name="SectionBody" Visibility="Collapsed"/>
+                                                    </DockPanel>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsExpanded" Value="True">
+                                                            <Setter TargetName="SectionBody" Property="Visibility" Value="Visible"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Expander.Template>
+                                            <ItemsPresenter/>
+                                        </Expander>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </GroupStyle.ContainerStyle>
                 </GroupStyle>
             </DataGrid.GroupStyle>
             <DataGrid.Columns>
@@ -96,8 +152,8 @@
             </DataGrid.Columns>
         </DataGrid>
         <DockPanel Grid.Row="3" Margin="0,12,0,0">
-            <TextBlock DockPanel.Dock="Left" Foreground="#9EB2BE" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="420"
-                       Text="Select rows and press Ctrl+C to copy them. Follows the selected photo or video while open."/>
+            <TextBlock DockPanel.Dock="Left" Foreground="#9EB2BE" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="460"
+                       Text="Click a section header to collapse or expand it. Select rows and press Ctrl+C to copy them. Follows the selected photo or video while open."/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="CopyAllButton" Content="Copy all" Click="CopyAll_Click" Margin="0,0,8,0" IsEnabled="False"
                         ToolTip="Copy every shown field as tab-separated text (section, name, value)"

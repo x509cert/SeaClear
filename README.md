@@ -14,6 +14,8 @@ You stay in control: adjust the red, green, and blue channels when the baseline 
 
 ## A workflow built around a dive
 
+New to SeaClear? Click **See how it works** on the start screen, or press **F1**, for a short illustrated guide to the whole flow.
+
 Open a folder or drop it onto SeaClear, then use the thumbnail ribbon or **Left / Right** to move through its photos and videos. Check the original beside the corrected image, make only the changes the shot needs, and use **Save edited**, **Keep original**, or **Delete** to finish reviewing it and advance.
 
 Use the mouse wheel or two-finger trackpad scrolling over the ribbon to browse thumbnails without opening files. Click a thumbnail to open it; **Left / Right** opens the previous or next file and keeps its thumbnail visible. Scrolling works with the ribbon docked or floating.
@@ -68,9 +70,9 @@ To get through a large folder faster:
 
 - **AI-ready advice with your actual settings.** Generate a prompt containing the original preview, RGB parade, measured statistics, and SeaClear controls, then copy it into your chosen image-capable AI tool. **AI prompt** is in the header's Adjustments box. The instructions live in an editable `LlmPrompt.md` beside the application, so you can customize them without rebuilding.
 
-- **What fish is that?** **Identify?** in the Files box (**Ctrl+Shift+I**) asks where you took the shot, then copies a fish-identification prompt with the corrected photo or the video frame on screen, ready to paste into an AI chat. Its wording is in an editable `FishIdPrompt.md` beside the application.
+- **What fish is that?** **AI Prompt Identify** in the Files box (**Ctrl+Shift+I**) asks where you took the shot, then copies a fish-identification prompt with the corrected photo or the video frame on screen, ready to paste into an AI chat. Its wording is in an editable `FishIdPrompt.md` beside the application.
 
-- **All the metadata in one place.** The page icon above the preview (**Ctrl+Shift+M**) lists every EXIF, GPS, XMP, and IPTC field of a photo, or every container, stream, and tag of a video, with a filter and copy.
+- **All the metadata in one place.** The page icon above the preview (**Ctrl+Shift+M**) lists every EXIF, GPS, XMP, and IPTC field of a photo, or every container, stream, and tag of a video, in collapsible sections with a filter and copy.
 
 ## Get started
 

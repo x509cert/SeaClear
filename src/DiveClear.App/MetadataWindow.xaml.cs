@@ -3,8 +3,10 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace DiveClear.App;
 
@@ -13,13 +15,27 @@ public partial class MetadataWindow : Window
 {
     private CancellationTokenSource? loading;
     private ListCollectionView? view;
+    // Collapsed sections persist across media; a filter starts with every section expanded and keeps its own state.
+    private readonly HashSet<string> collapsed = new(StringComparer.Ordinal);
+    private readonly HashSet<string> collapsedWhileFiltering = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MetadataSection> sections = new(StringComparer.Ordinal);
 
-    public MetadataWindow() => InitializeComponent();
+    public MetadataWindow()
+    {
+        Resources["SectionLookup"] = new SectionLookupConverter(this);
+        InitializeComponent();
+    }
 
     internal string? MediaPath { get; private set; }
     internal IReadOnlyList<MetadataEntry> AllEntries { get; private set; } = [];
     internal Task LoadTask { get; private set; } = Task.CompletedTask;
     internal int ShownCount => view?.Count ?? 0;
+    private bool Filtering => FilterText.Text.Trim().Length > 0;
+    private HashSet<string> CollapsedSections => Filtering ? collapsedWhileFiltering : collapsed;
+
+    internal bool IsSectionCollapsed(string section) => CollapsedSections.Contains(section);
+
+    internal IEnumerable<Expander> SectionExpanders() => Descendants(Entries).OfType<Expander>();
 
     internal Task ShowMedia(string path)
     {
@@ -40,6 +56,7 @@ public partial class MetadataWindow : Window
         MetadataTitle.Text = $"Metadata for {name}";
         MetadataStatus.Text = VideoService.IsVideo(path) ? "Reading the video with ffprobe..." : "Reading the photo...";
         CopyAllButton.IsEnabled = false;
+        CollapseAllButton.IsEnabled = ExpandAllButton.IsEnabled = false;
         AllEntries = [];
         view = null;
         Entries.ItemsSource = null;
@@ -67,6 +84,7 @@ public partial class MetadataWindow : Window
         ApplyFilter();
         Entries.ItemsSource = view;
         CopyAllButton.IsEnabled = true;
+        CollapseAllButton.IsEnabled = ExpandAllButton.IsEnabled = true;
     }
 
     private void ApplyFilter()
@@ -103,7 +121,55 @@ public partial class MetadataWindow : Window
             : $"Could not copy to the clipboard: {error}";
     }
 
-    private void FilterText_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => ApplyFilter();
+    private void FilterText_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        collapsedWhileFiltering.Clear();
+        ApplyFilter();
+        RefreshSections();
+    }
+
+    internal void SetSectionCollapsed(string section, bool collapse)
+    {
+        if (collapse ? CollapsedSections.Add(section) : CollapsedSections.Remove(section))
+            SectionFor(section).Refresh();
+    }
+
+    internal MetadataSection SectionFor(string name)
+    {
+        if (!sections.TryGetValue(name, out var section))
+            sections[name] = section = new MetadataSection(this, name);
+        return section;
+    }
+
+    private void CollapseAll_Click(object sender, RoutedEventArgs e) => SetAllSections(collapse: true);
+    private void ExpandAll_Click(object sender, RoutedEventArgs e) => SetAllSections(collapse: false);
+
+    private void SetAllSections(bool collapse)
+    {
+        if (view?.Groups is null)
+            return;
+        foreach (var group in view.Groups.OfType<CollectionViewGroup>())
+            if (group.Name is string section)
+                SetSectionCollapsed(section, collapse);
+    }
+
+    private void RefreshSections()
+    {
+        foreach (var section in sections.Values)
+            section.Refresh();
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            yield return child;
+            foreach (var descendant in Descendants(child))
+                yield return descendant;
+        }
+    }
+
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void Window_Closed(object? sender, EventArgs e)
@@ -120,4 +186,27 @@ public partial class MetadataWindow : Window
             e.Handled = true;
         }
     }
+}
+
+/// <summary>Bindable expanded state of one metadata section; the window owns the collapsed sets.</summary>
+internal sealed class MetadataSection(MetadataWindow owner, string name) : INotifyPropertyChanged
+{
+    public bool IsExpanded
+    {
+        get => !owner.IsSectionCollapsed(name);
+        set => owner.SetSectionCollapsed(name, !value);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsExpanded)));
+}
+
+internal sealed class SectionLookupConverter(MetadataWindow owner) : IValueConverter
+{
+    public object? Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
+        value is string name ? owner.SectionFor(name) : null;
+
+    public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
+        throw new NotSupportedException();
 }

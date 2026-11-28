@@ -1,4 +1,4 @@
-<Window x:Class="DiveClear.App.MainWindow"
+﻿<Window x:Class="DiveClear.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:DiveClear.App"
@@ -122,14 +122,14 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="8,5,4,5"/>
-            <Setter Property="Margin" Value="0,0,10,0"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style x:Key="HeaderGroupLabel" TargetType="TextBlock">
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Foreground" Value="#9EB2BE"/>
             <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Margin" Value="0,0,10,0"/>
+            <Setter Property="Margin" Value="0,0,7,0"/>
         </Style>
     </Window.Resources>
     <Grid>
@@ -140,13 +140,13 @@
             <RowDefinition Height="42"/>
         </Grid.RowDefinitions>
         <Border Background="#14212A" BorderBrush="#293C48" BorderThickness="0,0,0,1">
-            <Grid x:Name="HeaderGrid" Margin="26,0" SizeChanged="Header_SizeChanged">
+            <Grid x:Name="HeaderGrid" Margin="18,0" SizeChanged="Header_SizeChanged">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Image Source="Assets/SeaClear.png" Width="42" Height="42" Margin="0,0,13,0"
+                    <Image Source="Assets/SeaClear.png" Width="42" Height="42" Margin="0,0,10,0"
                            RenderOptions.BitmapScalingMode="HighQuality"
                            AutomationProperties.Name="SeaClear" AutomationProperties.AutomationId="AppIcon"/>
                     <StackPanel x:Name="BrandText">
@@ -161,42 +161,42 @@
                             AutomationProperties.AutomationId="FilesGroup">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="Files" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Button x:Name="IdentifyButton" Content="Identify?" Click="Identify_Click" Padding="7,5" FontSize="11"
+                            <Button x:Name="IdentifyButton" Content="AI Prompt Identify" Click="Identify_Click" Padding="6,5" FontSize="11"
                                     IsEnabled="{Binding CanIdentify}"
                                     ToolTip="Build a prompt that asks AI to identify the fish in this photo or the video frame on screen; asks where you took it (Ctrl+Shift+I)"
                                     AutomationProperties.Name="Identify fish" AutomationProperties.AutomationId="Identify"/>
-                            <Button x:Name="FloatMediaRibbonButton" Content="Float" Click="FloatMediaRibbon_Click" Padding="7,5" FontSize="11"
+                            <Button x:Name="FloatMediaRibbonButton" Content="Float" Click="FloatMediaRibbon_Click" Padding="6,5" FontSize="11"
                                     Margin="4,0,0,0" ToolTip="Move the file ribbon into a separate window" AutomationProperties.AutomationId="FloatMediaRibbon"/>
-                            <Button x:Name="ToggleMediaRibbonButton" Content="Hide" Click="ToggleMediaRibbon_Click" Padding="7,5" FontSize="11"
+                            <Button x:Name="ToggleMediaRibbonButton" Content="Hide" Click="ToggleMediaRibbon_Click" Padding="6,5" FontSize="11"
                                     Margin="4,0,0,0" ToolTip="Hide the file ribbon" AutomationProperties.Name="Hide file ribbon"
                                     AutomationProperties.AutomationId="ToggleMediaRibbon"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="AdjustmentsGroup"                     Style="{StaticResource HeaderGroup}" Margin="0,0,10,0"
+                    <Border x:Name="AdjustmentsGroup" Style="{StaticResource HeaderGroup}"
                             AutomationProperties.AutomationId="AdjustmentsGroup">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="Adjustments" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Button Content="Reset" Padding="7,5" FontSize="11" Click="Reset_Click" IsEnabled="{Binding CanEdit}"
+                            <Button Content="Reset" Padding="6,5" FontSize="11" Click="Reset_Click" IsEnabled="{Binding CanEdit}"
                                     ToolTip="Reset to neutral and restore rotation/full video range. Ctrl+Z instead restores the correction applied when the asset loaded."
                                     AutomationProperties.AutomationId="ResetCorrection"/>
-                            <Button x:Name="FloatAdjustmentsButton" Content="Float" Padding="7,5" FontSize="11" Margin="4,0,0,0"
+                            <Button x:Name="FloatAdjustmentsButton" Content="Float" Padding="6,5" FontSize="11" Margin="4,0,0,0"
                                     Click="FloatAdjustments_Click" ToolTip="Move adjustments into a separate window"
                                     AutomationProperties.AutomationId="FloatAdjustments"/>
-                            <Button x:Name="ToggleAdjustmentsButton" Content="Hide" Padding="7,5" FontSize="11" Margin="4,0,0,0"
+                            <Button x:Name="ToggleAdjustmentsButton" Content="Hide" Padding="6,5" FontSize="11" Margin="4,0,0,0"
                                     Click="ToggleAdjustments_Click" ToolTip="Hide the Adjustments pane"
                                     AutomationProperties.Name="Hide adjustments" AutomationProperties.AutomationId="ToggleAdjustments"/>
                             <Button x:Name="LlmPromptButton" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
-                                    IsEnabled="{Binding CanToggleLlmPrompt}" Padding="7,5" FontSize="11" Margin="4,0,0,0"
+                                    IsEnabled="{Binding CanToggleLlmPrompt}" Padding="6,5" FontSize="11" Margin="4,0,0,0"
                                     ToolTip="Copy a color-correction prompt for AI: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
                                     AutomationProperties.Name="AI prompt" AutomationProperties.AutomationId="LlmPrompt"/>
                         </StackPanel>
                     </Border>
-                    <Button x:Name="StarredButton" Click="Starred_Click" Margin="0,0,8,0" Padding="8,7"
+                    <Button x:Name="StarredButton" Click="Starred_Click" Margin="0,0,6,0" Padding="8,7"
                         ToolTip="View starred photos and videos in this folder and its subfolders (Ctrl+Shift+F). Press S to star the open item."
                         AutomationProperties.Name="View starred" AutomationProperties.AutomationId="ViewStarred">
                         <TextBlock><Run Text="&#x2605;" Foreground="#F2B544"/> View Starred</TextBlock>
                     </Button>
-                    <Button x:Name="FileActivityButton" Click="FileActivity_Click" MinWidth="86" Margin="0,0,8,0"
+                    <Button x:Name="FileActivityButton" Click="FileActivity_Click" MinWidth="86" Margin="0,0,6,0"
                         ToolTip="Files saved, moved, or recycled this session: view, reload, or recycle them (Ctrl+Shift+A)"
                         AutomationProperties.Name="File activity" AutomationProperties.AutomationId="FileActivity">
                         <StackPanel Orientation="Horizontal">
@@ -217,7 +217,7 @@
                             </Border>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}" Padding="12,10"
+                    <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}" Padding="10,10"
                         ToolTip="Open a folder of photos and videos (Ctrl+Shift+O)"
                         AutomationProperties.Name="Open folder" AutomationProperties.AutomationId="OpenFolder"/>
                     <Button x:Name="AboutButton" Click="About_Click" Padding="10" Margin="8,0,0,0"
@@ -509,6 +509,19 @@
                                 <Button Content="Choose a folder" Click="OpenFolder_Click" HorizontalAlignment="Center" Margin="0,23,0,0"
                                         IsEnabled="{Binding CanOpen}" Background="#4DDCC3" Foreground="#10252B"/>
                                 <TextBlock Text="Photos + MP4, MOV, MKV, AVI and more" Foreground="#6F8998" HorizontalAlignment="Center" Margin="0,16,0,0" FontSize="12"/>
+                                <Button x:Name="HelpButton" Click="Help_Click" HorizontalAlignment="Center" Margin="0,18,0,0" Padding="12,6"
+                                        Background="Transparent" BorderBrush="#2F4654" Foreground="#7FD4FF" FontSize="13"
+                                        ToolTip="A quick tour of the SeaClear workflow for new users (F1)"
+                                        AutomationProperties.Name="How SeaClear works" AutomationProperties.AutomationId="HowItWorks">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Grid Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
+                                            <Ellipse Stroke="#7FD4FF" StrokeThickness="1.4"/>
+                                            <TextBlock Text="?" FontSize="11" FontWeight="Bold" Foreground="#7FD4FF"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
+                                        </Grid>
+                                        <TextBlock Text="New to SeaClear? See how it works" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
                             </StackPanel>
                         </Viewbox>
                         <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="23" Padding="10,6"

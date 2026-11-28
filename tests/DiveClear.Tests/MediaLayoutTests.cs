@@ -15,6 +15,55 @@ internal static partial class Program
 {
     private static async Task RunMediaLayoutTests()
     {
+        await TestAsync("How it works opens from the start screen with screenshot placeholders and shows added screenshots at full resolution", async () =>
+        {
+            var window = new MainWindow();
+            HelpWindow? custom = null;
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                window.UpdateLayout();
+                var helpButton = (Button)window.FindName("HelpButton");
+                Check(window.Editor.IsEmpty && helpButton.IsVisible && helpButton.IsEnabled,
+                    "The start screen did not show How it works.");
+                helpButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var help = window.HelpWindow ?? throw new InvalidOperationException("How it works did not open.");
+                help.UpdateLayout();
+                var placeholders = FindVisuals<Grid>(help).Where(grid => grid.IsVisible
+                    && System.Windows.Automation.AutomationProperties.GetAutomationId(grid) == "HelpPlaceholder").ToList();
+                Check(help.IsVisible && help.Owner == window && help.Steps.Count == 5 && placeholders.Count == 6
+                    && help.ScreenshotStatus.Text.StartsWith("6 of 6 screenshots", StringComparison.Ordinal)
+                    && FindVisuals<TextBlock>(help).Any(text => text.Text == @"Help\04-decide.png")
+                    && help.OpenFolderButton.IsVisible && help.Keys.Any(key => key.Keys.SequenceEqual(["F1"])),
+                    $"How it works did not list five steps with six placeholders ({placeholders.Count}).");
+                window.ShowHelp();
+                Check(window.OwnedWindows.OfType<HelpWindow>().Count() == 1, "How it works opened a second window.");
+                var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(help), Environment.TickCount, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                help.RaiseEvent(escape);
+                Check(escape.Handled && !help.IsVisible && window.HelpWindow is null, "Escape did not close How it works.");
+
+                string helpFolder = Path.Combine(TemporaryDirectory, "help screenshots");
+                Directory.CreateDirectory(helpFolder);
+                File.Move(CreateFixture("help-shot.png", 1600, 900), Path.Combine(helpFolder, "01-open-folder.png"));
+                custom = new HelpWindow(helpDirectory: helpFolder) { Owner = window };
+                custom.Show();
+                custom.UpdateLayout();
+                var shot = custom.Steps[0].Screenshot;
+                var shown = FindVisuals<Image>(custom).SingleOrDefault(image => ReferenceEquals(image.Source, shot.Image));
+                Check(shot.Image is { PixelWidth: 1600, PixelHeight: 900 } && shown is { IsVisible: true, ActualWidth: > 0 }
+                    && Math.Abs(shown.ActualWidth / shown.ActualHeight - 16.0 / 9) < 0.02
+                    && RenderOptions.GetBitmapScalingMode(shown) == BitmapScalingMode.HighQuality
+                    && custom.ScreenshotStatus.Text.StartsWith("5 of 6", StringComparison.Ordinal) && !custom.OpenFolderButton.IsVisible,
+                    "An added screenshot did not replace its placeholder at full resolution.");
+            }
+            finally
+            {
+                custom?.Close();
+                window.Close();
+            }
+        });
+
         await TestAsync("About opens beside Open folder, displays the logo, and closes without disturbing edits", async () =>
         {
             string folder = Path.Combine(TemporaryDirectory, "about dialog");

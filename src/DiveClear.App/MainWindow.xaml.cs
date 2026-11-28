@@ -229,7 +229,7 @@ public partial class MainWindow : Window
     {
         BrandText.Visibility = Visibility.Visible;
         BrandText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double room = HeaderGrid.ActualWidth - HeaderActions.ActualWidth - 55 - 16;
+        double room = HeaderGrid.ActualWidth - HeaderActions.ActualWidth - 52 - 16;
         BrandText.Visibility = BrandText.DesiredSize.Width <= room ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -449,6 +449,31 @@ public partial class MainWindow : Window
     }
 
     private void About_Click(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
+
+    private void Help_Click(object sender, RoutedEventArgs e) => ShowHelp();
+
+    internal HelpWindow? HelpWindow { get; private set; }
+
+    internal void ShowHelp()
+    {
+        if (HelpWindow is not null)
+        {
+            if (HelpWindow.WindowState == WindowState.Minimized)
+                HelpWindow.WindowState = WindowState.Normal;
+            HelpWindow.Activate();
+            return;
+        }
+        HelpWindow = new HelpWindow(() =>
+        {
+            if (Editor.CanOpen)
+                OpenFolder_Click(this, new RoutedEventArgs());
+        })
+        {
+            Owner = this
+        };
+        HelpWindow.Closed += (_, _) => HelpWindow = null;
+        HelpWindow.Show();
+    }
 
     private async void Previous_Click(object sender, RoutedEventArgs e) => await Editor.MoveMediaAsync(-1);
     private async void Next_Click(object sender, RoutedEventArgs e) => await Editor.MoveMediaAsync(1);
@@ -1182,7 +1207,13 @@ public partial class MainWindow : Window
     {
         if (VideoTimeline.ContextMenu.IsOpen || CancelEditorTool(e))
             return;
-        if (e.Key == Key.F12 && Keyboard.Modifiers == ModifierKeys.None)
+        if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (!e.IsRepeat)
+                ShowHelp();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.F12 && Keyboard.Modifiers == ModifierKeys.None)
         {
             if (!e.IsRepeat)
                 ToggleFullscreen();
