@@ -143,7 +143,8 @@ internal static partial class Program
                 await editor.LoadAsync(Source("toolbar-normal-red", [160, 100, 40, 255]));
                 await WaitForPreview(editor);
                 window.UpdateLayout();
-                var toolbar = (StackPanel)((Button)window.FindName("ToggleAdjustmentsButton")).Parent;
+                var toolbar = (StackPanel)FindVisuals<Button>(window).Single(button =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "ShowOriginal").Parent;
                 var buttons = toolbar.Children.OfType<Button>().ToArray();
                 var buttonSizes = buttons.Select(button => new Size(button.ActualWidth, button.ActualHeight)).ToArray();
                 void CheckToolbarSizes()
@@ -248,7 +249,7 @@ internal static partial class Program
                         .SequenceEqual(new[] { "Color recovery (%)", editor.DistanceLabel, "Dive light / strobe (%)",
                             "Apply Red Filter (%)", "Red source: green (%)", "Warmth", "Tint", "Saturation", "Exposure (EV)", "Contrast", "Haze reduction (%)" })
                     && FindVisuals<ComboBox>(groups[3]).Contains((ComboBox)window.FindName("VideoExportFormat"))
-                    && FindVisuals<Button>(groups[3]).Contains((Button)window.FindName("VerificationOptions")),
+                    && FindVisuals<Button>(groups[3]).Contains((Button)window.FindName("ExportOptions")),
                     "The adjustment groups separated related settings or included unrelated controls.");
                 ((Button)window.FindName("FloatAdjustmentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(groups.All(group => ReferenceEquals(Window.GetWindow(group), window.FloatingAdjustmentsWindow)),
@@ -382,7 +383,6 @@ internal static partial class Program
             editor.PausePlayback();
             await WaitForPreview(editor);
             editor.ExportFormat = VideoExportFormat.Lossless;
-            editor.VerificationMode = VideoVerificationMode.Full;
             editor.UseHardwareEncoding = false;
             editor.ExportFade = new VideoFadeSettings(FadeIn: false, FadeOut: false);
             string output = Path.Combine(TemporaryDirectory, "red-reconstruction-video.mp4");

@@ -23,6 +23,34 @@
                 <RotateTransform Angle="{Binding RotationDegrees}"/>
             </Image.LayoutTransform>
         </Image>
+        <Border x:Name="FullscreenViewBadge" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="20"
+                Background="#B314212A" CornerRadius="6" Padding="12,6" BorderThickness="1" IsHitTestVisible="False"
+                AutomationProperties.AutomationId="FullscreenViewBadge">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="BorderBrush" Value="#4DDCC3"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowOriginal, ElementName=FullscreenRoot}" Value="True">
+                            <Setter Property="BorderBrush" Value="#F6C761"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <TextBlock x:Name="FullscreenViewLabel" FontSize="16" FontWeight="SemiBold">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Text" Value="Edited"/>
+                        <Setter Property="Foreground" Value="#4DDCC3"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ShowOriginal, ElementName=FullscreenRoot}" Value="True">
+                                <Setter Property="Text" Value="Original"/>
+                                <Setter Property="Foreground" Value="#F6C761"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </Border>
         <Grid VerticalAlignment="Bottom" Margin="20">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -63,24 +91,51 @@
                                 </Style.Triggers>
                             </Style>
                         </Button.Style>
-                        <Grid Width="20" Height="20">
-                            <Ellipse Stroke="#E8F0F4" StrokeThickness="2" Margin="2"/>
-                            <Path Stroke="#E8F0F4" StrokeThickness="2" Data="M 2,18 L 18,2"/>
-                        </Grid>
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="20" Height="20">
+                                <Ellipse Stroke="#E8F0F4" StrokeThickness="2" Margin="2"/>
+                                <Path Stroke="#E8F0F4" StrokeThickness="2" Data="M 2,18 L 18,2"/>
+                            </Grid>
+                            <TextBlock x:Name="FullscreenOriginalLabel" VerticalAlignment="Center" Margin="8,0,0,0" FontWeight="SemiBold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="Edited → Original"/>
+                                        <Setter Property="Foreground" Value="#E8F0F4"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowOriginal, ElementName=FullscreenRoot}" Value="True">
+                                                <Setter Property="Text" Value="Original → Edited"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
                     </Button>
-                    <TextBlock Foreground="#E8F0F4" VerticalAlignment="Center">
+                    <TextBlock x:Name="FullscreenPhotoHints" Foreground="#E8F0F4" VerticalAlignment="Center"
+                               Text="Left / Right: browse | Delete: Recycle Bin">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
-                                <Setter Property="Text" Value="F12 / Esc to return"/>
+                                <Setter Property="Visibility" Value="Collapsed"/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsVideo}" Value="False">
-                                        <Setter Property="Text" Value="Left / Right: browse | Delete: Recycle Bin | F12 / Esc to return"/>
+                                        <Setter Property="Visibility" Value="Visible"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
                 </StackPanel>
+            </Border>
+            <Border Grid.Row="1" Background="#B314212A" CornerRadius="6" Padding="12,8"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                <Button x:Name="FullscreenReturnButton" Click="Return_Click" Padding="12,5" Focusable="False"
+                        ToolTip="Return to the editor (F12 or Esc)"
+                        AutomationProperties.Name="Return to the editor" AutomationProperties.AutomationId="FullscreenReturn">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Return" FontWeight="SemiBold" Foreground="#E8F0F4" VerticalAlignment="Center"/>
+                        <TextBlock Text="F12 / Esc" Foreground="#8FA6B3" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </Border>
             <Border Grid.Row="1" Background="#B314212A" CornerRadius="6" Padding="9,8"
                     HorizontalAlignment="Center" VerticalAlignment="Bottom"

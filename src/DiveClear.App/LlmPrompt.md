@@ -106,7 +106,6 @@ Tools:
 - **Link RGB** (checkboxes) moves all three gains, or all three luminosities, by the same amount; the group stops at the first channel to reach its limit.
 {{#video}}
 - **Set keyframe** and **Remove keyframe** store or remove the current settings at the displayed frame. Between keyframes, numeric settings blend linearly; Water type and Protect highlights keep the earlier keyframe's value until the next keyframe. Before the first and after the last keyframe, the nearest keyframe holds. Without keyframes, one correction applies to the whole video.
-- **Analyze clip** fits Auto RGB to frames every {{analysis_interval}} s across the retained range ({{analysis_samples}} evenly spaced frames for clips over {{analysis_minutes}} minutes), starting from the current settings and keyframes at each frame. It removes one-frame spikes with a 3-sample median and keeps only the keyframes needed to stay within about one 8-bit level of every fit. It replaces the keyframes in the retained range and changes only the RGB gains, luminosities, and Protect highlights, so set the other controls first.
 {{/video}}
 - Also: rotate in 90-degree steps, trim a video's start and end, RGB parade and histogram scopes, an original/corrected comparison, and a pixel inspector. Ctrl+Z restores the correction applied when the file opened and clears keyframes; Reset sets every control to its No change value (Depth 15 m, Subject distance 2 m, Blue water) and clears rotation, keyframes, and trims.
 - Export (Save edited): photos as JPEG (quality 95) or PNG at full resolution; videos as H.264 (CRF 18, or NVIDIA NVENC CQ 18), HEVC (CRF 20 or CQ 20), or lossless RGB, at the original size or fitted within 4K, 1080p, or 720p without enlarging. The source file's pixels are never modified.
@@ -194,7 +193,7 @@ Rules:
 - For this photo, return exactly one keyframe with `timestamp_s` 0.
 {{/photo}}
 {{#video}}
-- For this video, return one keyframe per frame in `<channel_stats>` ({{frame_count}}), in the same order and with the same `timestamp_s`. Keep values identical across keyframes unless the scene really changed. The user sets a keyframe at each `timestamp_s` with Set keyframe; if only the RGB balance drifts with depth, you may instead recommend Analyze clip in `seaclear_steps` after the other controls are set.
+- For this video, return one keyframe per frame in `<channel_stats>` ({{frame_count}}), in the same order and with the same `timestamp_s`. Keep values identical across keyframes unless the scene really changed. The user sets a keyframe at each `timestamp_s` with Set keyframe.
 {{/video}}
 - If the image is not underwater or needs no correction, return SeaClear's no-change values with a rationale saying so.
 - When evidence is thin, prefer a conservative correction and lower the confidence rather than guessing aggressively.

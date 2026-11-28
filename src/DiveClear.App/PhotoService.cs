@@ -234,6 +234,24 @@ public static class PhotoService
         }
     }
 
+    // Used to group bursts; an unreadable date is treated as unknown.
+    internal static CaptureTime? ReadCaptureTime(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+        if (decoder.Frames[0].Metadata is not BitmapMetadata metadata)
+            return null;
+        try
+        {
+            return ReadCaptureTime(metadata);
+        }
+        catch (Exception ex) when (ex is NotSupportedException or ArgumentException or FormatException or InvalidOperationException
+            or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+    }
+
     private static CaptureTime? ReadCaptureTime(BitmapMetadata metadata)
     {
         string? Text(string ifd, int tag)

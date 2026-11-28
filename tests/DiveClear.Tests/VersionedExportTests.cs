@@ -12,8 +12,6 @@ internal static partial class Program
     private static void ChooseExportName(MainWindow window, string? name = null, bool cancel = false,
         Action<ExportNameWindow>? inspect = null, bool archive = false)
     {
-        if (window.VerificationSettingsPath == VideoVerificationPreferences.DefaultPath)
-            window.VerificationSettingsPath = Path.Combine(TemporaryDirectory, "versioned-verification.json");
         window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
             var dialog = window.OwnedWindows.OfType<ExportNameWindow>().Single();
@@ -230,7 +228,6 @@ internal static partial class Program
             {
                 UseDirectXExport = false,
                 UseHardwareEncoding = false,
-                VerificationMode = VideoVerificationMode.Quick,
                 ExportResolution = VideoExportResolution.Hd720
             };
             await editor.LoadAsync(video);
@@ -244,8 +241,8 @@ internal static partial class Program
                 && File.ReadAllBytes(first.Path).SequenceEqual(saved) && File.ReadAllBytes(video).SequenceEqual(original),
                 "Versioning overwrote a previous video or the original.");
             var actual = await VideoService.ProbeAsync(second!.Path);
-            Check(actual.Width == 1280 && actual.Height == 720 && editor.ExportDetails.Contains("Quick decode checks verified"),
-                "Versioned export lost the selected size or verification result.");
+            Check(actual.Width == 1280 && actual.Height == 720 && editor.ExportDetails.Contains("metadata checks passed"),
+                "Versioned export lost the selected size or metadata check result.");
         });
         await TestAsync("Comparison hides for empty or switching videos, restores after failed loads, and remains visible during export", async () =>
         {
@@ -310,8 +307,9 @@ internal static partial class Program
                     {
                         string output = Path.Combine(TemporaryDirectory, $"cancel-button-{editor.IsVideo}-{versioned}"
                             + (editor.IsVideo ? ".mp4" : ".png"));
+                        // Archiving a video queues a background export, so the foreground cancel path uses Continue editing.
                         if (versioned)
-                            ChooseExportName(window, archive: true);
+                            ChooseExportName(window, archive: !editor.IsVideo);
                         Task exporting = versioned ? window.ExportWithCompletionAsync(output) : editor.ExportAsync(output);
                         Check(editor.IsExporting && cancel.Visibility == Visibility.Visible && cancel.IsEnabled && !openFolder.IsEnabled
                             && review.Children.Contains(cancel)
@@ -462,7 +460,7 @@ internal static partial class Program
             string source = Path.Combine(folder, "dive.mp4");
             File.Copy(video, source);
             byte[] original = File.ReadAllBytes(source);
-            var window = new MainWindow { VerificationSettingsPath = Path.Combine(folder, "verification.json") };
+            var window = new MainWindow();
             window.Show();
             try
             {
@@ -474,38 +472,32 @@ internal static partial class Program
                     var options = dialog.VideoOptions!;
                     ((CheckBox)options.FindName("CompressVideo")).IsChecked = false;
                     ((ComboBox)options.FindName("ResolutionChoice")).SelectedValue = VideoExportResolution.Hd720;
-                    ((RadioButton)options.FindName("FullChoice")).IsChecked = true;
                     ((TextBox)dialog.FindName("BaseFileName")).Text = @"..\invalid";
                     ((Button)dialog.FindName("ConfirmName")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Check(dialog.IsVisible && ((TextBlock)dialog.FindName("NameError")).Text.Length > 0
                         && editor.ExportFormat == VideoExportFormat.H264
                         && editor.ExportResolution == VideoExportResolution.Original
-                        && editor.VerificationMode == VideoVerificationMode.MetadataOnly
-                        && !editor.IsExporting && !File.Exists(window.VerificationSettingsPath),
+                        && !editor.IsExporting,
                         "An invalid filename applied video choices, saved preferences, or started encoding.");
                 });
                 ((Button)window.FindName("SaveEditedButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(!File.Exists(window.VerificationSettingsPath) && File.ReadAllBytes(source).SequenceEqual(original)
+                Check(File.ReadAllBytes(source).SequenceEqual(original)
                     && !Directory.Exists(Path.Combine(folder, "Corrected")),
                     "Canceling the combined video dialog changed preferences or files.");
                 for (int version = 0; version < 2; version++)
                 {
                     bool chose = false;
                     var format = version == 0 ? VideoExportFormat.Hevc : VideoExportFormat.Lossless;
-                    var verification = version == 0 ? VideoVerificationMode.MetadataOnly : VideoVerificationMode.Quick;
                     string output = Path.Combine(folder, "Corrected", $"dive.720p.{version:D2}.mp4");
                     ChooseExportName(window, archive: version == 1, inspect: dialog =>
                     {
                         var options = dialog.VideoOptions!;
-                        Check(!window.OwnedWindows.OfType<VideoVerificationWindow>().Any(),
+                        Check(!window.OwnedWindows.OfType<VideoExportOptionsWindow>().Any(),
                             "Video Save edited opened a separate export-options dialog.");
-                        Check(options.SelectedMode == VideoVerificationMode.MetadataOnly,
-                            "The combined dialog did not preselect the last saved verification choice.");
                         ((CheckBox)options.FindName("CompressVideo")).IsChecked = format != VideoExportFormat.Lossless;
                         if (format != VideoExportFormat.Lossless)
                             ((ComboBox)options.FindName("CompressionCodec")).SelectedValue = format;
                         ((ComboBox)options.FindName("ResolutionChoice")).SelectedValue = VideoExportResolution.Hd720;
-                        Check(options.SelectedMode == verification, "Compression did not select the correct verification default.");
                         chose = true;
                         Check(!File.Exists(output) && !editor.IsExporting,
                             "The combined choices were not shown before encoding.");
@@ -521,12 +513,10 @@ internal static partial class Program
                     Check(chose && File.Exists(output) && !editor.IsBusy && enter.Handled
                         && !window.OwnedWindows.OfType<ExportNameWindow>().Any()
                         && editor.ExportFormat == format
-                        && editor.ExportResolution == VideoExportResolution.Hd720
-                        && editor.VerificationMode == verification
-                        && VideoVerificationPreferences.Load(window.VerificationSettingsPath) == verification,
+                        && editor.ExportResolution == VideoExportResolution.Hd720,
                         $"Save edited did not finish its combined-dialog workflow: chose={chose}, output={File.Exists(output)}, "
                         + $"busy={editor.IsBusy}, handled={enter.Handled}, format={editor.ExportFormat}, "
-                        + $"resolution={editor.ExportResolution}, verification={editor.VerificationMode}; {editor.Status}");
+                        + $"resolution={editor.ExportResolution}; {editor.Status}");
                     string codec = await RunVideoToolAsync("ffprobe", ["-v", "error", "-select_streams", "v:0",
                         "-show_entries", "stream=codec_name", "-of", "csv=p=0", output]);
                     Check(codec.Trim() == (format == VideoExportFormat.Hevc ? "hevc" : "h264"),
@@ -561,7 +551,7 @@ internal static partial class Program
                 await editor.LoadAsync(video);
                 editor.UseDirectXExport = editor.UseHardwareEncoding = false;
                 var before = Directory.GetFiles(TemporaryDirectory).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                ChooseExportName(window, archive: true);
+                ChooseExportName(window);
                 Task export = window.ExportWithCompletionAsync(Path.Combine(TemporaryDirectory, "versioned-canceled.mp4"));
                 editor.CancelExport();
                 await export;

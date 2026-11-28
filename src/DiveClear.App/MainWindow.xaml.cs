@@ -22,6 +22,12 @@ public partial class MainWindow : Window
     private Window? adjustmentsWindow;
     private Window? mediaRibbonWindow;
     private bool isClosing;
+    private bool backgroundExportsStopped;
+    private bool backgroundExportsPromptOpen;
+    private BurstWindow? burstWindow;
+    private BackgroundExportsWindow? exportQueueWindow;
+    internal BackgroundExportsWindow? ExportQueueWindow => exportQueueWindow;
+    internal BurstWindow? OpenBurstWindow => burstWindow;
     private bool scrubbing;
     private double scrubStartX;
     private double scrubStartSeconds;
@@ -40,8 +46,6 @@ public partial class MainWindow : Window
     internal LlmPromptWindow? PromptWindow => promptWindow;
     /// <summary>The last LLM prompt gathering started from this window.</summary>
     internal Task LlmPromptTask { get; private set; } = Task.CompletedTask;
-    internal string VerificationSettingsPath { get; set; } = VideoVerificationPreferences.DefaultPath;
-    private bool verificationConfigured;
 
     public MainWindow() : this(new EditorViewModel()) { }
 
@@ -66,7 +70,7 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => UpdateFullscreenCoverage();
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         BindRestoreCorrection(this);
-        Closing += (_, _) => isClosing = true;
+        Closing += Window_Closing;
         Closed += (_, _) =>
         {
             HidePhotoHover();
@@ -83,6 +87,32 @@ public partial class MainWindow : Window
         WindowState = WindowState.Maximized;
         foreach (var section in new[] { RgbGainToggle, RgbLuminosityToggle, ColorCorrectionToggle, VideoExportToggle })
             section.IsChecked = section == RgbGainToggle;
+    }
+
+    private async void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (!Editor.HasBackgroundExports || backgroundExportsStopped)
+        {
+            isClosing = true;
+            return;
+        }
+        e.Cancel = true;
+        if (backgroundExportsPromptOpen)
+            return;
+        bool exit;
+        backgroundExportsPromptOpen = true;
+        try
+        {
+            exit = new BackgroundExportsWindow(Editor, exitPrompt: true) { Owner = this }.ShowDialog() == true;
+        }
+        finally { backgroundExportsPromptOpen = false; }
+        if (!exit)
+            return;
+        backgroundExportsStopped = true;
+        if (Editor.HasBackgroundExports)
+            Editor.CancelBackgroundExports();
+        await Editor.BackgroundExportsCompleted;
+        Close();
     }
 
     private void ToggleMediaRibbon_Click(object sender, RoutedEventArgs e)
@@ -109,9 +139,8 @@ public partial class MainWindow : Window
         bool visible = mediaRibbonWindow is not null
             ? mediaRibbonWindow.IsVisible && mediaRibbonWindow.WindowState != WindowState.Minimized
             : MediaRibbonHost.Visibility == Visibility.Visible;
-        ToggleMediaRibbonButton.Content = visible ? "-" : "+";
+        ToggleMediaRibbonButton.Content = visible ? "Hide" : "Show";
         ToggleMediaRibbonButton.ToolTip = visible ? "Hide the file ribbon" : "Show the file ribbon";
-        RestoreMediaRibbonButton.Visibility = Editor.HasFolder && !visible ? Visibility.Visible : Visibility.Collapsed;
         System.Windows.Automation.AutomationProperties.SetName(ToggleMediaRibbonButton,
             visible ? "Hide file ribbon" : "Show file ribbon");
     }
@@ -188,10 +217,35 @@ public partial class MainWindow : Window
         bool visible = adjustmentsWindow is not null
             ? adjustmentsWindow.IsVisible && adjustmentsWindow.WindowState != WindowState.Minimized
             : AdjustmentsHost.Visibility == Visibility.Visible;
-        ToggleAdjustmentsButton.Content = visible ? "-" : "+";
-        ToggleAdjustmentsButton.ToolTip = visible ? "Minimize adjustments" : "Restore adjustments";
+        ToggleAdjustmentsButton.Content = visible ? "Hide" : "Show";
+        ToggleAdjustmentsButton.ToolTip = visible ? "Hide the Adjustments pane" : "Show the Adjustments pane";
         System.Windows.Automation.AutomationProperties.SetName(ToggleAdjustmentsButton,
-            visible ? "Minimize adjustments" : "Restore adjustments");
+            visible ? "Hide adjustments" : "Show adjustments");
+    }
+
+    // Drop the title text, keeping the icon, when the header groups need the room.
+    private void Header_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        BrandText.Visibility = Visibility.Visible;
+        BrandText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double room = HeaderGrid.ActualWidth - HeaderActions.ActualWidth - 55 - 16;
+        BrandText.Visibility = BrandText.DesiredSize.Width <= room ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ExportQueue_Click(object sender, RoutedEventArgs e)
+    {
+        if (exportQueueWindow is null)
+        {
+            exportQueueWindow = new BackgroundExportsWindow(Editor, exitPrompt: false) { Owner = this };
+            exportQueueWindow.Closed += (_, _) => exportQueueWindow = null;
+            exportQueueWindow.Show();
+        }
+        else
+        {
+            if (exportQueueWindow.WindowState == WindowState.Minimized)
+                exportQueueWindow.WindowState = WindowState.Normal;
+            exportQueueWindow.Activate();
+        }
     }
 
     private void ToggleAdjustments_Click(object sender, RoutedEventArgs e)
@@ -211,17 +265,6 @@ public partial class MainWindow : Window
         }
         else
             SetAdjustmentsDockVisible(AdjustmentsHost.Visibility != Visibility.Visible);
-    }
-
-    private void HideAdjustments_Click(object sender, RoutedEventArgs e)
-    {
-        if (adjustmentsWindow is not null)
-        {
-            adjustmentsWindow.Hide();
-            UpdateAdjustmentsToggle();
-        }
-        else
-            SetAdjustmentsDockVisible(false);
     }
 
     private void FloatAdjustments_Click(object sender, RoutedEventArgs e)
@@ -400,7 +443,8 @@ public partial class MainWindow : Window
         if (sender is not ListBoxItem { DataContext: MediaItem item } tile || ReferenceEquals(hoveredPhoto, item))
             return;
         HidePhotoHover();
-        if (item.IsVideo || tile.IsSelected || !Editor.HasImage || !Editor.CanOpen || !IsVisible)
+        // Hover previews only items of the open item's type, so a photo never briefly replaces a video or vice versa.
+        if (item.IsVideo != Editor.IsVideo || tile.IsSelected || !Editor.HasImage || !Editor.CanOpen || !IsVisible)
             return;
         hoveredPhoto = item;
         var cancellation = new CancellationTokenSource();
@@ -411,7 +455,10 @@ public partial class MainWindow : Window
             await photoHoverDecoder.WaitAsync(cancellation.Token);
             try
             {
-                var bitmap = await Task.Run(() => PhotoService.Load(item.Path, preview: true).ToBitmap(), cancellation.Token);
+                var token = cancellation.Token;
+                var bitmap = await Task.Run(async () => item.IsVideo
+                    ? (await VideoService.ReadFrameAsync(await VideoService.ProbeAsync(item.Path, token), 0, preview: true, token)).ToBitmap()
+                    : PhotoService.Load(item.Path, preview: true).ToBitmap(), token);
                 if (cancellation.IsCancellationRequested || !IsVisible
                     || !ReferenceEquals(hoveredPhoto, item) || !ReferenceEquals(tile.DataContext, item))
                     return;
@@ -425,9 +472,10 @@ public partial class MainWindow : Window
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException
             or System.Runtime.InteropServices.COMException or ArgumentException or InvalidOperationException
-            or FormatException or OverflowException or System.Security.SecurityException)
+            or FormatException or OverflowException or System.Security.SecurityException
+            or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)
         {
-            // A missing or unreadable strip photo must not disturb the current edit.
+            // A missing or unreadable strip item must not disturb the current edit.
         }
         finally
         {
@@ -545,60 +593,49 @@ public partial class MainWindow : Window
         if (!Editor.CanEdit || !IsLoaded)
             return;
         var dialog = new ExportNameWindow(destination, SaveEditedButton,
-            Editor.IsVideo ? Editor.ExportFormat : null, Editor.IsVideo ? RememberedVideoVerification : null,
-            Editor.ExportResolution, Editor.SourceVideo, Editor.ExportFade) { Owner = this };
+            Editor.IsVideo ? Editor.ExportFormat : null,
+            Editor.ExportResolution, Editor.SourceVideo, Editor.ExportFade)
+        { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
         if (dialog.VideoOptions is { } options)
             ApplyVideoExportOptions(options);
+        // Archiving a video moves on immediately; the export finishes in the background.
+        if (dialog.ArchiveAndMoveOn && Editor.IsVideo)
+        {
+            await Editor.QueueBackgroundExportAsync(dialog.Destination);
+            return;
+        }
         var saved = await Editor.ExportVersionedAsync(dialog.Destination);
         if (saved is not null && dialog.ArchiveAndMoveOn)
             await Editor.ArchiveExportedAsync(saved);
     }
 
-    internal bool ConfigureVideoVerification(bool force = false)
+    internal bool ConfigureVideoExportOptions(bool force = false)
     {
         if (!force && !Editor.IsVideo)
             return true;
-        var dialog = new VideoVerificationWindow(RememberedVideoVerification, Editor.ExportFormat, Editor.ExportResolution,
-            Editor.SourceVideo, Editor.ExportFade) { Owner = this };
+        var dialog = new VideoExportOptionsWindow(Editor.ExportFormat, Editor.ExportResolution,
+            Editor.SourceVideo, Editor.ExportFade)
+        { Owner = this };
         if (dialog.ShowDialog() != true)
             return false;
         ApplyVideoExportOptions(dialog.Options);
         return true;
     }
 
-    private VideoVerificationMode? RememberedVideoVerification
-        => verificationConfigured ? Editor.VerificationMode : VideoVerificationPreferences.Load(VerificationSettingsPath);
-
     private void ApplyVideoExportOptions(VideoExportOptionsControl options)
     {
         Editor.ExportFormat = options.SelectedFormat;
-        Editor.VerificationMode = options.SelectedMode;
         Editor.ExportResolution = options.SelectedResolution;
         Editor.ExportFade = options.SelectedFade;
-        verificationConfigured = true;
-        try { VideoVerificationPreferences.Save(VerificationSettingsPath, options.SelectedMode); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            MessageBox.Show(this, $"Your choice applies for this session, but could not be saved for next time.\n\n{ex.Message}",
-                "Video verification preference", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
     }
 
-    private void VerificationOptions_Click(object sender, RoutedEventArgs e) => ConfigureVideoVerification(force: true);
+    private void ExportOptions_Click(object sender, RoutedEventArgs e) => ConfigureVideoExportOptions(force: true);
 
     private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
     private void SetCorrectionKeyframe_Click(object sender, RoutedEventArgs e) => Editor.SetCorrectionKeyframe();
     private void RemoveCorrectionKeyframe_Click(object sender, RoutedEventArgs e) => Editor.RemoveCorrectionKeyframe();
-    private async void AnalyzeClip_Click(object sender, RoutedEventArgs e)
-    {
-        if (Editor.IsAnalyzingClip)
-            Editor.CancelClipAnalysis();
-        else
-            await Editor.AnalyzeClipAsync();
-    }
-
     private async void LlmPrompt_Click(object sender, RoutedEventArgs e) => await ToggleLlmPrompt();
 
     private Task ToggleLlmPrompt()
@@ -638,7 +675,7 @@ public partial class MainWindow : Window
     {
         window.CommandBindings.Add(new CommandBinding(RestoreCorrectionCommand,
             (_, _) => RestoreLoadedCorrection(), (_, e) => e.CanExecute = Editor.CanEdit));
-        window.PreviewKeyDown += (_, e) =>
+        window.PreviewKeyDown += async (_, e) =>
         {
             if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control)
             {
@@ -646,7 +683,53 @@ public partial class MainWindow : Window
                     RestoreLoadedCorrection();
                 e.Handled = true;
             }
+            else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key is Key.C or Key.V or Key.Z)
+            {
+                e.Handled = true;
+                if (e.IsRepeat)
+                    return;
+                if (e.Key == Key.C)
+                    Editor.CopyCorrection();
+                else if (e.Key == Key.V)
+                    PasteCorrection();
+                else
+                    await UndoReviewAsync();
+            }
         };
+    }
+
+    private void CopyCorrection_Click(object sender, RoutedEventArgs e) => Editor.CopyCorrection();
+    private void PasteCorrection_Click(object sender, RoutedEventArgs e) => PasteCorrection();
+    private async void UndoReview_Click(object sender, RoutedEventArgs e) => await UndoReviewAsync();
+    private void CancelBackgroundExports_Click(object sender, RoutedEventArgs e) => Editor.CancelBackgroundExports();
+
+    private void PasteCorrection()
+    {
+        if (!Editor.CanPasteCorrection)
+            return;
+        CancelFocusedNumericEdit();
+        Editor.PasteCorrection();
+    }
+
+    private Task UndoReviewAsync()
+    {
+        HidePhotoHover();
+        PixelInspector.Hide();
+        return Editor.UndoReviewAsync();
+    }
+
+    private void ViewBurst_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Editor.CanViewBurst)
+            return;
+        HidePhotoHover();
+        if (burstWindow is null)
+        {
+            burstWindow = new BurstWindow(Editor) { Owner = this };
+            burstWindow.Closed += (_, _) => burstWindow = null;
+        }
+        burstWindow.Show();
+        burstWindow.Activate();
     }
 
     private void RestoreLoadedCorrection()
@@ -654,6 +737,12 @@ public partial class MainWindow : Window
         if (!Editor.CanEdit)
             return;
         Editor.RestoreLoadedCorrection();
+        CancelFocusedNumericEdit();
+    }
+
+    // A typed slider value must not overwrite a correction that was just replaced.
+    private static void CancelFocusedNumericEdit()
+    {
         if (Keyboard.FocusedElement is TextBox text)
             for (DependencyObject? parent = text; parent is not null; parent = System.Windows.Media.VisualTreeHelper.GetParent(parent))
                 if (parent is AdjustmentControl adjustment)
@@ -837,6 +926,8 @@ public partial class MainWindow : Window
     private void CutVideoLeft_Click(object sender, RoutedEventArgs e) => Editor.CutVideoAt(videoCutPosition, cutLeft: true);
     private void CutVideoRight_Click(object sender, RoutedEventArgs e) => Editor.CutVideoAt(videoCutPosition, cutLeft: false);
     private void RestoreVideoCuts_Click(object sender, RoutedEventArgs e) => Editor.RestoreVideoCuts();
+    private void TrimVideoLeft_Click(object sender, RoutedEventArgs e) => Editor.TrimVideoLeft();
+    private void TrimVideoRight_Click(object sender, RoutedEventArgs e) => Editor.TrimVideoRight();
 
     internal Action<System.Diagnostics.ProcessStartInfo> StartExternalProcess { get; set; }
         = info => System.Diagnostics.Process.Start(info)?.Dispose();
@@ -1080,6 +1171,18 @@ public partial class MainWindow : Window
         {
             if (!e.IsRepeat)
                 Editor.TogglePlayback();
+            e.Handled = true;
+        }
+        else if (Editor.IsVideo && Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.OemOpenBrackets or Key.OemCloseBrackets
+            && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox))
+        {
+            if (!e.IsRepeat)
+            {
+                if (e.Key == Key.OemOpenBrackets)
+                    Editor.TrimVideoLeft();
+                else
+                    Editor.TrimVideoRight();
+            }
             e.Handled = true;
         }
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Left or Key.Right)

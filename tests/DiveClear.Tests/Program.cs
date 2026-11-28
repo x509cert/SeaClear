@@ -105,6 +105,11 @@ internal static partial class Program
                     await RunPhotoHoverTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--workflow-only"))
+                {
+                    await RunWorkflowSpeedTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--fullscreen-photos-only"))
                 {
                     await RunFullscreenPhotoTests();
@@ -133,9 +138,9 @@ internal static partial class Program
                     await RunCorrectionKeyframeTests();
                     return;
                 }
-                if (Environment.GetCommandLineArgs().Contains("--verification-modes-only"))
+                if (Environment.GetCommandLineArgs().Contains("--metadata-export-only"))
                 {
-                    await RunVerificationModeTests();
+                    await RunMetadataExportTests();
                     return;
                 }
                 if (Environment.GetCommandLineArgs().Contains("--compressed-only"))
@@ -178,7 +183,7 @@ internal static partial class Program
                     RunExportFrameTests();
                     await RunExportPipelineTests();
                     await RunLosslessExportTests();
-                    await RunVerificationModeTests();
+                    await RunMetadataExportTests();
                     await RunCompressedExportTests();
                     await RunVersionedExportTests();
                     await RunVideoTests();
@@ -200,11 +205,6 @@ internal static partial class Program
                     await RunExportPipelineBenchmark();
                     return;
                 }
-                if (Environment.GetCommandLineArgs().Contains("--verification-benchmark"))
-                {
-                    await RunVerificationBenchmark();
-                    return;
-                }
                 if (Environment.GetCommandLineArgs().Contains("--core-only"))
                     Console.WriteLine($"CPU: {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}; SIMD128: {System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated}; AVX2: {System.Runtime.Intrinsics.X86.Avx2.IsSupported}");
                 RunCoreTests();
@@ -215,7 +215,7 @@ internal static partial class Program
                 RunExportFrameTests();
                 await RunExportPipelineTests();
                 await RunLosslessExportTests();
-                await RunVerificationModeTests();
+                await RunMetadataExportTests();
                 await RunCompressedExportTests();
                 await RunVersionedExportTests();
                 await RunDiagnosticsTests();
@@ -240,6 +240,7 @@ internal static partial class Program
                 await RunFolderTests();
                 await RunFolderPlaybackTests();
                 await RunReviewTests();
+                await RunWorkflowSpeedTests();
             }
             catch (Exception ex)
             {
@@ -1861,18 +1862,27 @@ internal static partial class Program
                     && fullscreen.WindowState == WindowState.Maximized && ReferenceEquals(preview.Source, editor.Preview)
                     && preview.LayoutTransform is RotateTransform { Angle: 90 }, "Photo fullscreen lost its preview, rotation, or borderless presentation.");
                 var comparison = (Button)fullscreen.FindName("FullscreenOriginalButton");
-                Check(comparison.IsVisible && comparison.IsEnabled, "Fullscreen comparison is not available over the photo.");
+                var comparisonLabel = (TextBlock)fullscreen.FindName("FullscreenOriginalLabel");
+                Check(comparison.IsVisible && comparison.IsEnabled && comparisonLabel.Text == "Edited → Original",
+                    "Fullscreen comparison is not available over the photo or does not label the switch.");
                 Check(!((FrameworkElement)fullscreen.FindName("FullscreenTransport")).IsVisible
                     && !((FrameworkElement)fullscreen.FindName("FullscreenTimelinePanel")).IsVisible,
                     "Video transport or timeline controls appeared over a fullscreen photo.");
                 comparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(30);
+                var viewBadge = (FrameworkElement)fullscreen.FindName("FullscreenViewBadge");
+                var viewLabel = (TextBlock)fullscreen.FindName("FullscreenViewLabel");
+                var badgeBounds = viewBadge.TransformToAncestor(fullscreen).TransformBounds(new Rect(viewBadge.RenderSize));
                 Check(fullscreen.ShowOriginal && ReferenceEquals(preview.Source, editor.OriginalPreview)
                     && editor.IsVerticalSplit && !editor.ShowOriginal,
                     "Fullscreen did not show the original photo independently of the editor layout.");
+                Check(viewBadge.IsVisible && viewLabel.Text == "Original" && !viewBadge.IsHitTestVisible
+                    && badgeBounds.Left < fullscreen.ActualWidth / 4 && badgeBounds.Top < fullscreen.ActualHeight / 4
+                    && comparisonLabel.Text == "Original → Edited",
+                    "Fullscreen did not label the original view at the top left and beside its switch.");
                 comparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(30);
-                Check(!fullscreen.ShowOriginal && ReferenceEquals(preview.Source, editor.EditedPreview),
+                Check(!fullscreen.ShowOriginal && ReferenceEquals(preview.Source, editor.EditedPreview) && viewLabel.Text == "Edited",
                     "Fullscreen comparison did not return to the edited photo.");
                 PresentationKey(fullscreen, System.Windows.Input.Key.Escape);
                 Check(!fullscreen.IsVisible && window.IsVisible && editor.IsVerticalSplit && editor.RotationDegrees == 90,
@@ -1892,6 +1902,16 @@ internal static partial class Program
                 PresentationKey(fullscreen, System.Windows.Input.Key.F12);
                 Check(!fullscreen.IsVisible && editor.Comparison == ComparisonMode.Single && editor.ShowOriginal,
                     "F12 did not close fullscreen without changing the editor comparison.");
+                PresentationKey(window, System.Windows.Input.Key.F12);
+                fullscreen = Application.Current.Windows.OfType<FullscreenWindow>().Single();
+                var returnButton = (Button)fullscreen.FindName("FullscreenReturnButton");
+                var returnBounds = returnButton.TransformToAncestor(fullscreen).TransformBounds(new Rect(returnButton.RenderSize));
+                Check(returnButton.IsVisible && returnBounds.Left > fullscreen.ActualWidth / 2,
+                    "Fullscreen did not show a separate Return button at the bottom right.");
+                returnButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(30);
+                Check(!fullscreen.IsVisible && window.IsVisible && editor.Comparison == ComparisonMode.Single,
+                    "Clicking Return did not close fullscreen.");
                 editor.Comparison = ComparisonMode.Vertical;
                 string output = Path.Combine(TemporaryDirectory, "editor-rotated.png");
                 await editor.ExportAsync(output);
@@ -2194,19 +2214,19 @@ internal static partial class Program
                 window.UpdateLayout();
                 var surface = (Border)window.FindName("PreviewSurface");
                 double width = surface.ActualWidth;
-                Control(window, "HideAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Control(window, "ToggleAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.UpdateLayout();
                 Check(!((Border)window.FindName("AdjustmentsHost")).IsVisible && surface.ActualWidth >= width + 340,
                     "Hiding adjustments did not release its preview space.");
                 var toggle = (Button)window.FindName("ToggleAdjustmentsButton");
-                Check(Equals(toggle.Content, "+"), "Collapsed adjustments did not show a plus restore button.");
-                var originalToggle = Control(window, "ShowOriginal");
-                var controls = (Panel)originalToggle.Parent;
-                Check(toggle.IsVisible && ReferenceEquals(toggle.Parent, controls)
-                    && controls.Children.IndexOf(toggle) == controls.Children.IndexOf(originalToggle) + 1
-                    && toggle.TranslatePoint(new Point(), window).X
-                        > originalToggle.TranslatePoint(new Point(), window).X,
-                    "The adjustments restore button must sit immediately right of the original / edited toggle.");
+                var group = (Border)window.FindName("AdjustmentsGroup");
+                Check(toggle.IsVisible && Equals(toggle.Content, "Show") && toggle.IsDescendantOf(group)
+                    && group.IsVisible && group.IsDescendantOf((Border)((Grid)window.Content).Children[0])
+                    && FindVisuals<Button>(group).Select(button => button.Content).SequenceEqual(new object[] { "Reset", "Float", "Show" }),
+                    "The header Adjustments box did not hold Reset, Float, and Show while the pane was hidden.");
+                var filesGroup = (Border)window.FindName("FilesGroup");
+                Check(!filesGroup.IsVisible || filesGroup.TranslatePoint(new Point(), window).X < group.TranslatePoint(new Point(), window).X,
+                    "The Adjustments box is not beside the Files box.");
                 int calculations = editor.HistogramCalculations;
                 editor.Tint = 17;
                 await WaitForPreview(editor);
@@ -2216,7 +2236,7 @@ internal static partial class Program
                 window.UpdateLayout();
                 await Task.Delay(30);
                 Check(editor.ScopesVisible && editor.Warmth == 23 && editor.Tint == 17
-                    && Equals(toggle.Content, "-")
+                    && Equals(toggle.Content, "Hide")
                     && Math.Abs(surface.ActualWidth - width) < 1
                     && ReferenceEquals(((RgbHistogramControl)window.FindName("HistogramChart")).Histogram, editor.Histogram),
                     "Restoring adjustments lost its edits, dimensions, or histogram.");
@@ -2248,18 +2268,15 @@ internal static partial class Program
                     && ReferenceEquals(histogram.Histogram, editor.Histogram),
                     "Floating broke element-name bindings or the scope selector.");
                 log.IsChecked = true;
-                Control(floating, "HideAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Control(window, "ToggleAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(!floating.IsVisible && !editor.ScopesVisible, "Minimizing floating adjustments did not stop scopes.");
                 var toggle = (Button)window.FindName("ToggleAdjustmentsButton");
-                Check(Equals(toggle.Content, "+"), "Hiding floating adjustments did not update the restore button.");
+                Check(toggle.IsVisible && Equals(toggle.Content, "Show"), "Hiding floating adjustments did not offer Show.");
                 Control(window, "ToggleAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(floating.IsVisible && ReferenceEquals(window.FloatingAdjustmentsWindow, floating) && Equals(toggle.Content, "-"),
-                    "The preview toolbar did not restore the same floating pane.");
-                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(!floating.IsVisible && Equals(toggle.Content, "+"), "The minus button did not hide floating adjustments.");
-                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(floating.IsVisible && Equals(toggle.Content, "-"), "The plus button did not restore floating adjustments.");
-                Control(floating, "FloatAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(floating.IsVisible && ReferenceEquals(window.FloatingAdjustmentsWindow, floating)
+                    && Equals(toggle.Content, "Hide") && Equals(((Button)window.FindName("FloatAdjustmentsButton")).Content, "Dock"),
+                    "The header Adjustments box did not restore the same floating pane.");
+                Control(window, "FloatAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.UpdateLayout();
                 Check(window.FloatingAdjustmentsWindow is null && !floating.IsVisible
                     && ReferenceEquals(host.Child, panel) && host.IsVisible && editor.Warmth == -30,
@@ -4072,7 +4089,7 @@ internal static partial class Program
                 Check(!ribbon.IsVisible && !panel.IsVisible
                     && surface.ActualHeight >= previewHeight + 100,
                     "Hiding the file ribbon did not release vertical preview space.");
-                Check(toggle.IsVisible && Equals(toggle.Content, "+"),
+                Check(toggle.IsVisible && Equals(toggle.Content, "Show"),
                     "Hiding the ribbon also hid its restore control.");
                 await editor.MoveMediaAsync(1);
                 editor.PausePlayback();

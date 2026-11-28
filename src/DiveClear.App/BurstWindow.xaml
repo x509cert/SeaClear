@@ -1,0 +1,30 @@
+<Window x:Class="DiveClear.App.BurstWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Burst" Icon="Assets/SeaClear.ico" Width="1240" Height="780" MinWidth="520" MinHeight="380"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#14232D" Foreground="#E8F0F4" FontFamily="Segoe UI" FontSize="13"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <DockPanel Margin="18">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <CheckBox x:Name="ShowCorrectedToggle" Content="Show with current correction" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,16,0" Checked="ShowCorrected_Changed" Unchecked="ShowCorrected_Changed"
+                          ToolTip="Preview every photo in the burst with the correction in the editor, or show the originals"
+                          AutomationProperties.AutomationId="BurstShowCorrected"/>
+                <Button x:Name="SaveAllButton" Click="SaveAll_Click" Padding="12,6" Margin="0,0,8,0"
+                        ToolTip="Save each photo in this burst to Corrected with the current correction and move each original to Original. Undo restores them one at a time."
+                        AutomationProperties.AutomationId="BurstSaveAll"/>
+                <Button Content="Close" Click="Close_Click" IsCancel="True" Padding="12,6" AutomationProperties.AutomationId="BurstClose"/>
+            </StackPanel>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="TitleText" FontSize="18" FontWeight="SemiBold"/>
+                <TextBlock Text="Photos taken seconds apart. Click one to open it in the editor."
+                           Foreground="#9EB2BE" FontSize="12" Margin="0,3,0,0"/>
+            </StackPanel>
+        </DockPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <WrapPanel x:Name="TilePanel" AutomationProperties.AutomationId="BurstTiles"/>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

@@ -314,9 +314,6 @@ internal static class LlmPromptBuilder
             ["gain_level_01"] = Invariant($"{Level(0.01)}"),
             ["highlight_start"] = Number(Decode(230), 3),
             ["highlight_limit"] = Number(Decode(250), 3),
-            ["analysis_interval"] = Number(ClipAnalysis.SampleIntervalSeconds, 0),
-            ["analysis_samples"] = Invariant($"{ClipAnalysis.MaximumSamples}"),
-            ["analysis_minutes"] = Number((ClipAnalysis.MaximumSamples - 1) * ClipAnalysis.SampleIntervalSeconds / 60, 0),
             ["display_unit"] = input.Feet ? "feet" : "meters",
             ["depth_example"] = input.Feet ? "Set Depth to 49.2 ft (15 m)" : "Set Depth to 15 m"
         };

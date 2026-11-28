@@ -8,7 +8,7 @@ I developed SeaClear to work through a dive's photos and videos quickly, without
 
 The workflow is simple: open your dive folder, review the automatic correction, tweak it if needed, save or keep the original, and move on. Photos and videos live in the same review queue, so you can work through the whole dive rather than switching tools for each type of media.
 
-Basic color correction is deliberately easy. SeaClear analyzes each asset when it opens and applies **Auto RGB** to establish a baseline that is usually a good starting point. For video, that initial analysis uses the first frame; **Analyze clip** can adapt the correction across the rest of the footage.
+Basic color correction is deliberately easy. SeaClear analyzes each asset when it opens and applies **Auto RGB** to establish a baseline that is usually a good starting point. For video, that initial analysis uses the first frame; correction keyframes let you adjust the color as conditions change.
 
 You stay in control: adjust the red, green, and blue channels when the baseline needs a little help, or use the dive-specific controls for more difficult shots. The goal is to get a bunch of pictures and videos looking good quickly, not to make every edit complicated.
 
@@ -18,11 +18,18 @@ Open a folder or drop it onto SeaClear, then use the thumbnail ribbon or **Left 
 
 Use the mouse wheel or two-finger trackpad scrolling over the ribbon to browse thumbnails without opening files. Click a thumbnail to open it; **Left / Right** opens the previous or next file and keeps its thumbnail visible. Scrolling works with the ribbon docked or floating.
 
-**Save edited** can archive the unchanged source after saving successfully, or leave you editing the same asset. **Keep original** moves an already-good shot into its own folder, and **Delete** sends an unwanted source to the Windows Recycle Bin. This keeps the remaining review queue focused on what still needs attention.
+**Save edited** can archive the unchanged source after saving successfully, or leave you editing the same asset. **Keep original** moves an already-good shot into its own folder, and **Delete** sends an unwanted source to the Windows Recycle Bin. This keeps the remaining review queue focused on what still needs attention. **Undo** (**Ctrl+Shift+Z**) reverses the last of these review actions and reopens the item.
 
-## Top 19 features
+To get through a large folder faster:
 
-- **One folder, photos and videos together.** Browse a dive's supported images and clips in a thumbnail ribbon, with keyboard navigation and drag-and-drop opening. Hover over another photo for a larger preview without disturbing your current edit. This is great for seeing which image is the best out of, say, 4 similar shots of the same shark!
+- **Copy** (**Ctrl+Shift+C**) and **Paste** (**Ctrl+Shift+V**), above Adjustments, apply one item's correction to another. Tick **Use for next items** to open each following item with the current correction instead of Auto RGB.
+- SeaClear prepares the next item in the ribbon while you review the current one, so it usually opens at once.
+- Saving a video with **Archive and move on** encodes it in the background. The next item opens immediately, and the status bar shows progress with a **Cancel background** button. **Export queue** in the status bar lists each pending job with its opening frame, file name, duration, and progress. Closing SeaClear while exports are pending shows the same list and asks before canceling them.
+- Photos taken up to 5 seconds apart form a **burst**. Burst thumbnails share an amber or purple border and a **BURST i/n** badge. **View burst** shows the whole burst side by side with the current correction and can save them all in one step.
+
+## Top 18 features
+
+- **One folder, photos and videos together.** Browse a dive's supported images and clips in a thumbnail ribbon, with keyboard navigation and drag-and-drop opening. Hover over another item of the same type (a photo while editing a photo, or a video while editing a video) for a larger preview without disturbing your current edit. This is great for seeing which image is the best out of, say, 4 similar shots of the same shark!
 
 - **Automatic baseline correction.** Auto RGB analyzes the asset and fits each channel's gain and luminosity when it opens, giving you a useful starting point without automatically applying extra underwater effects. Run it again after changing other controls, or on a different video frame.
 
@@ -46,9 +53,7 @@ Use the mouse wheel or two-finger trackpad scrolling over the ribbon to browse t
 
 - **Correction keyframes for changing conditions.** Depth, lighting, and camera white balance can change during a single clip, so a correction that works at the start may be wrong later. Keyframes save corrections at chosen moments and blend numeric settings between them, letting the color follow the dive instead of forcing one setting onto the whole video.
 
-- **Analyze clip for automatic video keyframes.** Analyze clip samples the retained footage, fits Auto RGB over time, and creates correction keyframes where they are needed. It helps handle changing conditions without manually correcting every frame, and you can fine-tune its result afterward.
-
-- **Non-destructive video trimming.** Cut unwanted material from the beginning or end on the timeline and review the retained section before saving. Export includes only that range, with its matching audio, while the source stays unmodified.
+- **Non-destructive video trimming.** Pause on a frame and click **Trim left** or **Trim right** beside the timeline (or press **[** / **]**) to cut unwanted material from the beginning or end, then review the retained section before saving. Export includes only that range, with its matching audio, while the source stays unmodified.
 
 - **Save, sort, and move on.** Save edited versions into `Corrected`, optionally archive unchanged sources into `Original`, or move already-good files into `Unchanged`. Versioned output names avoid replacing earlier edits, and unwanted originals go to the Recycle Bin.
 
@@ -56,7 +61,7 @@ Use the mouse wheel or two-finger trackpad scrolling over the ribbon to browse t
 
 - **Fullscreen review.** Inspect photos or play video against a distraction-free black background, with original/edited switching. Fullscreen photos support Left/Right navigation and Delete-to-Recycle-Bin, with protection against deleting multiple files by holding the key.
 
-- **Photo and video export choices.** Export full-resolution JPEG or PNG photos and videos in H.264, HEVC, or lossless RGB, with source-size and smaller video presets. Video exports retain matching audio, can fade in and out from black and silence, and offer verification options; available hardware acceleration can help with processing and encoding.
+- **Photo and video export choices.** Export full-resolution JPEG or PNG photos and videos in H.264, HEVC, or lossless RGB, with source-size and smaller video presets. Video exports retain matching audio, can fade in and out from black and silence, and check stream metadata before saving; available hardware acceleration can help with processing and encoding.
 
 - **Restoration outlook before you spend time editing.** See an estimated restoration likelihood and the channel findings behind it, colored green for 75-100%, yellow for 34-74%, and red for 33% or less. This is a statistical guide, not a guarantee or a judgment of focus, composition, or subject quality.
 

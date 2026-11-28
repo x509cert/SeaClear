@@ -44,6 +44,8 @@ public partial class FullscreenWindow : Window
         ShowOriginal = !ShowOriginal;
     }
 
+    private void Return_Click(object sender, RoutedEventArgs e) => Close();
+
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control)

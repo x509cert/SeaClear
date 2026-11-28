@@ -13,7 +13,7 @@ namespace DiveClear.App;
 public enum ComparisonMode { Single, Vertical }
 public enum ReviewAction { Delete, KeepAsIs, KeepCorrected }
 
-public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
+public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposable
 {
     private CorrectionSettings settings = CorrectionSettings.Neutral;
     private CorrectionSettings loadedCorrection = CorrectionSettings.Neutral;
@@ -71,14 +71,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private bool disposed;
     private bool useDirectXExport = true;
     private bool useHardwareEncoding = true;
-    private VideoVerificationMode verificationMode = VideoVerificationMode.MetadataOnly;
     private VideoExportFormat exportFormat = VideoExportFormat.H264;
     private VideoExportResolution exportResolution = VideoExportResolution.Original;
     private VideoFadeSettings exportFade = new();
     private string exportDetails = "";
     private string exportBackend = "";
     private string exportElapsed = "";
-    private string exportVerificationIssues = "";
     private readonly Stopwatch exportClock = new();
     private DispatcherTimer? exportTimer;
     private VideoExportPhase? exportPhase;
@@ -111,9 +109,6 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     public bool CanRemoveCorrectionKeyframe => CanSetCorrectionKeyframe && KeyframeAtCurrentPosition() >= 0;
     public bool CanAnalyzeClip => CanEdit && IsVideo && !IsSeeking;
     public bool IsAnalyzingClip => analysisCancellation is not null;
-    /// <summary>The Analyze clip button starts analysis or, while it runs, cancels it.</summary>
-    public bool CanToggleClipAnalysis => IsAnalyzingClip || CanAnalyzeClip;
-    public string AnalyzeClipLabel => IsAnalyzingClip ? "Cancel analysis" : "Analyze clip";
     public bool CanGatherLlmPrompt => CanEdit && !IsSeeking && sourcePath is not null;
     public bool IsGatheringLlmPrompt => llmPromptCancellation is not null;
     /// <summary>The LLM prompt button gathers a prompt or, while one is being gathered, cancels it.</summary>
@@ -147,11 +142,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 throw new ArgumentOutOfRangeException(nameof(value));
             if (!CanOpen)
                 return;
-            bool changeVerificationDefault = (exportFormat == VideoExportFormat.Lossless) != (value == VideoExportFormat.Lossless);
             exportFormat = value;
-            if (changeVerificationDefault)
-                VerificationMode = VideoExportOptions.DefaultVerification(value);
-            Notify(); Notify(nameof(ExportFormatDescription)); Notify(nameof(VerificationDescription));
+            Notify(); Notify(nameof(ExportFormatDescription));
         }
     }
     public string ExportFormatDescription => ExportFormat == VideoExportFormat.Lossless
@@ -184,39 +176,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             Notify();
         }
     }
-    public VideoVerificationMode VerificationMode
-    {
-        get => verificationMode;
-        set
-        {
-            if (!Enum.IsDefined(value))
-                throw new ArgumentOutOfRangeException(nameof(value));
-            if (!CanOpen)
-                return;
-            if (value == VideoVerificationMode.MetadataOnly && ExportFormat == VideoExportFormat.Lossless)
-                throw new NotSupportedException("Metadata-only verification is available only for lossy H.264 or HEVC exports.");
-            verificationMode = value;
-            Notify(); Notify(nameof(VerificationDescription));
-        }
-    }
-    public string VerificationDescription => VerificationMode switch
-    {
-        VideoVerificationMode.MetadataOnly => "Metadata only: no video/audio decode checks. Serious failures are rare but can be missed; the unchanged original remains available, including in the Original subfolder after archival.",
-        VideoVerificationMode.Quick => "Quick: sampled checks only; unsampled errors can be missed.",
-        _ => ExportFormat == VideoExportFormat.Lossless
-            ? "Full: every decoded pixel and audio sample is checked with CRC-64."
-            : "Full: checks stream details and decodes the entire output; compressed pixels/audio are not exact matches."
-    };
     public string ExportDetails { get => exportDetails; private set { exportDetails = value; Notify(); } }
     public string ExportBackend { get => exportBackend; private set { exportBackend = value; Notify(); } }
     public string ExportElapsed { get => exportElapsed; private set { exportElapsed = value; Notify(); } }
-    public string ExportVerificationIssues
-    {
-        get => exportVerificationIssues;
-        private set { exportVerificationIssues = value; Notify(); Notify(nameof(HasExportVerificationIssues)); }
-    }
-    public bool HasExportVerificationIssues => exportVerificationIssues.Length > 0;
-    private string VerificationNotice => HasExportVerificationIssues ? " Verification issues detected; see VIDEO EXPORT details." : "";
     public bool PreviouslyEditedBySeaClear { get; private set; }
     public int RotationDegrees => rotationDegrees;
     public BitmapSource? Preview => ShowOriginal ? originalBitmap : correctedBitmap ?? originalBitmap;
@@ -435,7 +397,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     }
     public bool HasMissingRed => ImageChange.Red.Original <= 1
         && Math.Max(ImageChange.Green.Original, ImageChange.Blue.Original) >= 10;
-    public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); NotifyKeyframeControls(); } }
+    public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); NotifyKeyframeControls(); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
     public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
@@ -544,7 +506,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         thumbnailCancellation?.Cancel();
         folderPath = Path.GetFullPath(path);
         folderItems.Clear();
-        folderItems.AddRange(items);
+        // Videos still exporting in the background stay out of the ribbon until they finish or fail.
+        folderItems.AddRange(items.Where(item => !IsBackgroundExportPending(item.Path)));
         RefreshMediaItems(preserveSelection: false);
         if (items.Length == 0)
         {
@@ -609,7 +572,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         if (!CanOpen || disposed || index < 0 || index >= MediaItems.Count || index == selectedMediaIndex)
             return;
         if (await LoadMediaAsync(MediaItems[index].Path))
+        {
             selectedMediaIndex = index;
+            StartPreload(index + 1);
+        }
         NotifyFolder();
     }
 
@@ -635,19 +601,32 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 cancellation.Token.ThrowIfCancellationRequested();
                 try
                 {
-                    var bitmap = await Task.Run(async () =>
+                    var (bitmap, taken) = await Task.Run(async () =>
                     {
                         PhotoFrame frame;
                         if (item.IsVideo)
                             frame = await VideoService.ReadThumbnailAsync(item.Path, cancellation.Token);
                         else
                             frame = PhotoService.Load(item.Path, true, 160);
-                        return frame.ToBitmap();
+                        CaptureTime? captured = null;
+                        if (!item.IsVideo && !item.CaptureTimeRead)
+                        {
+                            try { captured = PhotoService.ReadCaptureTime(item.Path); }
+                            catch (Exception ex) when (IsPhotoError(ex)) { }
+                        }
+                        return (frame.ToBitmap(), captured);
                     }, cancellation.Token);
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     if (disposed || cancellation.IsCancellationRequested)
                         return;
                     item.Thumbnail = bitmap;
+                    if (!item.IsVideo && !item.CaptureTimeRead)
+                    {
+                        item.CaptureTime = taken;
+                        item.CaptureTimeRead = true;
+                        if (taken is not null)
+                            UpdateBursts();
+                    }
                 }
                 catch (Exception ex) when (IsPhotoError(ex)) { }
             }
@@ -666,12 +645,18 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         Notify(nameof(SelectedMediaIndex)); Notify(nameof(HasFolder)); Notify(nameof(FolderLabel));
         Notify(nameof(WorkingFolder));
         Notify(nameof(MediaPositionLabel)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext));
+        UpdateBursts();
     }
 
     private async Task<bool> LoadMediaAsync(string path)
     {
         if (IsBusy || disposed)
             return false;
+        if (IsBackgroundExportPending(path))
+        {
+            Status = $"{Path.GetFileName(path)} is still exporting in the background. It reopens here if that export fails or is canceled.";
+            return false;
+        }
         PausePlayback();
         var cancellation = new CancellationTokenSource();
         loadCancellation = cancellation;
@@ -682,6 +667,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         bool loadingVideo = VideoService.IsVideo(path);
         bool fullResolution = fullscreenVideoResolution;
         bool loadedSuccessfully = false;
+        // Carry forward replaces Auto RGB with the correction shown for the previous asset.
+        CorrectionSettings? carried = carryCorrectionForward && hasLoadedMedia ? settings : null;
+        var preloaded = TakePreload(path, fullResolution);
         Status = loadingVideo ? "Loading first video frame..." : "Loading photo...";
         byte[]? correctedPixels = null;
         bool needOriginalHistogram = IsHistogramActive && ShowOriginal;
@@ -690,26 +678,31 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         {
             var loaded = await Task.Run(async () =>
             {
-                VideoInfo? info = loadingVideo ? await VideoService.ProbeAsync(path, cancellation.Token) : null;
-                var frame = info is null ? PhotoService.Load(path, preview: true)
-                    : await VideoService.ReadFrameAsync(fullResolution ? info with { FullResolutionPreview = true } : info,
-                        0, preview: true, cancellation.Token);
-                var fitted = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height,
-                    CorrectionSettings.Neutral, cancellation.Token);
+                LoadedSource? source = null;
+                if (preloaded is not null)
+                {
+                    try
+                    {
+                        source = await preloaded.WaitAsync(cancellation.Token);
+                    }
+                    catch (Exception) when (!cancellation.IsCancellationRequested)
+                    {
+                        // A failed or canceled preload falls back to a fresh read.
+                    }
+                }
+                source ??= await ReadSourceAsync(path, fullResolution, cancellation.Token);
+                var frame = source.Frame;
+                var fitted = carried ?? source.AutoSettings;
                 correctedPixels = RentCorrectionBuffer(frame.Pixels.Length);
                 var corrected = PhotoService.CorrectInto(frame, correctedPixels, fitted, cancellation.Token);
-                var photoDetails = info is null ? PhotoService.ReadDetails(path) : default;
-                string details = info is null ? photoDetails.Description
-                    : $"{info.Width:N0} x {info.Height:N0} | {info.FrameRate:0.##} fps | {TimeLabel(info.DurationSeconds)} | {CaptureTime.Describe(info.CaptureTime)}";
-                details += $" | {Path.GetExtension(path).TrimStart('.').ToUpperInvariant()} | {new FileInfo(path).Length / 1048576.0:0.##} MB";
-                return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, Video: info,
+                return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, source.Video,
                     Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
-                    ImageChange: CalculateImageChange(frame.Pixels, corrected.Pixels, cancellation.Token), Settings: fitted, Metadata: details,
-                    SourceWidth: info?.Width ?? photoDetails.Width, SourceHeight: info?.Height ?? photoDetails.Height,
-                    PreviouslyEditedBySeaClear: info?.PreviouslyEditedBySeaClear ?? photoDetails.PreviouslyEditedBySeaClear);
+                    ImageChange: CalculateImageChange(frame.Pixels, corrected.Pixels, cancellation.Token), Settings: fitted, source.Metadata,
+                    source.SourceWidth, source.SourceHeight, source.PreviouslyEditedBySeaClear);
             }, cancellation.Token);
             if (disposed)
                 return false;
+            hasLoadedMedia = true;
             settings = loaded.Settings;
             loadedCorrection = loaded.Settings;
             ClearCorrectionKeyframes();
@@ -741,7 +734,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             Notify(nameof(IsVideoTrimmed)); Notify(nameof(VideoTrimLabel));
             Notify(nameof(VideoPosition)); Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
             Notify(string.Empty);
-            Status = AutoRgbStatus;
+            Status = carried is null ? AutoRgbStatus
+                : "Carried the previous correction forward (Auto RGB skipped). Ctrl+Z restores it; Reset returns to neutral.";
             loadedSuccessfully = true;
             return true;
         }
@@ -759,7 +753,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             IsBusy = false;
             if (loadedSuccessfully && !disposed)
             {
-                AutoRgbApplied?.Invoke(this, EventArgs.Empty);
+                if (carried is null)
+                    AutoRgbApplied?.Invoke(this, EventArgs.Empty);
                 if (CanPlay)
                     playbackTask = PlayAsync();
             }
@@ -790,7 +785,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     internal Task<SavedExport?> ExportVersionedAsync(string destination) => ExportCoreAsync(destination, versioned: true);
 
     private VideoExportOptions CreateVideoExportOptions()
-        => new(UseDirectXExport, UseHardwareEncoding, VerificationMode, ExportFormat, ExportResolution)
+        => new(UseDirectXExport, UseHardwareEncoding, ExportFormat, ExportResolution)
         {
             Corrections = correctionTimeline,
             FadeInSeconds = exportFade.InSeconds,
@@ -841,7 +836,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             if (versioned)
                 destination = ExportFileNames.Publish(renderDestination, destination, resolution);
             ActivityLog.Record(FileActivityKind.SavedEdit, destination, source, thumbnail);
-            Status = $"{SavedFileStatus(destination)} Original unchanged.{VerificationNotice}";
+            Status = $"{SavedFileStatus(destination)} Original unchanged.";
             return new SavedExport(source, destination);
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
@@ -850,7 +845,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         }
         catch (Exception ex) when (IsPhotoError(ex))
         {
-            Status = $"Could not export {(sourceVideo is null ? "photo" : "video")}: {ex.Message}{VerificationNotice}";
+            Status = $"Could not export {(sourceVideo is null ? "photo" : "video")}: {ex.Message}";
         }
         finally
         {
@@ -897,7 +892,6 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         StopExportTracking();
         ExportBackend = "";
         ExportElapsed = "";
-        ExportVerificationIssues = "";
         exportPhase = null;
         exportPhaseStarted = TimeSpan.Zero;
         exportFraction = 0;
@@ -921,13 +915,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         static string Clock(TimeSpan time) => $"{(long)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
         string text = $"Elapsed {Clock(elapsed)}";
         if (!running || phaseElapsed.TotalSeconds < 5 || !double.IsFinite(fraction) || fraction <= 0 || fraction >= 1
-            || phase is not (VideoExportPhase.Rendering or VideoExportPhase.Verifying))
+            || phase != VideoExportPhase.Rendering)
             return text;
         double remaining = Math.Ceiling(phaseElapsed.TotalSeconds * (1 - fraction) / fraction);
         if (!double.IsFinite(remaining) || remaining >= TimeSpan.MaxValue.TotalSeconds)
             return text;
-        string stage = phase == VideoExportPhase.Rendering ? "Encoding" : "Verification";
-        return $"{text} | {stage} remaining ~{Clock(TimeSpan.FromSeconds(remaining))}";
+        return $"{text} | Encoding remaining ~{Clock(TimeSpan.FromSeconds(remaining))}";
     }
 
     private void StopExportTracking()
@@ -951,14 +944,6 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     {
         if (value.Backend is not null)
             ExportBackend = value.Backend;
-        if (value.VerificationIssue is { } issue)
-        {
-            ExportVerificationIssues += (HasExportVerificationIssues ? Environment.NewLine : "") + issue;
-            exportFraction = 0;
-            UpdateExportElapsed();
-            Status = "Verification issue detected; see VIDEO EXPORT details.";
-            return;
-        }
         bool resetTiming = exportPhase != value.Phase || value.Phase == VideoExportPhase.Rendering && value.Fraction <= exportFraction;
         if (resetTiming)
             exportPhaseStarted = exportClock.Elapsed;
@@ -970,7 +955,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         {
             VideoExportPhase.Rendering => $"Rendering corrected video... {value.Fraction ?? 0:P0}",
             VideoExportPhase.Finalizing => "Finalizing video...",
-            VideoExportPhase.Verifying => value.Fraction is { } fraction ? $"Verifying video... {fraction:P0}" : "Verifying video...",
+            VideoExportPhase.CheckingMetadata => "Checking exported metadata...",
             _ => throw new ArgumentOutOfRangeException(nameof(value))
         };
     }
@@ -1001,6 +986,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         int index = selectedMediaIndex;
         string? savedPath = existingExport;
         string? movedPath = null;
+        string? recycledSource = null;
         bool completed = false;
         using var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
@@ -1059,9 +1045,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 }
             }
             cancellation.Token.ThrowIfCancellationRequested();
+            await CancelPreloadAsync(source);
             if (action == ReviewAction.Delete)
             {
                 string? recycledItem = await recycleFile(source);
+                recycledSource = recycledItem;
                 ActivityLog.Record(FileActivityKind.Recycled, source, thumbnail: originalThumbnail, recycledItem: recycledItem);
             }
             else
@@ -1073,6 +1061,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     movedPath, source, originalThumbnail);
             }
             completed = true;
+            PushReviewUndo(new(action, source, movedPath, savedPath, recycledSource));
             selectedMediaIndex = -1;
             folderItems.RemoveAll(item => string.Equals(item.Path, source, StringComparison.OrdinalIgnoreCase));
             if (index >= 0 && index < MediaItems.Count)
@@ -1088,7 +1077,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         catch (Exception ex) when (IsPhotoError(ex))
         {
             Status = (savedPath is null ? $"Could not complete review. Original kept: {ex.Message}"
-                : $"Correction saved to {savedPath}, but original could not be moved to the Original folder: {ex.Message}") + VerificationNotice;
+                : $"Correction saved to {savedPath}, but original could not be moved to the Original folder: {ex.Message}");
         }
         finally
         {
@@ -1105,7 +1094,6 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             ReviewAction.KeepAsIs => $"Original moved unchanged to {movedPath}.",
             _ => $"{SavedFileStatus(savedPath!)} Original moved to {movedPath}."
         };
-        result += VerificationNotice;
         if (MediaItems.Count > 0)
         {
             await SelectMediaAsync(Math.Clamp(index, 0, MediaItems.Count - 1));
@@ -1182,6 +1170,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         try
         {
             await ThumbnailsLoaded;
+            await CancelPreloadAsync(path);
             recycledItem = await recycleFile(path);
         }
         catch (Exception ex) when (IsPhotoError(ex))
@@ -1404,6 +1393,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                     lastHistogram = Stopwatch.GetTimestamp();
                 videoPosition = framePosition = position;
                 Notify(nameof(VideoPosition)); Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
+                NotifyTrimControls();
                 NotifyFrames(sampleHistogram);
                 long yieldStarted = Stopwatch.GetTimestamp();
                 await Dispatcher.Yield(DispatcherPriority.Background);
@@ -1706,8 +1696,6 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
     private void NotifyClipAnalysis()
     {
         Notify(nameof(IsAnalyzingClip));
-        Notify(nameof(AnalyzeClipLabel));
-        Notify(nameof(CanToggleClipAnalysis));
     }
 
     /// <summary>
@@ -1876,9 +1864,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         Notify(nameof(CanSetCorrectionKeyframe));
         Notify(nameof(CanRemoveCorrectionKeyframe));
         Notify(nameof(CanAnalyzeClip));
-        Notify(nameof(CanToggleClipAnalysis));
         Notify(nameof(CanGatherLlmPrompt));
         Notify(nameof(CanToggleLlmPrompt));
+        NotifyTrimControls();
     }
 
     internal double SnapVideoCutPosition(double seconds)
@@ -1910,6 +1898,30 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
             : "Cut off the right of the edited video. Original unchanged; export saves only the retained range.";
     }
 
+    // Trim buttons keep the displayed frame: left trims start at it, right trims end just after it.
+    public bool CanTrimVideoLeft => IsVideo && CanCutVideoAt(framePosition, cutLeft: true);
+    public bool CanTrimVideoRight => IsVideo && CanCutVideoAt(framePosition + VideoFrameStep, cutLeft: false);
+    public bool CanRestoreVideoCuts => CanScrub && IsVideoTrimmed;
+
+    public void TrimVideoLeft()
+    {
+        if (CanTrimVideoLeft)
+            CutVideoAt(framePosition, cutLeft: true);
+    }
+
+    public void TrimVideoRight()
+    {
+        if (CanTrimVideoRight)
+            CutVideoAt(framePosition + VideoFrameStep, cutLeft: false);
+    }
+
+    private void NotifyTrimControls()
+    {
+        Notify(nameof(CanTrimVideoLeft));
+        Notify(nameof(CanTrimVideoRight));
+        Notify(nameof(CanRestoreVideoCuts));
+    }
+
     public void RestoreVideoCuts()
     {
         if (!CanScrub || !IsVideoTrimmed || video is null || disposed)
@@ -1930,6 +1942,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         Notify(nameof(VideoMinimum)); Notify(nameof(VideoMaximum)); Notify(nameof(VideoDuration));
         Notify(nameof(VideoTrimEnd));
         Notify(nameof(IsVideoTrimmed)); Notify(nameof(VideoTrimLabel)); Notify(nameof(VideoPosition)); Notify(nameof(VideoTimeLabel));
+        NotifyTrimControls();
         resumeAfterSeek = resume;
         QueueSeek();
     }
@@ -2148,6 +2161,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 framePosition = position;
                 NotifyFrames();
                 Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
+                NotifyTrimControls();
                 if (snapshot != settings)
                     QueuePreview();
                 succeeded = true;
@@ -2264,5 +2278,8 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
         analysisCancellation?.Cancel();
         llmPromptCancellation?.Cancel();
         thumbnailCancellation?.Cancel();
+        CancelPreload();
+        backgroundCancellation?.Cancel();
+        backgroundQueue.Clear();
     }
 }

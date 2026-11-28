@@ -1,5 +1,3 @@
-using System.IO;
-
 namespace DiveClear.App;
 
 public static partial class VideoService
@@ -55,69 +53,4 @@ public static partial class VideoService
         => new[] { 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000 }
             .OrderBy(rate => Math.Abs((long)rate - sourceRate)).First();
 
-    private static async Task VerifyCompressedExportAsync(VideoInfo video, string path, int rotationDegrees,
-        long frames, AudioExport? sourceAudio, VideoExportOptions options, Action<double> progress, CancellationToken token)
-    {
-        try
-        {
-            var actual = await ProbeExportVideoAsync(video, path, rotationDegrees, frames, token);
-            if (actual.Codec != (options.Format == VideoExportFormat.Hevc ? "hevc" : "h264"))
-                throw new VideoEncoderException("Export verification: the encoded video codec does not match the selected format.");
-            var audio = await ReadAudioExportAsync(path, token);
-            if (sourceAudio is null ? audio is not null
-                : audio is null || audio.CodecName != "aac" || audio.SampleRate != AacSampleRate(sourceAudio.SampleRate)
-                    || audio.Channels != sourceAudio.Channels
-                    || sourceAudio.Layout.Length > 0 && audio.Layout != sourceAudio.Layout)
-                throw new VideoEncoderException("Export verification: the compressed audio stream format changed or is missing.");
-            if (audio is not null)
-            {
-                if (!(audio.DurationSeconds > 0) || audio.DurationSeconds > video.EditedDurationSeconds + 0.1)
-                    throw new VideoEncoderException("Export verification: the compressed audio duration is invalid.");
-                if (sourceAudio!.DurationSeconds > 0)
-                {
-                    double expectedDuration = Math.Max(0, Math.Min(sourceAudio.StartSeconds + sourceAudio.DurationSeconds, video.EndSeconds)
-                        - Math.Max(sourceAudio.StartSeconds, video.TrimStartSeconds));
-                    if (Math.Abs(audio.DurationSeconds - expectedDuration) > 0.1)
-                        throw new VideoEncoderException("Export verification: the compressed audio duration does not match the retained source.");
-                }
-            }
-            if (options.Verification == VideoVerificationMode.MetadataOnly)
-            {
-                token.ThrowIfCancellationRequested();
-                progress(1);
-                return;
-            }
-            progress(0.05);
-            if (options.Verification == VideoVerificationMode.Full)
-            {
-                long expectedBytes = checked(frames * video.Width * video.Height * 4);
-                var decoded = await HashDecodedVideoAsync(path, rotationDegrees, token,
-                    bytes => progress(0.05 + 0.85 * Math.Min(1, (double)bytes / expectedBytes)));
-                if (decoded.Bytes != expectedBytes)
-                    throw new VideoEncoderException("Export verification: the complete compressed video did not decode to the expected frame count.");
-                if (audio is not null && (await AudioHashAsync(path, audio, null, token)).Bytes == 0)
-                    throw new VideoEncoderException("Export verification: the compressed audio could not be decoded.");
-            }
-            else
-            {
-                var indices = QuickFrameIndices(frames);
-                int completed = 0;
-                await VerifyFrameSamplesAsync(video, path, rotationDegrees, indices, null,
-                    () => progress(0.05 + 0.85 * ++completed / indices.Count), token);
-                if (audio is not null)
-                {
-                    double duration = Math.Min(video.EditedDurationSeconds, audio.DurationSeconds);
-                    var starts = AudioSampleStarts(duration, audio.SampleRate);
-                    if ((await AudioSampleHashAsync(path, audio, null, starts, duration, token)).Bytes == 0)
-                        throw new VideoEncoderException("Export verification: selected compressed audio segments could not be decoded.");
-                }
-            }
-            token.ThrowIfCancellationRequested();
-            progress(1);
-        }
-        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
-        {
-            throw new VideoEncoderException($"Compressed output could not be verified: {ex.Message}");
-        }
-    }
 }

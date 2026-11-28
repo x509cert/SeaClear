@@ -52,16 +52,5 @@
                    AutomationProperties.AutomationId="FadeError"/>
         <TextBlock Text="Fades the picture from or to black and the sound from or to silence. Durations are in seconds (up to 10)."
                    TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,6,0,12"/>
-        <TextBlock Text="Verification" Foreground="White" FontWeight="SemiBold" Margin="0,0,0,8"/>
-        <RadioButton x:Name="MetadataChoice" Content="Metadata only - no decode checks (default for lossy)" GroupName="Verification"
-                     Foreground="White" FontWeight="Bold" IsEnabled="{Binding IsChecked, ElementName=CompressVideo}" Margin="0,0,0,8"
-                     AutomationProperties.AutomationId="MetadataOnlyVerification"/>
-        <RadioButton x:Name="QuickChoice" Content="Quick - sampled checks (default for lossless)" GroupName="Verification"
-                     Foreground="White" FontWeight="Bold" Margin="0,0,0,8"
-                     ToolTip="Checks stream details and decodes selected frames and audio segments. Lossless archival also compares their CRC-64 checksums with the corrected input. Unsampled problems can be missed."/>
-        <RadioButton x:Name="FullChoice" Content="Full - decode the entire output" GroupName="Verification"
-                     Foreground="White" FontWeight="Bold"
-                     ToolTip="Decodes the entire video and audio for errors. Lossless archival also compares CRC-64 checksums and byte counts with the input. Compressed pixels/audio are not exact matches. These checks are not authentication."/>
-        <TextBlock x:Name="VerificationDescription" TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,8,0,0"/>
     </StackPanel>
 </UserControl>

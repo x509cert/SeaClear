@@ -9,17 +9,29 @@ namespace DiveClear.Tests;
 
 internal static partial class Program
 {
-    private static ulong ReferenceCrc64(ReadOnlySpan<byte> bytes)
+    private static async Task<(string Hash, long Bytes)> HashDecodedVideoAsync(string path, int rotationDegrees, CancellationToken token)
     {
-        ulong crc = 0;
-        foreach (byte value in bytes)
+        token.ThrowIfCancellationRequested();
+        string raw = Path.Combine(TemporaryDirectory, Guid.NewGuid().ToString("N") + ".bgra");
+        string inverse = rotationDegrees switch
         {
-            crc ^= (ulong)value << 56;
-            for (int bit = 0; bit < 8; bit++)
-                crc = (crc << 1) ^ ((crc & 0x8000000000000000) != 0 ? 0x42F0E1EBA9EA3693UL : 0);
+            90 => "transpose=cclock",
+            180 => "hflip,vflip",
+            270 => "transpose=clock",
+            _ => "null"
+        };
+        try
+        {
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-noautorotate", "-i", path, "-map", "0:v:0", "-an",
+                    "-vf", inverse, "-pix_fmt", "bgra", "-fps_mode", "passthrough", "-f", "rawvideo", raw]);
+            using var stream = File.OpenRead(raw);
+            byte[] hash = await System.Security.Cryptography.SHA256.HashDataAsync(stream, token);
+            return (Convert.ToHexString(hash), stream.Length);
         }
-        return crc;
+        finally { if (File.Exists(raw)) File.Delete(raw); }
     }
+
 
     private sealed class ExportGpuStub(Action<byte[], byte[], CorrectionSettings> process) : IExportGpuProcessor
     {
@@ -54,7 +66,7 @@ internal static partial class Program
                 && Format(30, 4, VideoExportPhase.Rendering, 0.25) == "Elapsed 00:00:30",
                 "The estimate appeared before five seconds of encoding, or reused a previous stage's timing.");
             Check(Format(5, 5, VideoExportPhase.Rendering, 0.25) == "Elapsed 00:00:05 | Encoding remaining ~00:00:15"
-                && Format(120, 10, VideoExportPhase.Verifying, 0.5) == "Elapsed 00:02:00 | Verification remaining ~00:00:10",
+                && Format(120, 10, VideoExportPhase.CheckingMetadata, 0.5) == "Elapsed 00:02:00",
                 "Remaining time did not use measured progress within the current stage.");
             foreach (double fraction in new[] { 0, 1, -0.5, double.NaN, double.PositiveInfinity, double.Epsilon })
                 Check(Format(10, 10, VideoExportPhase.Rendering, fraction) == "Elapsed 00:00:10",
@@ -363,24 +375,23 @@ internal static partial class Program
         {
             string archive = Path.Combine(TemporaryDirectory, "compressed-archive.mp4");
             await VideoService.ExportAsync(clip, archive, correction, rotationDegrees: 90,
-                options: new(false, false, VideoVerificationMode.Full, VideoExportFormat.Lossless));
+                options: new(false, false, VideoExportFormat.Lossless));
             var expected = ReadPixels(PhotoService.Correct(await VideoService.ReadFrameAsync(info, clip.TrimStartSeconds, false), correction).ToBitmap(90));
             foreach (var format in new[] { VideoExportFormat.H264, VideoExportFormat.Hevc })
-                foreach (var mode in Enum.GetValues<VideoVerificationMode>())
+                foreach (bool hardware in new[] { false, true })
                 {
-                    string output = Path.Combine(TemporaryDirectory, $"compressed-{format}-{mode}.mp4");
+                    string output = Path.Combine(TemporaryDirectory, $"compressed-{format}-{hardware}.mp4");
                     List<string> stages = [];
                     List<VideoExportProgress> phases = [];
                     await VideoService.ExportAsync(clip, output, correction, rotationDegrees: 90,
-                        options: format == VideoExportFormat.H264 && mode == VideoVerificationMode.MetadataOnly
-                            ? null : new(false, format == VideoExportFormat.Hevc, mode, format),
+                        options: new(false, hardware, format),
                         stage: new InlineExportStage(stages.Add), statusProgress: new InlineExportProgress(phases.Add));
                     var actual = await VideoService.ProbeAsync(output);
                     Check(actual.Width == 180 && actual.Height == 320 && actual.FrameCount == 22
                         && Math.Abs(actual.FrameRate - info.FrameRate) < 0.0001
                         && Math.Abs(actual.DurationSeconds - clip.EditedDurationSeconds) < 1 / info.FrameRate
                         && actual.Codec == (format == VideoExportFormat.Hevc ? "hevc" : "h264") && actual.PreviouslyEditedBySeaClear,
-                        $"Compressed {format}/{mode} changed dimensions, timing, codec or attribution.");
+                        $"Compressed {format}/{hardware} changed dimensions, timing, codec or attribution.");
                     using var metadata = JsonDocument.Parse(await RunVideoToolAsync("ffprobe",
                         ["-v", "error", "-show_streams", "-of", "json", output]));
                     Check(metadata.RootElement.GetProperty("streams").EnumerateArray().Any(stream =>
@@ -392,13 +403,9 @@ internal static partial class Program
                         .Average(i => Math.Abs(frame.Pixels[i] - expected[i]));
                     double sizeRatio = (double)new FileInfo(output).Length / new FileInfo(archive).Length;
                     Check(error < 8 && sizeRatio < 0.7,
-                        $"Compressed {format}/{mode} lost quality or remained archival-sized (mean error {error:F2}, size ratio {sizeRatio:F3}).");
-                    Check(phases.All(p => p.VerificationIssue is null) && stages.Last().Contains(mode == VideoVerificationMode.MetadataOnly
-                            ? "metadata-only checks passed (video/audio decoding not checked)"
-                            : $"{mode} decode checks verified (not pixel/sample-exact)")
-                        && !stages.Last().Contains("CRC-64"),
-                        "Lossy compression was mistaken for a checksum failure or described as lossless verification.");
-                    Console.WriteLine($"  {format}/{mode}: {sizeRatio:P1} of archival size; mean channel error {error:F2}/255.");
+                        $"Compressed {format}/{hardware} lost quality or remained archival-sized (mean error {error:F2}, size ratio {sizeRatio:F3}).");
+                    Check(stages.Last().Contains("metadata checks passed"), "Export metadata checks did not complete.");
+                    Console.WriteLine($"  {format}/{hardware}: {sizeRatio:P1} of archival size; mean channel error {error:F2}/255.");
                 }
             Check(File.ReadAllBytes(source).SequenceEqual(original), "Compressed export changed the source.");
         });
@@ -413,7 +420,7 @@ internal static partial class Program
                 await RunVideoToolAsync("ffmpeg", [.. inputs, "-c:v", "libx264rgb", "-crf", "0", odd]);
                 string output = Path.Combine(TemporaryDirectory, $"compressed-odd-{format}.mp4");
                 await VideoService.ExportAsync(await VideoService.ProbeAsync(odd), output, CorrectionSettings.Neutral, rotationDegrees: 90,
-                    options: new(false, false, format == VideoExportFormat.H264 ? VideoVerificationMode.Quick : VideoVerificationMode.Full, format));
+                    options: new(false, false, format));
                 var actual = await VideoService.ProbeAsync(output);
                 Check(actual.Width == 49 && actual.Height == 65 && actual.FrameCount == 15
                     && Math.Abs(actual.FrameRate - 60000.0 / 1001) < 0.0001, "Odd/fractional video was resized or retimed.");
@@ -456,7 +463,6 @@ internal static partial class Program
                     if (!review)
                         selector.SelectedValue = VideoExportFormat.Hevc;
                     var selected = editor.ExportFormat;
-                    editor.VerificationMode = VideoVerificationMode.Quick;
                     editor.UseDirectXExport = editor.UseHardwareEncoding = false;
                     string input = Path.Combine(TemporaryDirectory, $"compressed-ui-{review}.mkv");
                     File.Copy(source, input);
@@ -471,8 +477,8 @@ internal static partial class Program
                     if (review)
                         output = Path.Combine(TemporaryDirectory, "Corrected", $"compressed-ui-{review}.mp4");
                     Check(File.Exists(output) && (await VideoService.ProbeAsync(output)).Codec == (review ? "h264" : "hevc")
-                        && editor.ExportDetails.Contains("Quick decode checks verified") && editor.Status.StartsWith("Saved"),
-                        $"The format snapshot or compressed verification status was lost: {editor.Status} / {editor.ExportDetails}");
+                        && editor.ExportDetails.Contains("metadata checks passed") && editor.Status.StartsWith("Saved"),
+                        $"The format snapshot or metadata check status was lost: {editor.Status} / {editor.ExportDetails}");
                     Check(review ? !File.Exists(input) && File.ReadAllBytes(Path.Combine(TemporaryDirectory, "Original", Path.GetFileName(input))).SequenceEqual(original)
                         : File.ReadAllBytes(input).SequenceEqual(original), "Compressed review/export failed source handling.");
                     editor.Reset();
@@ -481,124 +487,10 @@ internal static partial class Program
                 finally { window.Close(); }
             }
         });
-        await TestAsync("Metadata only rejects bad stream metadata but skips corrupt payloads that Quick and Full reject", async () =>
-        {
-            string valid = Path.Combine(TemporaryDirectory, "compressed-H264-Full.mp4");
-            string silent = Path.Combine(TemporaryDirectory, "compressed-missing-audio.mp4");
-            await RunVideoToolAsync("ffmpeg", ["-v", "error", "-i", valid, "-map", "0:v:0", "-c:v", "copy", "-an", silent]);
-            foreach (var mode in Enum.GetValues<VideoVerificationMode>())
-                foreach (bool corrupt in new[] { false, true })
-                {
-                    string output = Path.Combine(TemporaryDirectory, "compressed-rejected.mp4");
-                    byte[] sentinel = [9, 8, 7];
-                    await File.WriteAllBytesAsync(output, sentinel);
-                    bool injected = false;
-                    List<VideoExportProgress> phases = [];
-                    Func<Task> export = () => VideoService.ExportAsync(clip, output, correction, rotationDegrees: 90,
-                        options: new(false, false, mode), statusProgress: new InlineExportProgress(value =>
-                        {
-                            phases.Add(value);
-                            if (value.Phase != VideoExportPhase.Verifying || injected)
-                                return;
-                            injected = true;
-                            string temporary = Directory.GetFiles(TemporaryDirectory, "compressed-rejected.mp4.*.mp4").Single();
-                            File.Copy(corrupt ? valid : silent, temporary, true);
-                            if (!corrupt)
-                                return;
-                            byte[] bytes = File.ReadAllBytes(temporary);
-                            for (int offset = 0; offset + 8 <= bytes.Length;)
-                            {
-                                int size = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(offset, 4));
-                                Check(size >= 8 && offset + size <= bytes.Length, "Invalid corruption fixture.");
-                                if (bytes.AsSpan(offset + 4, 4).SequenceEqual("mdat"u8))
-                                {
-                                    Array.Clear(bytes, offset + 8, size - 8);
-                                    File.WriteAllBytes(temporary, bytes);
-                                    return;
-                                }
-                                offset += size;
-                            }
-                            throw new Exception("No MP4 payload found in corruption fixture.");
-                        }));
-                    if (mode == VideoVerificationMode.MetadataOnly && corrupt)
-                    {
-                        await export();
-                        var damaged = await VideoService.ProbeAsync(output);
-                        Check(injected && phases.All(p => p.VerificationIssue is null)
-                            && !File.ReadAllBytes(output).SequenceEqual(sentinel),
-                            "Metadata-only verification unexpectedly decoded the corrupted payload or reported full verification.");
-                        await ThrowsAsync<InvalidDataException>(() => VideoService.ReadFrameAsync(damaged, 0, false));
-                    }
-                    else
-                    {
-                        await ThrowsAsync<IOException>(export);
-                        Check(injected && phases.Any(p => p.VerificationIssue is not null)
-                            && File.ReadAllBytes(output).SequenceEqual(sentinel),
-                            $"Compressed {mode} verification did not report/reject damage safely (corrupt={corrupt}).");
-                    }
-                    Check(File.ReadAllBytes(source).SequenceEqual(original)
-                        && Directory.GetFiles(TemporaryDirectory, "compressed-rejected.mp4.*.mp4").Length == 0,
-                        "Verification changed the original or left temporary output.");
-                }
-        });
-        await TestAsync("Compressed verification cancellation leaves existing output and sources untouched", async () =>
-        {
-            foreach (var mode in Enum.GetValues<VideoVerificationMode>())
-            {
-                string output = Path.Combine(TemporaryDirectory, "compressed-canceled.mp4");
-                byte[] sentinel = [1, 3, 5];
-                await File.WriteAllBytesAsync(output, sentinel);
-                using var cancellation = new CancellationTokenSource();
-                List<VideoExportProgress> phases = [];
-                await ThrowsAsync<OperationCanceledException>(() => VideoService.ExportAsync(clip, output, correction,
-                    token: cancellation.Token, options: new(false, false, mode), statusProgress: new InlineExportProgress(value =>
-                    {
-                        phases.Add(value);
-                        if (value.Phase == VideoExportPhase.Verifying && value.Fraction > 0.1)
-                            cancellation.Cancel();
-                    })));
-                Check(File.ReadAllBytes(output).SequenceEqual(sentinel) && File.ReadAllBytes(source).SequenceEqual(original)
-                    && phases.All(p => p.VerificationIssue is null)
-                    && Directory.GetFiles(TemporaryDirectory, "compressed-canceled.mp4.*.mp4").Length == 0,
-                    "Compressed verification cancellation published output, changed the source, leaked a temporary file or reported damage.");
-            }
-        });
-        await TestAsync("Metadata-only saves retain their mode and leave archived original footage available for recovery", async () =>
-        {
-            string folder = Path.Combine(TemporaryDirectory, "metadata-only-review");
-            Directory.CreateDirectory(folder);
-            string input = Path.Combine(folder, "source.mkv");
-            File.Copy(source, input);
-            using var editor = new EditorViewModel
-            {
-                UseDirectXExport = false, UseHardwareEncoding = false,
-                VerificationMode = VideoVerificationMode.MetadataOnly
-            };
-            await editor.LoadAsync(input);
-            var exporting = editor.ExportVersionedAsync(Path.Combine(folder, "Corrected", "edited.mp4"));
-            editor.VerificationMode = VideoVerificationMode.Full;
-            Check(editor.VerificationMode == VideoVerificationMode.MetadataOnly, "The active metadata-only choice changed.");
-            var saved = await exporting;
-            Check(saved is not null && File.ReadAllBytes(input).SequenceEqual(original)
-                && editor.ExportDetails.Contains("video/audio decoding not checked")
-                && editor.VerificationDescription.Contains("original"),
-                "Metadata-only save lost the original, its mode, or its limited-coverage description.");
-            await editor.ArchiveExportedAsync(saved!);
-            string archived = Path.Combine(folder, "Original", "source.mkv");
-            Check(File.Exists(saved!.Path) && File.ReadAllBytes(archived).SequenceEqual(original),
-                "Archiving after metadata-only verification deleted or changed the original.");
-        });
-        await TestAsync("Lossless archival rejects metadata-only verification without modifying source or output", async () =>
-        {
-            string output = Path.Combine(TemporaryDirectory, "metadata-lossless-rejected.mp4");
-            byte[] sentinel = [1, 2, 3];
-            await File.WriteAllBytesAsync(output, sentinel);
-            await ThrowsAsync<NotSupportedException>(() => VideoService.ExportAsync(clip, output, correction,
-                options: new(false, false, VideoVerificationMode.MetadataOnly, VideoExportFormat.Lossless)));
-            Check(File.ReadAllBytes(output).SequenceEqual(sentinel) && File.ReadAllBytes(source).SequenceEqual(original)
-                && Directory.GetFiles(TemporaryDirectory, "metadata-lossless-rejected.mp4.*.mp4").Length == 0,
-                "An invalid archival mode changed source/output or created a temporary file.");
-        });
+
+
+
+
         await RunVideoResolutionTests();
     }
 
@@ -646,16 +538,16 @@ internal static partial class Program
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", source
             ]);
             var input = await VideoService.ProbeAsync(source);
-            foreach (var (resolution, format, mode, angle, width, height) in new[]
+            foreach (var (resolution, format, angle, width, height) in new[]
             {
-                (VideoExportResolution.Uhd4K, VideoExportFormat.H264, VideoVerificationMode.Quick, 0, 3840, 2160),
-                (VideoExportResolution.FullHd1080, VideoExportFormat.Hevc, VideoVerificationMode.Full, 90, 1080, 1920),
-                (VideoExportResolution.Hd720, VideoExportFormat.Lossless, VideoVerificationMode.Full, 270, 720, 1280)
+                (VideoExportResolution.Uhd4K, VideoExportFormat.H264, 0, 3840, 2160),
+                (VideoExportResolution.FullHd1080, VideoExportFormat.Hevc, 90, 1080, 1920),
+                (VideoExportResolution.Hd720, VideoExportFormat.Lossless, 270, 720, 1280)
             })
             {
                 string output = Path.Combine(TemporaryDirectory, $"resolution-{resolution}.mp4");
                 await VideoService.ExportAsync(input, output, CorrectionSettings.Neutral with { RedGain = 0.9 },
-                    rotationDegrees: angle, options: new(false, false, mode, format, resolution));
+                    rotationDegrees: angle, options: new(false, false, format, resolution));
                 var actual = await VideoService.ProbeAsync(output);
                 Check(actual.Width == width && actual.Height == height && actual.FrameCount == input.FrameCount
                     && Math.Abs(actual.FrameRate - input.FrameRate) < 0.0001
@@ -678,7 +570,6 @@ internal static partial class Program
                 {
                     UseDirectXExport = false,
                     UseHardwareEncoding = false,
-                    VerificationMode = VideoVerificationMode.Quick,
                     ExportResolution = VideoExportResolution.Hd720
                 };
                 await editor.LoadAsync(input);
@@ -759,21 +650,21 @@ internal static partial class Program
                     List<double> overall = [];
                     var settings = new CorrectionSettings { RedGain = 0.5, GreenLuminosity = 0.013, ProtectHighlights = true };
                     await VideoService.ExportAsync(info, output, settings, new InlineProgress(overall.Add), rotationDegrees: 90,
-                        options: new(false, hardware, VideoVerificationMode.Full, VideoExportFormat.Lossless), stage: new InlineExportStage(stages.Add),
+                        options: new(false, hardware, VideoExportFormat.Lossless), stage: new InlineExportStage(stages.Add),
                         statusProgress: new InlineExportProgress(value =>
                         {
                             phases.Add(value);
                             if (value.Phase != VideoExportPhase.Rendering)
                                 Check(overall.Count > 0 && overall[^1] < 1 && !File.Exists(output),
-                                    "Finishing progress reported a saved export before verification.");
+                                    "Finishing progress reported a saved export before metadata checks.");
                         }));
                     int finalizing = phases.FindLastIndex(value => value.Phase == VideoExportPhase.Finalizing);
-                    int verifying = phases.FindLastIndex(value => value.Phase == VideoExportPhase.Verifying);
+                    int verifying = phases.FindLastIndex(value => value.Phase == VideoExportPhase.CheckingMetadata);
                     Check(phases[0] == new VideoExportProgress(VideoExportPhase.Rendering, 0)
                         && finalizing > phases.FindLastIndex(value => value.Phase == VideoExportPhase.Rendering)
-                        && verifying > finalizing && phases[^1].Phase == VideoExportPhase.Verifying
-                        && phases.All(value => value.VerificationIssue is not null || (value.Phase == VideoExportPhase.Finalizing
-                            ? value.Fraction is null : value.Fraction is >= 0 and <= 1))
+                        && verifying > finalizing && phases[^1].Phase == VideoExportPhase.CheckingMetadata
+                        && phases.All(value => value.Phase == VideoExportPhase.Finalizing
+                            ? value.Fraction is null : value.Fraction is >= 0 and <= 1)
                         && phases[finalizing + 1].Fraction == 0 && phases[^1].Fraction == 1
                         && phases.Skip(finalizing + 1).Select(value => value.Fraction)
                             .SequenceEqual(phases.Skip(finalizing + 1).Select(value => value.Fraction).Order())
@@ -799,13 +690,13 @@ internal static partial class Program
                     var audio = metadata.RootElement.GetProperty("streams").EnumerateArray().Single(s => s.GetProperty("codec_type").GetString() == "audio");
                     Check(audio.GetProperty("sample_rate").GetString() == "48000" && audio.GetProperty("channels").GetInt32() == 2,
                         "PCM export changed sample rate or channels.");
-                    Check(stages.Last().Contains("decoded CRC-64 verified")
+                    Check(stages.Last().Contains("metadata checks passed")
                         && (hardware || stages.Last().Contains("software")), "Export did not finish with a verified backend.");
                     Console.WriteLine($"  {codec}, hardware={hardware}: {stages.Last()}");
                 }
             }
         });
-        await TestAsync("Lossless video verification rejects alpha loss without publishing or changing the source", async () =>
+        await TestAsync("Lossless video export rejects alpha loss without publishing or changing the source", async () =>
         {
             string source = Path.Combine(TemporaryDirectory, "alpha-video.mov");
             await RunVideoToolAsync("ffmpeg",
@@ -817,13 +708,12 @@ internal static partial class Program
             byte[] existing = [1, 8, 3], original = await File.ReadAllBytesAsync(source);
             await File.WriteAllBytesAsync(output, existing);
             List<VideoExportProgress> phases = [];
-            await ThrowsAsync<IOException>(() => VideoService.ExportAsync(info, output, new(), options: new(false, false, VideoVerificationMode.Full, VideoExportFormat.Lossless),
+            await ThrowsAsync<NotSupportedException>(() => VideoService.ExportAsync(info, output, new(), options: new(false, false, VideoExportFormat.Lossless),
                 statusProgress: new InlineExportProgress(phases.Add)));
             byte[] afterOutput = await File.ReadAllBytesAsync(output), afterSource = await File.ReadAllBytesAsync(source);
             Check(afterOutput.SequenceEqual(existing) && afterSource.SequenceEqual(original)
-                && Directory.GetFiles(TemporaryDirectory, "alpha-rejected.mp4.*.mp4").Length == 0
-                && phases.Last().VerificationIssue?.Contains("Decoded RGB pixels") == true,
-                "Alpha loss was accepted, rejection changed a source/destination file, or the verification issue was not reported.");
+                && Directory.GetFiles(TemporaryDirectory, "alpha-rejected.mp4.*.mp4").Length == 0,
+                "Alpha loss was accepted or rejection changed a source/destination file.");
         });
         await TestAsync("Odd silent video retains every pixel and export options remain snapshotted in the editor", async () =>
         {
@@ -843,136 +733,30 @@ internal static partial class Program
             await exporting;
             var info = await VideoService.ProbeAsync(output);
             Check(info.Width == 65 && info.Height == 49 && editor.Status.StartsWith("Saved", StringComparison.Ordinal)
-                && editor.ExportDetails.Contains("software") && editor.ExportDetails.Contains("verified"),
+                && editor.ExportDetails.Contains("software") && editor.ExportDetails.Contains("metadata checks passed"),
                 $"Odd dimensions or editor backend status changed: {editor.Status} / {editor.ExportDetails}");
             editor.Reset();
             Check(!editor.UseDirectXExport && !editor.UseHardwareEncoding, "Reset unexpectedly changed export preferences.");
         });
-        await TestAsync("Verification warnings remain visible after failures and successful recovery, then clear for the next export", async () =>
-        {
-            var window = new MainWindow();
-            window.Show();
-            try
-            {
-                var editor = window.Editor;
-                editor.ExportFormat = VideoExportFormat.Lossless;
-                editor.VerificationMode = VideoVerificationMode.Full;
-                editor.UseDirectXExport = editor.UseHardwareEncoding = false;
-                var warning = (System.Windows.Controls.TextBlock)window.FindName("ExportVerificationWarning");
-                await editor.LoadAsync(Path.Combine(TemporaryDirectory, "alpha-video.mov"));
-                editor.PausePlayback();
-                await WaitForPreview(editor);
-                await editor.ExportAsync(Path.Combine(TemporaryDirectory, "reported-verification-failure.mp4"));
-                window.UpdateLayout();
-                Check(editor.HasExportVerificationIssues && warning.IsVisible && warning.Text.Contains("Decoded RGB pixels")
-                    && editor.Status.Contains("Verification issues detected"),
-                    "A real verification failure did not leave visible details and a status-bar warning.");
-                await editor.LoadAsync(Path.Combine(TemporaryDirectory, "odd-lossless.mkv"));
-                editor.PausePlayback();
-                await WaitForPreview(editor);
-                bool injected = false;
-                void SimulateRecoveredMismatch(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
-                {
-                    if (injected || args.PropertyName != nameof(EditorViewModel.Status)
-                        || !editor.Status.StartsWith("Rendering", StringComparison.Ordinal))
-                        return;
-                    injected = true;
-                    editor.ApplyExportProgress(new(VideoExportPhase.Rendering,
-                        VerificationIssue: "Simulated hardware verification mismatch; CPU fallback used."));
-                }
-                editor.PropertyChanged += SimulateRecoveredMismatch;
-                try { await editor.ExportAsync(Path.Combine(TemporaryDirectory, "reported-verification-recovery.mp4")); }
-                finally { editor.PropertyChanged -= SimulateRecoveredMismatch; }
-                window.UpdateLayout();
-                Check(injected && warning.IsVisible && warning.Text.Contains("Simulated hardware verification mismatch")
-                    && !warning.Text.Contains("Decoded RGB pixels") && editor.ExportDetails.Contains("decoded CRC-64 verified")
-                    && editor.Status.StartsWith("Saved", StringComparison.Ordinal) && editor.Status.Contains("Verification issues detected"),
-                    "Progress or successful verification erased a recovered issue, or a previous export's warning leaked into this export.");
-                await editor.ExportAsync(Path.Combine(TemporaryDirectory, "clean-verification-after-warning.mp4"));
-                window.UpdateLayout();
-                Check(!editor.HasExportVerificationIssues && !warning.IsVisible && warning.Text == ""
-                    && editor.Status.StartsWith("Saved", StringComparison.Ordinal) && !editor.Status.Contains("Verification issues"),
-                    "A clean export retained stale verification warnings.");
-            }
-            finally { window.Close(); }
-        });
-        await TestAsync("Canceling final verification preserves destination and source and removes temporary video", async () =>
+
+        await TestAsync("Canceling metadata checks preserves destination and source and removes temporary video", async () =>
         {
             string source = Path.Combine(TemporaryDirectory, "odd-lossless.mkv");
             var info = await VideoService.ProbeAsync(source);
-            string output = Path.Combine(TemporaryDirectory, "verification-canceled.mp4");
+            string output = Path.Combine(TemporaryDirectory, "metadata-canceled.mp4");
             byte[] existing = [1, 7, 9], original = await File.ReadAllBytesAsync(source);
             await File.WriteAllBytesAsync(output, existing);
             using var cancellation = new CancellationTokenSource();
-            var stage = new InlineExportStage(value => { if (value.StartsWith("Verifying", StringComparison.Ordinal)) cancellation.Cancel(); });
+            var stage = new InlineExportStage(value => { if (value.StartsWith("Checking exported", StringComparison.Ordinal)) cancellation.Cancel(); });
             await ThrowsAsync<OperationCanceledException>(() => VideoService.ExportAsync(info, output, new(), token: cancellation.Token,
-                options: new(false, false, VideoVerificationMode.Full, VideoExportFormat.Lossless), stage: stage));
+                options: new(false, false, VideoExportFormat.Lossless), stage: stage));
             byte[] afterOutput = await File.ReadAllBytesAsync(output), afterSource = await File.ReadAllBytesAsync(source);
             Check(existing.SequenceEqual(afterOutput) && original.SequenceEqual(afterSource)
-                && Directory.GetFiles(TemporaryDirectory, "verification-canceled.mp4.*.mp4").Length == 0,
-                "Canceling verification published output, changed the source, or leaked temporary files.");
+                && Directory.GetFiles(TemporaryDirectory, "metadata-canceled.mp4.*.mp4").Length == 0,
+                "Canceling metadata checks published output, changed the source, or leaked temporary files.");
         });
-        await TestAsync("CRC-64 verification matches ECMA-182 vectors and every decoded byte, and cancels during reading", async () =>
-        {
-            Check(VideoService.QuickFrameHash("123456789"u8) == "CRC64=6C40DF5F0B497347",
-                "Sample checksums do not use CRC-64/ECMA-182.");
-            string source = Path.Combine(TemporaryDirectory, "streamed-verification.mkv");
-            await RunVideoToolAsync("ffmpeg",
-                ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=256x192:rate=10:duration=1", "-c:v", "libx264rgb", "-crf", "0", source]);
-            string rawPath = Path.Combine(TemporaryDirectory, "crc-reference.bgra");
-            await RunVideoToolAsync("ffmpeg",
-                ["-v", "error", "-i", source, "-map", "0:v:0", "-an", "-pix_fmt", "bgra", "-fps_mode", "passthrough", "-f", "rawvideo", rawPath]);
-            string reference = "CRC64=" + ReferenceCrc64(await File.ReadAllBytesAsync(rawPath)).ToString("X16");
-            long expectedBytes = 256 * 192 * 4 * 10;
-            List<long> progress = [];
-            var actual = await VideoService.HashDecodedVideoAsync(source, 0, default, progress.Add);
-            Check(actual.Hash == reference && actual.Bytes == expectedBytes
-                && progress[^1] == expectedBytes && progress.SequenceEqual(progress.Order()),
-                $"Streamed hashing skipped or reordered decoded bytes, or reported inaccurate verification progress: " +
-                $"{actual.Bytes}/{expectedBytes} bytes, {actual.Hash} / {reference}, progress [{string.Join(", ", progress)}].");
-            using var cancellation = new CancellationTokenSource();
-            long canceledAt = 0;
-            await ThrowsAsync<OperationCanceledException>(() => VideoService.HashDecodedVideoAsync(source, 0, cancellation.Token, bytes =>
-            {
-                canceledAt = bytes;
-                cancellation.Cancel();
-            }));
-            Check(canceledAt > 0 && canceledAt < expectedBytes, "Verification did not cancel before reading the complete output.");
-        });
-        await TestAsync("Full verification rejects a single altered pixel in the first, middle, and last frame", async () =>
-        {
-            string source = Path.Combine(TemporaryDirectory, "verification-black.mkv");
-            await RunVideoToolAsync("ffmpeg",
-                ["-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x48:r=10:d=1,format=rgb24",
-                    "-c:v", "libx264rgb", "-crf", "0", source]);
-            var info = await VideoService.ProbeAsync(source);
-            byte[] original = await File.ReadAllBytesAsync(source);
-            foreach (int frame in new[] { 0, 5, 9 })
-            {
-                string replacement = Path.Combine(TemporaryDirectory, $"altered-frame-{frame}.mp4");
-                await RunVideoToolAsync("ffmpeg",
-                    ["-v", "error", "-i", source, "-vf", $"drawbox=x=13:y=17:w=1:h=1:color=magenta:t=fill:enable='eq(n,{frame})'",
-                        "-c:v", "libx264rgb", "-crf", "0", replacement]);
-                string output = Path.Combine(TemporaryDirectory, $"tampered-video-{frame}.mp4");
-                byte[] existing = [9, 2, 7];
-                await File.WriteAllBytesAsync(output, existing);
-                bool replaced = false;
-                var stage = new InlineExportStage(value =>
-                {
-                    if (!value.StartsWith("Verifying", StringComparison.Ordinal))
-                        return;
-                    string temporary = Directory.GetFiles(TemporaryDirectory, Path.GetFileName(output) + ".*.mp4").Single();
-                    File.Copy(replacement, temporary, overwrite: true);
-                    replaced = true;
-                });
-                await ThrowsAsync<IOException>(() => VideoService.ExportAsync(info, output, CorrectionSettings.Neutral,
-                    options: new(false, false, VideoVerificationMode.Full, VideoExportFormat.Lossless), stage: stage));
-                Check(replaced && (await File.ReadAllBytesAsync(output)).SequenceEqual(existing)
-                    && (await File.ReadAllBytesAsync(source)).SequenceEqual(original)
-                    && Directory.GetFiles(TemporaryDirectory, Path.GetFileName(output) + ".*.mp4").Length == 0,
-                    $"A single altered pixel in frame {frame} was published, or rejection changed existing files.");
-            }
-        });
+
+
         await TestAsync("Photo and video headers show their full source folder below the filename at the elapsed-time font size", async () =>
         {
             var window = new MainWindow();
@@ -1030,7 +814,7 @@ internal static partial class Program
                     {
                         statuses.Add(editor.Status);
                         if (editor.Status.StartsWith("Finalizing", StringComparison.Ordinal)
-                            || editor.Status.StartsWith("Verifying", StringComparison.Ordinal))
+                            || editor.Status.StartsWith("Checking exported", StringComparison.Ordinal))
                             finishingBackends.Add(editor.ExportBackend);
                     }
                     if (args.PropertyName == nameof(EditorViewModel.ExportElapsed))
@@ -1045,9 +829,9 @@ internal static partial class Program
                 await Task.Yield();
                 int rendering = statuses.FindLastIndex(value => value.StartsWith("Rendering", StringComparison.Ordinal));
                 int finalizing = statuses.FindLastIndex(value => value.StartsWith("Finalizing", StringComparison.Ordinal));
-                int verifying = statuses.FindLastIndex(value => value.StartsWith("Verifying", StringComparison.Ordinal));
+                int verifying = statuses.FindLastIndex(value => value.StartsWith("Checking exported", StringComparison.Ordinal));
                 Check(rendering >= 0 && statuses[rendering].Contains('%') && finalizing > rendering && verifying > finalizing
-                    && !statuses[finalizing].Contains('%') && statuses[verifying].Contains('%')
+                    && !statuses[finalizing].Contains('%') && !statuses[verifying].Contains('%')
                     && editor.Status.StartsWith("Saved", StringComparison.Ordinal) && !editor.IsBusy && !editor.IsExporting,
                     $"Finishing phases were missing, misleading, or overwrote completion (review={review}): {string.Join(" | ", statuses)}");
                 Check(review ? File.Exists(Path.Combine(TemporaryDirectory, "Original", Path.GetFileName(source)))
@@ -1068,7 +852,7 @@ internal static partial class Program
         });
         await TestAsync("Canceling finishing phases keeps the canceled status and preserves the original and destination", async () =>
         {
-            foreach (string phase in new[] { "Finalizing", "Verifying" })
+            foreach (string phase in new[] { "Finalizing", "Checking exported" })
             {
                 string source = Path.Combine(TemporaryDirectory, "odd-lossless.mkv");
                 using var editor = new EditorViewModel { UseDirectXExport = false, UseHardwareEncoding = false, ExportFormat = VideoExportFormat.Lossless };
@@ -1097,7 +881,7 @@ internal static partial class Program
                 string canceledBackend = editor.ExportBackend, canceledElapsed = editor.ExportElapsed;
                 await Task.Delay(1100);
                 byte[] afterOutput = await File.ReadAllBytesAsync(output), afterSource = await File.ReadAllBytesAsync(source);
-                Check(canceled && !editor.HasExportVerificationIssues && editor.Status.StartsWith("Video export canceled", StringComparison.Ordinal)
+                Check(canceled && editor.Status.StartsWith("Video export canceled", StringComparison.Ordinal)
                     && !editor.IsBusy && !editor.IsExporting && existing.SequenceEqual(afterOutput) && original.SequenceEqual(afterSource)
                     && Directory.GetFiles(TemporaryDirectory, $"cancel-phase-{phase}.mp4.*.mp4").Length == 0,
                     $"Canceling {phase} changed files or allowed stale progress: {editor.Status}");
@@ -1108,38 +892,7 @@ internal static partial class Program
         });
     }
 
-    private static async Task RunVerificationBenchmark()
-    {
-        string source = Path.Combine(TemporaryDirectory, "verification-benchmark-4k.mkv");
-        await RunVideoToolAsync("ffmpeg",
-            ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=30:duration=1",
-                "-c:v", "libx264rgb", "-preset", "ultrafast", "-crf", "0", source]);
-        List<double> legacy = [], streamed = [];
-        string? legacyHash = null, streamedHash = null;
-        for (int run = -1; run < 3; run++)
-            foreach (bool native in run % 2 == 0 ? new[] { true, false } : new[] { false, true })
-            {
-                var watch = Stopwatch.StartNew();
-                if (native)
-                {
-                    var actual = await VideoService.HashDecodedVideoAsync(source, 0, default);
-                    Check(actual.Bytes == 3840L * 2160 * 4 * 30, "The benchmark skipped decoded pixels.");
-                    Check(streamedHash is null || streamedHash == actual.Hash, "CRC-64 changed between identical decode passes.");
-                    streamedHash = actual.Hash;
-                }
-                else
-                    legacyHash = (await RunVideoToolAsync("ffmpeg",
-                        ["-v", "error", "-nostdin", "-noautorotate", "-i", source, "-map", "0:v:0", "-an",
-                            "-vf", "null", "-pix_fmt", "bgra", "-fps_mode", "passthrough", "-f", "hash", "-hash", "sha256", "-"])).Trim();
-                if (run >= 0)
-                    (native ? streamed : legacy).Add(watch.Elapsed.TotalSeconds);
-            }
-        double before = legacy.Order().ElementAt(1), after = streamed.Order().ElementAt(1);
-        Console.WriteLine($"Complete verification of 30 4K frames (995,328,000 BGRA bytes), warm-up then three alternating runs:");
-        Console.WriteLine($"  FFmpeg hash muxer: {before:F3}s median [{string.Join(", ", legacy.Select(t => t.ToString("F3")))}]");
-        Console.WriteLine($"  Streamed .NET CRC-64: {after:F3}s median [{string.Join(", ", streamed.Select(t => t.ToString("F3")))}]");
-        Console.WriteLine($"  Speedup: {before / after:F2}x; reduction: {(1 - after / before):P1}; no sampling.");
-    }
+
 
     private static async Task RunExportBenchmark()
     {
@@ -1276,13 +1029,13 @@ internal static partial class Program
             int attempts = 0;
             string output = Path.Combine(directory, name);
             await VideoService.ExportAsync(video, output, new CorrectionSettings(),
-                options: new(false, false, VideoVerificationMode.Quick, VideoExportFormat.Lossless),
+                options: new(false, false, VideoExportFormat.Lossless),
                 statusProgress: new InlineExportProgress(status =>
                 {
                     if (status.Backend == "Detecting HW / SW...")
                         attempts++;
                 }));
-            return (await VideoService.HashDecodedVideoAsync(output, 0, default), attempts);
+            return (await HashDecodedVideoAsync(output, 0, default), attempts);
         }
         async Task<List<(byte[] Pixels, double Position)>> PlaybackAsync(VideoInfo video, bool hardware)
         {
@@ -1428,7 +1181,7 @@ internal static partial class Program
             try
             {
                 await ThrowsAsync<InvalidDataException>(() => VideoService.ExportAsync(broken, Path.Combine(directory, "broken.mp4"),
-                    new CorrectionSettings(), options: new(false, false, VideoVerificationMode.Quick, VideoExportFormat.Lossless),
+                    new CorrectionSettings(), options: new(false, false, VideoExportFormat.Lossless),
                     statusProgress: new InlineExportProgress(status =>
                     {
                         if (status.Backend == "Detecting HW / SW...")

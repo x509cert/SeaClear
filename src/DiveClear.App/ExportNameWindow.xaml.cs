@@ -14,7 +14,7 @@ public partial class ExportNameWindow : Window
     internal VideoExportOptionsControl? VideoOptions => VideoSettings.Visibility == Visibility.Visible ? VideoSettings : null;
 
     internal ExportNameWindow(string requestedPath, FrameworkElement? saveAnchor = null, VideoExportFormat? videoFormat = null,
-        VideoVerificationMode? verification = null, VideoExportResolution resolution = VideoExportResolution.Original,
+        VideoExportResolution resolution = VideoExportResolution.Original,
         VideoInfo? video = null, VideoFadeSettings? fade = null)
     {
         InitializeComponent();
@@ -23,8 +23,9 @@ public partial class ExportNameWindow : Window
         if (videoFormat.HasValue)
         {
             Width = 680;
-            VideoSettings.Configure(verification, videoFormat.Value, resolution, video, fade);
+            VideoSettings.Configure(videoFormat.Value, resolution, video, fade);
             VideoSettings.Visibility = Visibility.Visible;
+            BackgroundNote.Visibility = Visibility.Visible;
         }
         if (saveAnchor is not null)
             WindowStartupLocation = WindowStartupLocation.Manual;

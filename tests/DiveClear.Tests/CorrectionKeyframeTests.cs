@@ -250,12 +250,12 @@ internal static partial class Program
             var timeline = new CorrectionTimeline([new(0, first), new(1.8, last)]);
             var clip = info with { TrimStartSeconds = 0.4, TrimEndSeconds = 1.4 };
             byte[] original = await File.ReadAllBytesAsync(source);
-            foreach (var mode in new[] { VideoVerificationMode.Full, VideoVerificationMode.Quick })
+            foreach (bool hardware in new[] { false, true })
             {
-                string output = Path.Combine(TemporaryDirectory, $"keyframed-{mode}.mp4");
+                string output = Path.Combine(TemporaryDirectory, $"keyframed-{hardware}.mp4");
                 await VideoService.ExportAsync(clip, output, first, rotationDegrees: 90,
-                    options: new(true, false, mode, VideoExportFormat.Lossless) { Corrections = timeline });
-                string raw = Path.Combine(TemporaryDirectory, $"keyframed-{mode}.bgra");
+                    options: new(true, hardware, VideoExportFormat.Lossless) { Corrections = timeline });
+                string raw = Path.Combine(TemporaryDirectory, $"keyframed-{hardware}.bgra");
                 await RunVideoToolAsync("ffmpeg", ["-v", "error", "-i", output, "-map", "0:v:0", "-pix_fmt", "bgra", "-f", "rawvideo", raw]);
                 byte[] actual = await File.ReadAllBytesAsync(raw);
                 int frameBytes = frame.Pixels.Length;
@@ -264,7 +264,7 @@ internal static partial class Program
                 {
                     byte[] expected = ReadPixels(PhotoService.Correct(frame, timeline.Evaluate(0.4 + i / 10.0, first)).ToBitmap(90));
                     Check(actual.AsSpan(i * frameBytes, frameBytes).SequenceEqual(expected),
-                        $"Exported keyframe correction differed at source time {0.4 + i / 10.0} s ({mode}).");
+                        $"Exported keyframe correction differed at source time {0.4 + i / 10.0} s ({hardware}).");
                 }
             }
             byte[] after = await File.ReadAllBytesAsync(source);
@@ -285,7 +285,6 @@ internal static partial class Program
             editor.Exposure = 1;
             editor.SetCorrectionKeyframe();
             editor.ExportFormat = VideoExportFormat.Lossless;
-            editor.VerificationMode = VideoVerificationMode.Full;
             editor.UseHardwareEncoding = false;
             var saved = await editor.ExportVersionedAsync(Path.Combine(TemporaryDirectory, "keyframed-versioned.mp4"));
             Check(saved is not null && File.Exists(saved.Path) && editor.ExportDetails.Contains("Correction: SW (CPU)")
@@ -323,9 +322,14 @@ internal static partial class Program
             {
                 await ShowLinkedRgbWindowAsync(window);
                 var editor = window.Editor;
-                var button = (Button)window.FindName("AnalyzeClipButton");
                 var markers = (Canvas)window.FindName("VideoKeyframeMarkers");
-                void Click() => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                void Click()
+                {
+                    if (editor.IsAnalyzingClip)
+                        editor.CancelClipAnalysis();
+                    else
+                        _ = editor.AnalyzeClipAsync();
+                }
                 bool Escape()
                 {
                     var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape)
@@ -338,14 +342,14 @@ internal static partial class Program
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     while (editor.IsAnalyzingClip && clock.Elapsed < TimeSpan.FromSeconds(60))
                         await Task.Delay(20);
-                    Check(!editor.IsAnalyzingClip && !editor.IsBusy && (string)button.Content == "Analyze clip" && button.IsEnabled,
-                        "Clip analysis did not finish and restore its button.");
+                    Check(!editor.IsAnalyzingClip && !editor.IsBusy && editor.CanAnalyzeClip,
+                        "Clip analysis did not finish and restore editing.");
                     await WaitForPreview(editor);
                 }
                 await editor.LoadAsync(stepSource);
                 editor.PausePlayback();
                 await WaitForPreview(editor);
-                Check(button.IsEnabled && (string)button.Content == "Analyze clip", "Analyze clip was unavailable for a paused video.");
+                Check(editor.CanAnalyzeClip, "Clip analysis was unavailable for a paused video.");
                 editor.VideoPosition = 5;
                 await WaitForPreview(editor);
                 editor.Warmth = 20;
@@ -353,7 +357,7 @@ internal static partial class Program
                 var before = editor.CorrectionKeyframes.ToArray();
 
                 Click();
-                Check(editor.IsAnalyzingClip && editor.IsBusy && button.IsEnabled && (string)button.Content == "Cancel analysis"
+                Check(editor.IsAnalyzingClip && editor.IsBusy
                     && !editor.CanSetCorrectionKeyframe && editor.Status.StartsWith("Analyzing clip: "),
                     "Analysis did not offer cancellation or block other edits.");
                 Check(Escape(), "Esc did not cancel clip analysis.");

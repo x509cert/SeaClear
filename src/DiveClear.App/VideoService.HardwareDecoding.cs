@@ -15,7 +15,7 @@ public static partial class VideoService
         set => hardwareDecodingFailed = value;
     }
 
-    // Deliberately not an IOException, so encoder-retry and verification handlers do not intercept it.
+    // Deliberately not an IOException, so encoder-retry handlers do not intercept it.
     private sealed class HardwareDecodingException(string message) : Exception(message);
 
     // D3D11VA returns NV12 or P010 frames. Repacking them into the source's planar format is exact, so the rest

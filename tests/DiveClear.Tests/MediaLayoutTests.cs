@@ -411,13 +411,46 @@ internal static partial class Program
                     "Scrub instruction text still uses video preview space.");
                 ((Button)window.FindName("SetCorrectionKeyframe")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(editor.CorrectionKeyframes.Count > 0, "The moved keyframe button no longer sets a keyframe.");
+                var trimLeft = (Button)window.FindName("TrimVideoLeft");
+                var trimRight = (Button)window.FindName("TrimVideoRight");
+                var restoreTrim = (Button)window.FindName("RestoreVideoTrim");
+                Rect Bounds(FrameworkElement element) => element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
+                var timelineBounds = Bounds(timeline);
+                Check(trimLeft.IsVisible && trimRight.IsVisible && !restoreTrim.IsVisible
+                    && Bounds(trimLeft).Right <= timelineBounds.Left && Bounds(trimRight).Left >= timelineBounds.Right
+                    && !trimLeft.IsEnabled && trimRight.IsEnabled,
+                    "Trim buttons do not flank the timeline, or Trim left was enabled on the first frame.");
+                editor.VideoPosition = 0.8;
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                Check(trimLeft.IsEnabled, "Trim left stayed disabled after moving past the first frame.");
+                trimLeft.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForPreview(editor);
+                editor.VideoPosition = 1.4;
+                await WaitForPreview(editor);
+                var trimKey = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.OemCloseBrackets)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(trimKey);
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                Check(trimKey.Handled && Math.Abs(editor.VideoMinimum - 0.8) < 0.000001
+                    && Math.Abs(editor.VideoMaximum - 1.4) < 0.000001 && Math.Abs(editor.VideoTrimEnd - 1.6) < 0.000001,
+                    "Trim left/right did not keep the displayed frames as the first and last edited frames.");
+                Check(restoreTrim.IsVisible && restoreTrim.IsEnabled && !trimRight.IsEnabled,
+                    "Restore full video was hidden after trimming, or Trim right stayed enabled on the last frame.");
+                restoreTrim.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                Check(!editor.IsVideoTrimmed && !restoreTrim.IsVisible, "Restore full video did not undo the trims.");
                 window.Width = window.MinWidth;
                 window.Height = window.MinHeight;
                 window.UpdateLayout();
                 var preview = (Border)window.FindName("PreviewSurface");
                 double left = preview.TranslatePoint(new Point(), window).X, right = left + preview.ActualWidth;
                 foreach (var control in transport.Children.OfType<Button>().Cast<FrameworkElement>()
-                    .Concat(FindVisuals<Button>(keys)).Append((ComboBox)window.FindName("CorrectionKeyframeChoice")))
+                    .Concat(FindVisuals<Button>(keys)).Append((ComboBox)window.FindName("CorrectionKeyframeChoice"))
+                    .Append(trimLeft).Append(trimRight))
                 {
                     var bounds = control.TransformToAncestor(window).TransformBounds(new Rect(control.RenderSize));
                     Check(control.IsVisible && bounds.Left >= left && bounds.Right <= right && bounds.Bottom <= window.ActualHeight,
@@ -450,24 +483,25 @@ internal static partial class Program
                 var ribbon = (ListBox)window.FindName("MediaRibbon");
                 var preview = (Border)window.FindName("PreviewSurface");
                 var toggle = (Button)window.FindName("ToggleMediaRibbonButton");
-                var restore = (Button)window.FindName("RestoreMediaRibbonButton");
                 var floatingButton = (Button)window.FindName("FloatMediaRibbonButton");
                 var firstItem = editor.MediaItems[0];
                 double previewHeight = preview.ActualHeight;
                 void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var filesGroup = (Border)window.FindName("FilesGroup");
+                Check(filesGroup.IsVisible && toggle.IsDescendantOf(filesGroup) && floatingButton.IsDescendantOf(filesGroup)
+                    && Equals(toggle.Content, "Hide")
+                    && !FindVisuals<Button>(panel).Any(button => Equals(button.Content, "Hide")),
+                    "Float and Hide/Show are not combined in the header Files box, or the ribbon kept its own Hide.");
                 Click(toggle);
                 window.UpdateLayout();
-                Check(!host.IsVisible && !panel.IsVisible && toggle.IsVisible && Equals(toggle.Content, "+")
+                Check(!host.IsVisible && !panel.IsVisible && toggle.IsVisible && Equals(toggle.Content, "Show")
                     && preview.ActualHeight >= previewHeight + 120,
-                    "Hiding the complete ribbon did not free space or retain an accessible + control.");
-                Check(restore.IsVisible && Equals(restore.Content, "+ Show files")
-                    && restore.TranslatePoint(new Point(), window).X > window.ActualWidth / 2,
-                    "A hidden ribbon has no labeled bottom-right restore control.");
+                    "Hiding the complete ribbon did not free space or retain an accessible Show control.");
                 await editor.MoveMediaAsync(1);
                 Check(!host.IsVisible && editor.FileName == "b.png", "Hidden-ribbon navigation reopened it or selected the wrong file.");
-                Click(restore);
+                Click(toggle);
                 window.UpdateLayout();
-                Check(ribbon.IsVisible && !restore.IsVisible && ribbon.SelectedIndex == 1 && ReferenceEquals(ribbon.Items[0], firstItem),
+                Check(ribbon.IsVisible && Equals(toggle.Content, "Hide") && ribbon.SelectedIndex == 1 && ReferenceEquals(ribbon.Items[0], firstItem),
                     "Restoring the ribbon lost its current selection or cached items.");
                 Click(floatingButton);
                 var floating = window.FloatingMediaRibbonWindow!;
@@ -488,10 +522,10 @@ internal static partial class Program
                 HoverPhotoTile((ListBoxItem)ribbon.ItemContainerGenerator.ContainerFromItem(firstItem));
                 await WaitForPhotoHover(window, "a.png");
                 Click(toggle);
-                Check(!floating.IsVisible && restore.IsVisible && Equals(toggle.Content, "+"), "Floating hide did not update the main restore controls.");
+                Check(!floating.IsVisible && Equals(toggle.Content, "Show"), "Floating hide did not update the header Show control.");
                 CheckPhotoHoverHidden(window);
-                Click(restore);
-                Check(floating.IsVisible && !restore.IsVisible && ReferenceEquals(window.FloatingMediaRibbonWindow, floating),
+                Click(toggle);
+                Check(floating.IsVisible && Equals(toggle.Content, "Hide") && ReferenceEquals(window.FloatingMediaRibbonWindow, floating),
                     "Restoring the floating ribbon created a replacement or failed to show it.");
                 Click((Button)window.FindName("DockMediaRibbonButton"));
                 window.UpdateLayout();
@@ -501,7 +535,7 @@ internal static partial class Program
                 Click(floatingButton);
                 floating = window.FloatingMediaRibbonWindow!;
                 await editor.LoadAsync(photo);
-                Check(window.FloatingMediaRibbonWindow is null && !floating.IsVisible && !panel.IsVisible && !restore.IsVisible,
+                Check(window.FloatingMediaRibbonWindow is null && !floating.IsVisible && !panel.IsVisible && !filesGroup.IsVisible,
                     "Opening a standalone file left an empty floating ribbon behind.");
                 await editor.OpenFolderAsync(folder);
                 await editor.ThumbnailsLoaded;
