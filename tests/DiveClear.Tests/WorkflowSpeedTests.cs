@@ -420,7 +420,13 @@ internal static partial class Program
                     && cancelAll.IsVisible && Equals(cancelAll.Content, "Cancel all"),
                     "Export queue did not list the queued export.");
                 ((Button)window.FindName("ExportQueueButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(ReferenceEquals(window.ExportQueueWindow, queue), "Export queue opened a second window.");
+                Check(!queue.IsVisible && window.ExportQueueWindow is null && window.IsVisible,
+                    "Clicking Export queue while the queue was open did not close it.");
+                ((Button)window.FindName("ExportQueueButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                queue = window.ExportQueueWindow!;
+                queueRows = (StackPanel)queue.FindName("JobPanel");
+                cancelAll = (Button)queue.FindName("ExitButton");
+                Check(queue.IsVisible && queueRows.Children.Count == 1, "Export queue did not reopen after being closed.");
                 ((Button)window.FindName("CancelBackgroundExportsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 gate.SetResult();
                 editor.BackgroundExportGate = null;

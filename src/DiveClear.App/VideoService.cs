@@ -84,6 +84,25 @@ public static partial class VideoService
     public static Task<VideoInfo> ProbeAsync(string path, CancellationToken token = default)
         => ProbeCoreAsync(path, token, background: false);
 
+    /// <summary>ffprobe's JSON description of every container, stream, and chapter field and tag.</summary>
+    internal static async Task<string> ReadAllMetadataJsonAsync(string path, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        using var process = Start("ffprobe",
+            ["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", "-i", Path.GetFullPath(path)], background: true);
+        using var cancellation = token.Register(() => Stop(process));
+        var errors = ReadToEndOffPoolAsync(process.StandardError);
+        var output = ReadToEndOffPoolAsync(process.StandardOutput);
+        try
+        {
+            string json = await output;
+            await process.WaitForExitAsync(token);
+            CheckExit(process, await errors, token);
+            return json;
+        }
+        finally { await StopAsync(process); }
+    }
+
     private static async Task<VideoInfo> ProbeCoreAsync(string path, CancellationToken token, bool background)
     {
         token.ThrowIfCancellationRequested();
@@ -156,16 +175,44 @@ public static partial class VideoService
         CancellationToken token = default)
         => ReadFrameCoreAsync(video, seconds, preview, null, token);
 
-    internal static async Task<PhotoFrame> ReadThumbnailAsync(string path, CancellationToken token = default)
+    internal static async Task<PhotoFrame> ReadThumbnailAsync(string path, CancellationToken token = default, int maximumEdge = 160)
     {
         var video = await ProbeCoreAsync(path, token, background: true).ConfigureAwait(false);
-        return await ReadThumbnailAsync(video, 0, token).ConfigureAwait(false);
+        var first = await ReadThumbnailAsync(video, 0, token, maximumEdge).ConfigureAwait(false);
+        if (!IsNearlyBlack(first))
+            return first;
+        // Exports fade in from black by default (1 s, at most 10 s), so look past the fade for the opening scene.
+        foreach (double seconds in new[] { 1.5, 3, 6, 10.5, video.DurationSeconds / 2 })
+        {
+            if (seconds >= video.LastFrameSeconds)
+                continue;
+            var frame = await ReadThumbnailAsync(video, seconds, token, maximumEdge).ConfigureAwait(false);
+            if (!IsNearlyBlack(frame))
+                return frame;
+        }
+        return first;
     }
 
-    /// <summary>Reads one frame at most 160 pixels on its long edge, using a single decoder thread.</summary>
-    internal static Task<PhotoFrame> ReadThumbnailAsync(VideoInfo video, double seconds, CancellationToken token = default)
+    internal static bool IsNearlyBlack(PhotoFrame frame)
     {
-        double scale = Math.Min(1, 160.0 / Math.Max(video.Width, video.Height));
+        long total = 0;
+        int count = 0;
+        byte[] pixels = frame.Pixels;
+        for (int i = 0; i + 3 < pixels.Length; i += 4)
+        {
+            if (pixels[i + 3] == 0)
+                continue;
+            total += Math.Max(pixels[i], Math.Max(pixels[i + 1], pixels[i + 2]));
+            count++;
+        }
+        return count == 0 || total < count * 12L;
+    }
+
+    /// <summary>Reads one frame at most <paramref name="maximumEdge"/> pixels on its long edge, using a single decoder thread.</summary>
+    internal static Task<PhotoFrame> ReadThumbnailAsync(VideoInfo video, double seconds, CancellationToken token = default,
+        int maximumEdge = 160)
+    {
+        double scale = Math.Min(1, (double)maximumEdge / Math.Max(video.Width, video.Height));
         video = video with
         {
             Width = Math.Max(1, (int)(video.Width * scale)),

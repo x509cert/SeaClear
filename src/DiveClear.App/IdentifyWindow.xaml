@@ -1,0 +1,86 @@
+<Window x:Class="DiveClear.App.IdentifyWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SeaClear | Identify" Icon="Assets/SeaClear.ico" Width="980" Height="820" MinWidth="640" MinHeight="480"
+        MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width}"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#14232D" Foreground="#E8F0F5" FontFamily="Segoe UI" FontSize="13"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,12">
+            <TextBlock x:Name="IdentifyTitle" Text="Identify fish" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="StillDescription" Foreground="#B8CAD5" Margin="0,6,0,0" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="IdentifyStillDescription"/>
+            <TextBlock x:Name="CopyStatus" Foreground="#9EB2BE" Margin="0,6,0,0" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="IdentifyCopyStatus"/>
+        </StackPanel>
+        <Border Grid.Row="1" Background="#102029" BorderBrush="#293C48" BorderThickness="1" CornerRadius="4" Padding="12,10" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Label x:Name="LocationLabel" Content="_Where was this taken?" Target="{Binding ElementName=LocationText}"
+                       Foreground="#E8F0F5" Padding="0" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <TextBox x:Name="LocationText" Grid.Column="1" Padding="6,4" Background="#14212A" Foreground="#E8F0F4"
+                         BorderBrush="#3A5566" CaretBrush="#E8F0F4" VerticalContentAlignment="Center"
+                         AutomationProperties.LabeledBy="{Binding ElementName=LocationLabel}"
+                         AutomationProperties.Name="Dive location" AutomationProperties.AutomationId="IdentifyLocation"/>
+                <Button x:Name="BuildButton" Grid.Column="2" Content="Build prompt" IsDefault="True" Click="Build_Click" Margin="10,0,0,0" Padding="14,5"
+                        ToolTip="Fill FishIdPrompt.md with this location and the still, then copy it to the clipboard (Enter)"
+                        AutomationProperties.AutomationId="IdentifyBuild"/>
+                <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Foreground="#9EB2BE" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"
+                           Text="Dive site, region, or country, e.g. &quot;Blue Corner, Palau&quot; or &quot;Red Sea, Egypt&quot;. Leave blank if you'd rather not say; the location narrows the likely species a lot. SeaClear never reads GPS tags for this."/>
+            </Grid>
+        </Border>
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="200"/>
+                <ColumnDefinition Width="3*" MinWidth="260"/>
+            </Grid.ColumnDefinitions>
+            <Border Background="#0C171F" BorderBrush="#293C48" BorderThickness="1" Margin="0,0,12,0">
+                <Image x:Name="StillPreview" Stretch="Uniform" VerticalAlignment="Top" Margin="6" RenderOptions.BitmapScalingMode="HighQuality"
+                       AutomationProperties.Name="Image to identify" AutomationProperties.AutomationId="IdentifyStill"/>
+            </Border>
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <StackPanel Margin="0,0,0,6">
+                    <TextBlock x:Name="PromptTextLabel" Text="Fish ID prompt" FontSize="14" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="PromptAdvice" Margin="0,4,0,0" TextWrapping="Wrap"
+                               Text="Paste into Claude (Opus or Sonnet), ChatGPT, Copilot, or xAI Grok. If the image doesn't appear, click Copy text and paste, then click Copy image and paste again. Edit FishIdPrompt.md beside SeaClear.exe to change the wording."
+                               AutomationProperties.AutomationId="IdentifyAdvice"/>
+                </StackPanel>
+                <TextBox x:Name="PromptText" Grid.Row="1" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
+                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Background="#14212A" Foreground="#E8F0F4"
+                         BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.LabeledBy="{Binding ElementName=PromptTextLabel}"
+                         AutomationProperties.Name="Fish ID prompt text" AutomationProperties.AutomationId="IdentifyPromptText"/>
+            </Grid>
+        </Grid>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="CopyAllButton" Content="Copy all" Click="CopyAll_Click" Margin="0,0,8,0" IsEnabled="False"
+                    ToolTip="Copy the text, the formatted prompt with the image, and the image"
+                    AutomationProperties.AutomationId="IdentifyCopyAll"/>
+            <Button x:Name="CopyTextButton" Content="Copy text" Click="CopyText_Click" Margin="0,0,8,0" IsEnabled="False"
+                    ToolTip="Copy only the prompt text (Markdown)" AutomationProperties.AutomationId="IdentifyCopyText"/>
+            <Button x:Name="CopyImageButton" Content="Copy image" Click="CopyImage_Click" Margin="0,0,8,0" IsEnabled="False"
+                    ToolTip="Copy only the edited image" AutomationProperties.AutomationId="IdentifyCopyImage"/>
+            <Button Content="Close" Click="Close_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

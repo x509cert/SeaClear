@@ -189,8 +189,9 @@ public sealed partial class EditorViewModel
                     ReportBackground($"Saved {Path.GetFileName(saved)} in the background, but {name} could not be moved to Original: {ex.Message}");
                     continue;
                 }
+                bool starred = StarStore.Transfer(job.Source, saved);
                 ActivityLog.Record(FileActivityKind.ArchivedOriginal, moved, job.Source, job.OriginalThumbnail);
-                PushReviewUndo(new(ReviewAction.KeepCorrected, job.Source, moved, saved, null));
+                PushReviewUndo(new(ReviewAction.KeepCorrected, job.Source, moved, saved, null, starred));
                 BackgroundExportStatus = $"Background: {SavedFileStatus(saved)} Original moved to Original.";
             }
             catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))

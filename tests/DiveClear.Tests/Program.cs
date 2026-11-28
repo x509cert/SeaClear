@@ -110,6 +110,16 @@ internal static partial class Program
                     await RunWorkflowSpeedTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--starred-only"))
+                {
+                    await RunStarredTests();
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--identify-only"))
+                {
+                    await RunIdentifyTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--fullscreen-photos-only"))
                 {
                     await RunFullscreenPhotoTests();
@@ -241,6 +251,8 @@ internal static partial class Program
                 await RunFolderPlaybackTests();
                 await RunReviewTests();
                 await RunWorkflowSpeedTests();
+                await RunStarredTests();
+                await RunIdentifyTests();
             }
             catch (Exception ex)
             {
@@ -2222,8 +2234,8 @@ internal static partial class Program
                 var group = (Border)window.FindName("AdjustmentsGroup");
                 Check(toggle.IsVisible && Equals(toggle.Content, "Show") && toggle.IsDescendantOf(group)
                     && group.IsVisible && group.IsDescendantOf((Border)((Grid)window.Content).Children[0])
-                    && FindVisuals<Button>(group).Select(button => button.Content).SequenceEqual(new object[] { "Reset", "Float", "Show" }),
-                    "The header Adjustments box did not hold Reset, Float, and Show while the pane was hidden.");
+                    && FindVisuals<Button>(group).Select(button => button.Content).SequenceEqual(new object[] { "Reset", "Float", "Show", "AI prompt" }),
+                    "The header Adjustments box did not hold Reset, Float, Show, and AI prompt while the pane was hidden.");
                 var filesGroup = (Border)window.FindName("FilesGroup");
                 Check(!filesGroup.IsVisible || filesGroup.TranslatePoint(new Point(), window).X < group.TranslatePoint(new Point(), window).X,
                     "The Adjustments box is not beside the Files box.");

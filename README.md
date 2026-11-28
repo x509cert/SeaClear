@@ -24,10 +24,11 @@ To get through a large folder faster:
 
 - **Copy** (**Ctrl+Shift+C**) and **Paste** (**Ctrl+Shift+V**), above Adjustments, apply one item's correction to another. Tick **Use for next items** to open each following item with the current correction instead of Auto RGB.
 - SeaClear prepares the next item in the ribbon while you review the current one, so it usually opens at once.
-- Saving a video with **Archive and move on** encodes it in the background. The next item opens immediately, and the status bar shows progress with a **Cancel background** button. **Export queue** in the status bar lists each pending job with its opening frame, file name, duration, and progress. Closing SeaClear while exports are pending shows the same list and asks before canceling them.
+- Saving a video with **Archive and move on** encodes it in the background. The next item opens immediately, and the status bar shows progress with a **Cancel background** button. **Export queue** in the status bar opens or closes a list of each pending job with its opening frame, file name, duration, and progress. Closing SeaClear while exports are pending shows the same list and asks before canceling them.
 - Photos taken up to 5 seconds apart form a **burst**. Burst thumbnails share an amber or purple border and a **BURST i/n** badge. **View burst** shows the whole burst side by side with the current correction and can save them all in one step.
+- Press **S**, or click the star above the preview, to star the best shots as you go. Starred thumbnails show a gold ★. **★ View Starred** in the header (**Ctrl+Shift+F**) lists every starred photo and video in the folder and its subfolders, so you can come back to them after a dive. A star follows the file when you save or keep it. Stars are stored in a small hidden file in each folder, and your photos and videos are never changed.
 
-## Top 18 features
+## Top 20 features
 
 - **One folder, photos and videos together.** Browse a dive's supported images and clips in a thumbnail ribbon, with keyboard navigation and drag-and-drop opening. Hover over another item of the same type (a photo while editing a photo, or a video while editing a video) for a larger preview without disturbing your current edit. This is great for seeing which image is the best out of, say, 4 similar shots of the same shark!
 
@@ -65,7 +66,11 @@ To get through a large folder faster:
 
 - **Restoration outlook before you spend time editing.** See an estimated restoration likelihood and the channel findings behind it, colored green for 75-100%, yellow for 34-74%, and red for 33% or less. This is a statistical guide, not a guarantee or a judgment of focus, composition, or subject quality.
 
-- **AI-ready advice with your actual settings.** Generate a prompt containing the original preview, RGB parade, measured statistics, and SeaClear controls, then copy it into your chosen image-capable AI tool. The instructions live in an editable `LlmPrompt.md` beside the application, so you can customize them without rebuilding.
+- **AI-ready advice with your actual settings.** Generate a prompt containing the original preview, RGB parade, measured statistics, and SeaClear controls, then copy it into your chosen image-capable AI tool. **AI prompt** is in the header's Adjustments box. The instructions live in an editable `LlmPrompt.md` beside the application, so you can customize them without rebuilding.
+
+- **What fish is that?** **Identify?** in the Files box (**Ctrl+Shift+I**) asks where you took the shot, then copies a fish-identification prompt with the corrected photo or the video frame on screen, ready to paste into an AI chat. Its wording is in an editable `FishIdPrompt.md` beside the application.
+
+- **All the metadata in one place.** The page icon above the preview (**Ctrl+Shift+M**) lists every EXIF, GPS, XMP, and IPTC field of a photo, or every container, stream, and tag of a video, with a filter and copy.
 
 ## Get started
 

@@ -66,6 +66,12 @@ public partial class FullscreenWindow : Window
                 editor.TogglePlayback();
             e.Handled = true;
         }
+        else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (!e.IsRepeat)
+                editor.ToggleStar();
+            e.Handled = true;
+        }
         else if (!editor.IsVideo && Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Left or Key.Right or Key.Delete)
         {
             e.Handled = true;

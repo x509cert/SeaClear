@@ -121,7 +121,7 @@
             <Setter Property="BorderBrush" Value="#2F4654"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="10,5,5,5"/>
+            <Setter Property="Padding" Value="8,5,4,5"/>
             <Setter Property="Margin" Value="0,0,10,0"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
@@ -161,29 +161,42 @@
                             AutomationProperties.AutomationId="FilesGroup">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="Files" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Button x:Name="FloatMediaRibbonButton" Content="Float" Click="FloatMediaRibbon_Click" Padding="8,5" FontSize="11"
-                                    ToolTip="Move the file ribbon into a separate window" AutomationProperties.AutomationId="FloatMediaRibbon"/>
-                            <Button x:Name="ToggleMediaRibbonButton" Content="Hide" Click="ToggleMediaRibbon_Click" Padding="8,5" FontSize="11"
+                            <Button x:Name="IdentifyButton" Content="Identify?" Click="Identify_Click" Padding="7,5" FontSize="11"
+                                    IsEnabled="{Binding CanIdentify}"
+                                    ToolTip="Build a prompt that asks AI to identify the fish in this photo or the video frame on screen; asks where you took it (Ctrl+Shift+I)"
+                                    AutomationProperties.Name="Identify fish" AutomationProperties.AutomationId="Identify"/>
+                            <Button x:Name="FloatMediaRibbonButton" Content="Float" Click="FloatMediaRibbon_Click" Padding="7,5" FontSize="11"
+                                    Margin="4,0,0,0" ToolTip="Move the file ribbon into a separate window" AutomationProperties.AutomationId="FloatMediaRibbon"/>
+                            <Button x:Name="ToggleMediaRibbonButton" Content="Hide" Click="ToggleMediaRibbon_Click" Padding="7,5" FontSize="11"
                                     Margin="4,0,0,0" ToolTip="Hide the file ribbon" AutomationProperties.Name="Hide file ribbon"
                                     AutomationProperties.AutomationId="ToggleMediaRibbon"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="AdjustmentsGroup" Style="{StaticResource HeaderGroup}" Margin="0,0,16,0"
+                    <Border x:Name="AdjustmentsGroup"                     Style="{StaticResource HeaderGroup}" Margin="0,0,10,0"
                             AutomationProperties.AutomationId="AdjustmentsGroup">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="Adjustments" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Button Content="Reset" Padding="8,5" FontSize="11" Click="Reset_Click" IsEnabled="{Binding CanEdit}"
+                            <Button Content="Reset" Padding="7,5" FontSize="11" Click="Reset_Click" IsEnabled="{Binding CanEdit}"
                                     ToolTip="Reset to neutral and restore rotation/full video range. Ctrl+Z instead restores the correction applied when the asset loaded."
                                     AutomationProperties.AutomationId="ResetCorrection"/>
-                            <Button x:Name="FloatAdjustmentsButton" Content="Float" Padding="8,5" FontSize="11" Margin="4,0,0,0"
+                            <Button x:Name="FloatAdjustmentsButton" Content="Float" Padding="7,5" FontSize="11" Margin="4,0,0,0"
                                     Click="FloatAdjustments_Click" ToolTip="Move adjustments into a separate window"
                                     AutomationProperties.AutomationId="FloatAdjustments"/>
-                            <Button x:Name="ToggleAdjustmentsButton" Content="Hide" Padding="8,5" FontSize="11" Margin="4,0,0,0"
+                            <Button x:Name="ToggleAdjustmentsButton" Content="Hide" Padding="7,5" FontSize="11" Margin="4,0,0,0"
                                     Click="ToggleAdjustments_Click" ToolTip="Hide the Adjustments pane"
                                     AutomationProperties.Name="Hide adjustments" AutomationProperties.AutomationId="ToggleAdjustments"/>
+                            <Button x:Name="LlmPromptButton" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
+                                    IsEnabled="{Binding CanToggleLlmPrompt}" Padding="7,5" FontSize="11" Margin="4,0,0,0"
+                                    ToolTip="Copy a color-correction prompt for AI: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
+                                    AutomationProperties.Name="AI prompt" AutomationProperties.AutomationId="LlmPrompt"/>
                         </StackPanel>
                     </Border>
-                    <Button x:Name="FileActivityButton" Click="FileActivity_Click" MinWidth="96" Margin="0,0,8,0"
+                    <Button x:Name="StarredButton" Click="Starred_Click" Margin="0,0,8,0" Padding="8,7"
+                        ToolTip="View starred photos and videos in this folder and its subfolders (Ctrl+Shift+F). Press S to star the open item."
+                        AutomationProperties.Name="View starred" AutomationProperties.AutomationId="ViewStarred">
+                        <TextBlock><Run Text="&#x2605;" Foreground="#F2B544"/> View Starred</TextBlock>
+                    </Button>
+                    <Button x:Name="FileActivityButton" Click="FileActivity_Click" MinWidth="86" Margin="0,0,8,0"
                         ToolTip="Files saved, moved, or recycled this session: view, reload, or recycle them (Ctrl+Shift+A)"
                         AutomationProperties.Name="File activity" AutomationProperties.AutomationId="FileActivity">
                         <StackPanel Orientation="Horizontal">
@@ -204,11 +217,7 @@
                             </Border>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="LlmPromptButton" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
-                        IsEnabled="{Binding CanToggleLlmPrompt}" MinWidth="96" Margin="0,0,8,0"
-                        ToolTip="Copy a color-correction prompt for AI: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
-                        AutomationProperties.Name="AI prompt" AutomationProperties.AutomationId="LlmPrompt"/>
-                    <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}"
+                    <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}" Padding="12,10"
                         ToolTip="Open a folder of photos and videos (Ctrl+Shift+O)"
                         AutomationProperties.Name="Open folder" AutomationProperties.AutomationId="OpenFolder"/>
                     <Button x:Name="AboutButton" Click="About_Click" Padding="10" Margin="8,0,0,0"
@@ -238,6 +247,31 @@
                 </Grid.RowDefinitions>
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                        <Button x:Name="StarButton" Click="Star_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding CanStar}"
+                                ToolTip="{Binding StarToolTip}" AutomationProperties.Name="Star"
+                                AutomationProperties.AutomationId="Star">
+                            <Path Width="20" Height="20" StrokeThickness="1.6" StrokeLineJoin="Round"
+                                  Data="M 10,1.5 L 12.6,7 18.5,7.6 14,11.6 15.3,17.6 10,14.5 4.7,17.6 6,11.6 1.5,7.6 7.4,7 Z">
+                                <Path.Style>
+                                    <Style TargetType="Path">
+                                        <Setter Property="Stroke" Value="#E8F0F4"/>
+                                        <Setter Property="Fill" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsStarred}" Value="True">
+                                                <Setter Property="Stroke" Value="#F2B544"/>
+                                                <Setter Property="Fill" Value="#F2B544"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Path.Style>
+                            </Path>
+                        </Button>
+                        <Button x:Name="MetadataButton" Click="Metadata_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding HasImage}"
+                                ToolTip="Show all metadata of this photo or video: EXIF, GPS, XMP, streams, and tags (Ctrl+Shift+M)"
+                                AutomationProperties.Name="Show metadata" AutomationProperties.AutomationId="ShowMetadata">
+                            <Path Width="20" Height="20" Stroke="#E8F0F4" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Data="M 4,1.5 L 12.5,1.5 16.5,5.5 16.5,18.5 4,18.5 Z M 12.5,1.5 L 12.5,5.5 16.5,5.5 M 7,9 L 13.5,9 M 7,12 L 13.5,12 M 7,15 L 11,15"/>
+                        </Button>
                         <Button Click="RotateLeft_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding CanEdit}"
                                 ToolTip="Rotate 90 degrees left" AutomationProperties.Name="Rotate left"
                                 AutomationProperties.AutomationId="RotateLeft">
@@ -1134,6 +1168,11 @@
                                             </Border.Style>
                                             <TextBlock Text="{Binding BurstLabel}" FontSize="9" FontWeight="SemiBold" Foreground="#101E27"/>
                                         </Border>
+                                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Padding="3,0" CornerRadius="2"
+                                                Background="#DD14212A" ToolTip="Starred"
+                                                Visibility="{Binding IsStarred, Converter={StaticResource BoolVisibility}}">
+                                            <TextBlock Text="&#x2605;" FontSize="12" Foreground="#F2B544"/>
+                                        </Border>
                                     </Grid>
                                     <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,4,0,0"/>
                                 </StackPanel>
@@ -1172,7 +1211,7 @@
                         AutomationProperties.AutomationId="CancelBackgroundExports"/>
                 <Button x:Name="ExportQueueButton" Grid.Column="5" Click="ExportQueue_Click" VerticalAlignment="Center"
                         Padding="8,3" FontSize="11" Margin="8,0,0,0"
-                        ToolTip="See the background video export queue: each job's opening frame, file name, duration, and progress"
+                        ToolTip="Show or hide the background video export queue: each job's opening frame, file name, duration, and progress"
                         AutomationProperties.Name="Export queue" AutomationProperties.AutomationId="ExportQueue">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="Export queue" VerticalAlignment="Center"/>

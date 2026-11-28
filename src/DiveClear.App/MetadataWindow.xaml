@@ -1,0 +1,109 @@
+<Window x:Class="DiveClear.App.MetadataWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SeaClear | Metadata" Icon="Assets/SeaClear.ico" Width="860" Height="760" MinWidth="520" MinHeight="400"
+        MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width}"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#14232D" Foreground="#E8F0F5" FontFamily="Segoe UI" FontSize="13"
+        PreviewKeyDown="Window_PreviewKeyDown" Closed="Window_Closed">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,12">
+            <TextBlock x:Name="MetadataTitle" Text="Metadata" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="MetadataStatus" Foreground="#9EB2BE" Margin="0,6,0,0" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="MetadataStatus"/>
+        </StackPanel>
+        <DockPanel Grid.Row="1" Margin="0,0,0,10">
+            <Label x:Name="FilterLabel" Content="_Filter" Target="{Binding ElementName=FilterText}" Foreground="#E8F0F5"
+                   Padding="0" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <TextBox x:Name="FilterText" Padding="6,4" Background="#14212A" Foreground="#E8F0F4" BorderBrush="#3A5566" CaretBrush="#E8F0F4"
+                     TextChanged="FilterText_TextChanged" ToolTip="Show only fields whose section, name, or value contains this text"
+                     AutomationProperties.LabeledBy="{Binding ElementName=FilterLabel}" AutomationProperties.AutomationId="MetadataFilter"/>
+        </DockPanel>
+        <DataGrid x:Name="Entries" Grid.Row="2" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column"
+                  SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="ExcludeHeader"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False"
+                  GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#22343F"
+                  Background="#0C171F" RowBackground="#0C171F" AlternatingRowBackground="#10202A" Foreground="#E8F0F4"
+                  BorderBrush="#293C48" BorderThickness="1" RowHeaderWidth="0"
+                  VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.ScrollUnit="Pixel"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                  AutomationProperties.Name="Metadata fields" AutomationProperties.AutomationId="MetadataEntries">
+            <DataGrid.Resources>
+                <Style TargetType="DataGridColumnHeader">
+                    <Setter Property="Background" Value="#1B2F3B"/>
+                    <Setter Property="Foreground" Value="#B8CAD5"/>
+                    <Setter Property="Padding" Value="8,5"/>
+                    <Setter Property="BorderBrush" Value="#293C48"/>
+                    <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                </Style>
+                <Style TargetType="DataGridCell">
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Setter Property="Padding" Value="8,3"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="DataGridCell">
+                                <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter/>
+                                </Border>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                    <Style.Triggers>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Background" Value="#2A5A78"/>
+                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.Resources>
+            <DataGrid.GroupStyle>
+                <GroupStyle>
+                    <GroupStyle.HeaderTemplate>
+                        <DataTemplate>
+                            <Border Background="#1B2F3B" BorderBrush="#293C48" BorderThickness="0,1,0,1" Padding="8,5">
+                                <TextBlock FontWeight="SemiBold" Foreground="#7FD4FF">
+                                    <Run Text="{Binding Name, Mode=OneWay}"/>
+                                    <Run Text="{Binding ItemCount, Mode=OneWay, StringFormat=' ({0})'}" Foreground="#9EB2BE" FontWeight="Normal"/>
+                                </TextBlock>
+                            </Border>
+                        </DataTemplate>
+                    </GroupStyle.HeaderTemplate>
+                </GroupStyle>
+            </DataGrid.GroupStyle>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*" MinWidth="120">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="TextWrapping" Value="Wrap"/>
+                            <Setter Property="Foreground" Value="#B8CAD5"/>
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="3*" MinWidth="160">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="TextWrapping" Value="Wrap"/>
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock DockPanel.Dock="Left" Foreground="#9EB2BE" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="420"
+                       Text="Select rows and press Ctrl+C to copy them. Follows the selected photo or video while open."/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="CopyAllButton" Content="Copy all" Click="CopyAll_Click" Margin="0,0,8,0" IsEnabled="False"
+                        ToolTip="Copy every shown field as tab-separated text (section, name, value)"
+                        AutomationProperties.AutomationId="MetadataCopyAll"/>
+                <Button Content="Close" Click="Close_Click"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

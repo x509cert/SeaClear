@@ -23,34 +23,42 @@
                 <RotateTransform Angle="{Binding RotationDegrees}"/>
             </Image.LayoutTransform>
         </Image>
-        <Border x:Name="FullscreenViewBadge" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="20"
-                Background="#B314212A" CornerRadius="6" Padding="12,6" BorderThickness="1" IsHitTestVisible="False"
-                AutomationProperties.AutomationId="FullscreenViewBadge">
-            <Border.Style>
-                <Style TargetType="Border">
-                    <Setter Property="BorderBrush" Value="#4DDCC3"/>
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding ShowOriginal, ElementName=FullscreenRoot}" Value="True">
-                            <Setter Property="BorderBrush" Value="#F6C761"/>
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Border.Style>
-            <TextBlock x:Name="FullscreenViewLabel" FontSize="16" FontWeight="SemiBold">
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                        <Setter Property="Text" Value="Edited"/>
-                        <Setter Property="Foreground" Value="#4DDCC3"/>
+        <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="20" Orientation="Horizontal">
+            <Border x:Name="FullscreenViewBadge" HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Background="#B314212A" CornerRadius="6" Padding="12,6" BorderThickness="1" IsHitTestVisible="False"
+                    AutomationProperties.AutomationId="FullscreenViewBadge">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="#4DDCC3"/>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding ShowOriginal, ElementName=FullscreenRoot}" Value="True">
-                                <Setter Property="Text" Value="Original"/>
-                                <Setter Property="Foreground" Value="#F6C761"/>
+                                <Setter Property="BorderBrush" Value="#F6C761"/>
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
-                </TextBlock.Style>
-            </TextBlock>
-        </Border>
+                </Border.Style>
+                <TextBlock x:Name="FullscreenViewLabel" FontSize="16" FontWeight="SemiBold">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="Edited"/>
+                            <Setter Property="Foreground" Value="#4DDCC3"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowOriginal, ElementName=FullscreenRoot}" Value="True">
+                                    <Setter Property="Text" Value="Original"/>
+                                    <Setter Property="Foreground" Value="#F6C761"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Border>
+            <Border x:Name="FullscreenStarBadge" VerticalAlignment="Stretch" Margin="8,0,0,0" Background="#B314212A" CornerRadius="6"
+                    Padding="10,6" BorderThickness="1" BorderBrush="#F2B544" IsHitTestVisible="False"
+                    Visibility="{Binding IsStarred, Converter={StaticResource BoolVisibility}}"
+                    AutomationProperties.AutomationId="FullscreenStarBadge">
+                <TextBlock Text="&#x2605; Starred" FontSize="16" FontWeight="SemiBold" Foreground="#F2B544" VerticalAlignment="Center"/>
+            </Border>
+        </StackPanel>
         <Grid VerticalAlignment="Bottom" Margin="20">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -112,7 +120,7 @@
                         </StackPanel>
                     </Button>
                     <TextBlock x:Name="FullscreenPhotoHints" Foreground="#E8F0F4" VerticalAlignment="Center"
-                               Text="Left / Right: browse | Delete: Recycle Bin">
+                               Text="Left / Right: browse | Delete: Recycle Bin | S: star">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed"/>

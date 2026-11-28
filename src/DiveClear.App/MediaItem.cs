@@ -33,7 +33,17 @@ public sealed class MediaItem(string path) : INotifyPropertyChanged
     /// <summary>Neighboring bursts alternate colors so adjacent groups stay distinct.</summary>
     public bool IsAlternateBurst => IsBurst && burstGroup % 2 == 1;
     internal int BurstGroup => burstGroup;
+    public bool IsStarred { get; private set; } = StarStore.IsStarred(path);
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void RefreshStar()
+    {
+        bool starred = StarStore.IsStarred(Path);
+        if (IsStarred == starred)
+            return;
+        IsStarred = starred;
+        PropertyChanged?.Invoke(this, new(nameof(IsStarred)));
+    }
 
     internal void SetBurst(int group, int index, int count)
     {

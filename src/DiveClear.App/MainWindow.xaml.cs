@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private BurstWindow? burstWindow;
     private BackgroundExportsWindow? exportQueueWindow;
     internal BackgroundExportsWindow? ExportQueueWindow => exportQueueWindow;
+    internal StarredWindow? StarredWindow { get; private set; }
     internal BurstWindow? OpenBurstWindow => burstWindow;
     private bool scrubbing;
     private double scrubStartX;
@@ -240,11 +241,35 @@ public partial class MainWindow : Window
             exportQueueWindow.Closed += (_, _) => exportQueueWindow = null;
             exportQueueWindow.Show();
         }
+        else if (exportQueueWindow.WindowState == WindowState.Minimized)
+        {
+            exportQueueWindow.WindowState = WindowState.Normal;
+            exportQueueWindow.Activate();
+        }
         else
         {
-            if (exportQueueWindow.WindowState == WindowState.Minimized)
-                exportQueueWindow.WindowState = WindowState.Normal;
-            exportQueueWindow.Activate();
+            exportQueueWindow.Close();
+        }
+    }
+
+    private void Star_Click(object sender, RoutedEventArgs e) => Editor.ToggleStar();
+
+    private void Starred_Click(object sender, RoutedEventArgs e) => ShowStarred();
+
+    internal void ShowStarred()
+    {
+        if (StarredWindow is null)
+        {
+            string? root = Editor.FolderPath ?? (string.IsNullOrEmpty(Editor.WorkingFolder) ? null : Editor.WorkingFolder);
+            StarredWindow = new StarredWindow(Editor, root, info => StartExternalProcess(info)) { Owner = this };
+            StarredWindow.Closed += (_, _) => StarredWindow = null;
+            StarredWindow.Show();
+        }
+        else
+        {
+            if (StarredWindow.WindowState == WindowState.Minimized)
+                StarredWindow.WindowState = WindowState.Normal;
+            StarredWindow.Activate();
         }
     }
 
@@ -663,6 +688,45 @@ public partial class MainWindow : Window
         promptWindow.Activate();
     }
 
+    internal IdentifyWindow? IdentifyWindow { get; private set; }
+    internal MetadataWindow? MetadataWindow { get; private set; }
+
+    private void Identify_Click(object sender, RoutedEventArgs e) => ShowIdentify();
+
+    internal void ShowIdentify()
+    {
+        if (isClosing || Editor.CaptureIdentifyStill() is not { } still)
+            return;
+        if (IdentifyWindow is null)
+        {
+            var window = new IdentifyWindow { Owner = this };
+            window.PromptBuilt += Editor.ReportIdentifyPrompt;
+            window.PromptFailed += Editor.ReportIdentifyError;
+            window.Closed += (_, _) => IdentifyWindow = null;
+            IdentifyWindow = window;
+        }
+        IdentifyWindow.ShowStill(still);
+        IdentifyWindow.Show();
+        IdentifyWindow.Activate();
+    }
+
+    private void Metadata_Click(object sender, RoutedEventArgs e) => ShowMetadata();
+
+    internal void ShowMetadata()
+    {
+        if (isClosing || !Editor.HasImage || Editor.SourcePath is not { } path)
+            return;
+        if (MetadataWindow is null)
+        {
+            var window = new MetadataWindow { Owner = this };
+            window.Closed += (_, _) => MetadataWindow = null;
+            MetadataWindow = window;
+        }
+        _ = MetadataWindow.ShowMedia(path);
+        MetadataWindow.Show();
+        MetadataWindow.Activate();
+    }
+
     private void CorrectionKeyframeChoice_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (e.AddedItems.Count > 0 && e.AddedItems[0] is DiveClear.Core.CorrectionKeyframe keyframe)
@@ -779,6 +843,9 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.IsPickingNeutral))
             UpdatePickNeutralCursor();
+        if ((string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.FileName))
+            && MetadataWindow is not null && Editor.SourcePath is { } metadataPath)
+            _ = MetadataWindow.ShowMedia(metadataPath);
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.HasFolder))
         {
             if (!Editor.HasFolder)
@@ -1150,6 +1217,31 @@ public partial class MainWindow : Window
         {
             if (!e.IsRepeat)
                 LlmPrompt_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.F)
+        {
+            if (!e.IsRepeat)
+                ShowStarred();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.I)
+        {
+            if (!e.IsRepeat)
+                ShowIdentify();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.M)
+        {
+            if (!e.IsRepeat)
+                ShowMetadata();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.S
+            && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox))
+        {
+            if (!e.IsRepeat)
+                Editor.ToggleStar();
             e.Handled = true;
         }
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Delete or Key.Space or Key.Enter

@@ -5,7 +5,8 @@ namespace DiveClear.App;
 
 public sealed partial class EditorViewModel
 {
-    private sealed record ReviewUndoEntry(ReviewAction Action, string Source, string? MovedPath, string? SavedPath, string? RecycledItem);
+    private sealed record ReviewUndoEntry(ReviewAction Action, string Source, string? MovedPath, string? SavedPath, string? RecycledItem,
+        bool Starred = false);
 
     private const int MaximumUndoEntries = 50;
     private readonly List<ReviewUndoEntry> reviewUndo = [];
@@ -129,6 +130,13 @@ public sealed partial class EditorViewModel
                 }
             }
             reviewUndo.RemoveAt(reviewUndo.Count - 1);
+            if (entry.Starred)
+            {
+                StarStore.Forget(entry.MovedPath);
+                StarStore.Forget(entry.SavedPath);
+                try { StarStore.SetStarred(restored, true); }
+                catch (Exception ex) when (IsPhotoError(ex)) { }
+            }
         }
         catch (Exception ex) when (IsPhotoError(ex))
         {

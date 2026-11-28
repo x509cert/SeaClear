@@ -103,8 +103,9 @@ public sealed partial class EditorViewModel
                 ActivityLog.Record(FileActivityKind.SavedEdit, savedPath, item.Path,
                     isCurrent ? editedThumbnail : FileActivityLog.Snapshot(item.Thumbnail, 0));
                 string moved = MoveToDirectory(item.Path, Path.Combine(folder, "Original"), item.FileName);
+                bool starred = StarStore.Transfer(item.Path, savedPath);
                 ActivityLog.Record(FileActivityKind.ArchivedOriginal, moved, item.Path, FileActivityLog.Snapshot(item.Thumbnail, 0));
-                PushReviewUndo(new(ReviewAction.KeepCorrected, item.Path, moved, savedPath, null));
+                PushReviewUndo(new(ReviewAction.KeepCorrected, item.Path, moved, savedPath, null, starred));
                 folderItems.Remove(item);
                 currentSaved |= isCurrent;
                 saved++;

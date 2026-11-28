@@ -99,6 +99,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             return null;
         };
         CorrectionKeyframes = new(correctionKeyframes);
+        SubscribeToStars();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -121,6 +122,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     internal PlaybackDiagnostics PlaybackDiagnostics { get; } = new();
     public int SelectedMediaIndex => selectedMediaIndex;
     public bool HasFolder => folderPath is not null;
+    internal string? FolderPath => folderPath;
     public string FolderLabel => !HasFolder ? "" : showPhotos && showVideos
         ? $"{folderPath} | {MediaItems.Count} items"
         : $"{folderPath} | {MediaItems.Count} of {folderItems.Count} items";
@@ -485,7 +487,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
     }
 
-    public async Task OpenFolderAsync(string path)
+    public async Task OpenFolderAsync(string path, string? selectPath = null)
     {
         if (!CanOpen || disposed)
             return;
@@ -493,6 +495,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         IsBusy = true;
         try
         {
+            StarStore.Invalidate(path);
             items = await Task.Run(() => MediaItem.ReadFolder(path));
         }
         catch (Exception ex) when (IsPhotoError(ex))
@@ -519,7 +522,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Status = "No media match the Photos / Videos filters. The current preview is unchanged.";
             return;
         }
-        await SelectMediaAsync(0);
+        int selectIndex = selectPath is null ? -1 : IndexOfMedia(Path.GetFullPath(selectPath));
+        await SelectMediaAsync(Math.Max(selectIndex, 0));
         if (!disposed)
             ThumbnailsLoaded = LoadThumbnailsAsync(MediaItems.Where(item => item.Thumbnail is null).ToArray());
     }
@@ -1046,10 +1050,12 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             }
             cancellation.Token.ThrowIfCancellationRequested();
             await CancelPreloadAsync(source);
+            bool starred = StarStore.IsStarred(source);
             if (action == ReviewAction.Delete)
             {
                 string? recycledItem = await recycleFile(source);
                 recycledSource = recycledItem;
+                StarStore.Forget(source);
                 ActivityLog.Record(FileActivityKind.Recycled, source, thumbnail: originalThumbnail, recycledItem: recycledItem);
             }
             else
@@ -1057,11 +1063,13 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 string directory = Path.Combine(Path.GetDirectoryName(source)!,
                     action == ReviewAction.KeepCorrected ? "Original" : "Unchanged");
                 movedPath = MoveToDirectory(source, directory, Path.GetFileName(source));
+                // The star follows the kept result: the saved edit, or the unchanged original.
+                StarStore.Transfer(source, action == ReviewAction.KeepCorrected ? savedPath ?? movedPath : movedPath);
                 ActivityLog.Record(action == ReviewAction.KeepCorrected ? FileActivityKind.ArchivedOriginal : FileActivityKind.KeptUnchanged,
                     movedPath, source, originalThumbnail);
             }
             completed = true;
-            PushReviewUndo(new(action, source, movedPath, savedPath, recycledSource));
+            PushReviewUndo(new(action, source, movedPath, savedPath, recycledSource, starred));
             selectedMediaIndex = -1;
             folderItems.RemoveAll(item => string.Equals(item.Path, source, StringComparison.OrdinalIgnoreCase));
             if (index >= 0 && index < MediaItems.Count)
@@ -1180,6 +1188,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
         finally { IsBusy = false; }
         ActivityLog.Record(FileActivityKind.Recycled, path, thumbnail: entry.Thumbnail, recycledItem: recycledItem);
+        StarStore.Forget(path);
         if (folderItems.RemoveAll(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase)) > 0)
             RefreshMediaItems();
         Status = $"{entry.FileName} moved to the Recycle Bin.";
@@ -1866,6 +1875,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         Notify(nameof(CanAnalyzeClip));
         Notify(nameof(CanGatherLlmPrompt));
         Notify(nameof(CanToggleLlmPrompt));
+        Notify(nameof(CanIdentify));
         NotifyTrimControls();
     }
 
@@ -2266,6 +2276,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public void Dispose()
     {
         disposed = true;
+        UnsubscribeFromStars();
         StopExportTracking();
         correctionBuffer = null;
         histogramPixels = null;

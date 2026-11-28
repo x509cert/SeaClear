@@ -333,24 +333,30 @@ internal static class LlmPromptClipboard
     internal static DataObject CreateData(LlmPrompt prompt, LlmPromptParts parts)
     {
         ArgumentNullException.ThrowIfNull(prompt);
+        return CreateData(prompt.Markdown, prompt.ClipboardHtml, prompt.Composite, prompt.CompositePng, parts);
+    }
+
+    internal static DataObject CreateData(string markdown, string clipboardHtml, BitmapSource image, byte[] png, LlmPromptParts parts)
+    {
         var data = new DataObject();
         if (parts != LlmPromptParts.Image)
-            data.SetText(prompt.Markdown.ReplaceLineEndings("\r\n"), TextDataFormat.UnicodeText);
+            data.SetText(markdown.ReplaceLineEndings("\r\n"), TextDataFormat.UnicodeText);
         if (parts == LlmPromptParts.All)
-            data.SetData(DataFormats.Html, prompt.ClipboardHtml, autoConvert: false);
+            data.SetData(DataFormats.Html, clipboardHtml, autoConvert: false);
         if (parts != LlmPromptParts.Text)
         {
-            data.SetImage(prompt.Composite);
-            // Browsers read the registered PNG format first, which keeps the parade's colors exact.
-            data.SetData("PNG", new MemoryStream(prompt.CompositePng, writable: false), autoConvert: false);
+            data.SetImage(image);
+            // Browsers read the registered PNG format first, which keeps the colors exact.
+            data.SetData("PNG", new MemoryStream(png, writable: false), autoConvert: false);
         }
         return data;
     }
 
     /// <summary>Returns null after copying, or the reason the clipboard refused the data.</summary>
-    internal static string? Copy(LlmPrompt prompt, LlmPromptParts parts)
+    internal static string? Copy(LlmPrompt prompt, LlmPromptParts parts) => Copy(CreateData(prompt, parts));
+
+    internal static string? Copy(IDataObject data)
     {
-        var data = CreateData(prompt, parts);
         try
         {
             Sink(data);

@@ -105,7 +105,7 @@ if ($Bundle) {
             }
             foreach ($file in @('SeaClear.exe', 'SeaClear.runtimeconfig.json', 'coreclr.dll', 'hostfxr.dll',
                     'hostpolicy.dll', 'PresentationFramework.dll', 'PresentationNative_cor3.dll',
-                    'LlmPrompt.md', 'tools\ffmpeg\ffmpeg.exe', 'tools\ffmpeg\ffprobe.exe')) {
+                    'LlmPrompt.md', 'FishIdPrompt.md', 'tools\ffmpeg\ffmpeg.exe', 'tools\ffmpeg\ffprobe.exe')) {
                 if (-not (Test-Path -LiteralPath (Join-Path $publishDirectory $file) -PathType Leaf)) {
                     throw "SeaClear $runtime bundle is missing $file."
                 }
