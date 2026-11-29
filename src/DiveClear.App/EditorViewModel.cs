@@ -1376,10 +1376,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         IsPlaying = true;
         var clock = new Stopwatch();
         var (width, height) = sourceVideo.PlaybackSize;
-        byte[] first = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
-        byte[] second = GC.AllocateUninitializedArray<byte>(first.Length);
-        byte[]? retainedPixels = null;
-        byte[] correctedPixels = RentCorrectionBuffer(first.Length);
+        // The reader owns the frame buffers. The displayed frame keeps its buffer until the next frame is presented;
+        // only then is the older buffer handed back for decoding.
+        byte[]? retainedPixels = null, releasedPixels = null;
+        byte[] correctedPixels = RentCorrectionBuffer(checked(width * height * 4));
         long lastHistogram = 0;
         long lastImageChange = 0;
         double frameInterval = 1 / sourceVideo.PlaybackRate;
@@ -1387,8 +1387,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         int diagnosticsRun = PlaybackDiagnostics.Start(frameInterval * 1000);
         try
         {
-            await using var reader = VideoService.ReadPlaybackBufferedAsync(sourceVideo, start,
-                () => ReferenceEquals(retainedPixels, first) ? second : first, cancellation.Token, loop: true).GetAsyncEnumerator();
+            await using var reader = VideoService.ReadPlaybackLeasedAsync(sourceVideo, start,
+                () => Interlocked.Exchange(ref releasedPixels, null), cancellation.Token).GetAsyncEnumerator();
             while (true)
             {
                 long readStarted = Stopwatch.GetTimestamp();
@@ -1438,6 +1438,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 if (timelineSnapshot is not null && ReferenceEquals(timelineSnapshot, correctionTimeline))
                     ApplyCorrectionTimeline(position);
                 original = frame;
+                Volatile.Write(ref releasedPixels, retainedPixels);
                 retainedPixels = frame.Pixels;
                 long originalUploadStarted = Stopwatch.GetTimestamp();
                 originalBitmapStale = !OriginalPreviewShown;
@@ -2200,8 +2201,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         IsSeeking = true;
         bool succeeded = false;
         var (width, height) = sourceVideo.PreviewSize;
-        byte[] first = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
-        byte[] second = GC.AllocateUninitializedArray<byte>(first.Length);
+        byte[] first = FrameBufferCache.Rent(checked(width * height * 4));
+        byte[] second = FrameBufferCache.Rent(first.Length);
         byte[] correctedPixels = RentCorrectionBuffer(first.Length);
         try
         {
@@ -2258,6 +2259,11 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         finally
         {
             ReturnCorrectionBuffer(correctedPixels);
+            // Every read has finished. The displayed frame keeps its buffer; the other can serve the next seek or playback.
+            if (!ReferenceEquals(original?.Pixels, first))
+                FrameBufferCache.Return(first);
+            if (!ReferenceEquals(original?.Pixels, second))
+                FrameBufferCache.Return(second);
             if (ReferenceEquals(seekCancellation, cancellation))
             {
                 seekCancellation = null;

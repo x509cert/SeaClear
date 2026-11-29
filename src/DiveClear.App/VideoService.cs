@@ -298,24 +298,57 @@ public static partial class VideoService
             ? ReadAheadPlaybackAsync(video, seconds, acquirePixels, token)
             : ReadPlaybackCoreAsync(video, seconds, acquirePixels, token);
 
+    // Copies each decoded-ahead frame into the caller's buffer.
     private static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadAheadPlaybackAsync(
         VideoInfo video, double seconds, Func<byte[]> acquirePixels, [EnumeratorCancellation] CancellationToken token)
     {
+        byte[]? copied = null;
+        byte[]? Release()
+        {
+            byte[]? released = copied;
+            copied = null;
+            return released;
+        }
+        await foreach (var (frame, position) in ReadPlaybackLeasedAsync(video, seconds, Release, token).ConfigureAwait(false))
+        {
+            byte[] pixels = acquirePixels();
+            if (pixels.Length != frame.Pixels.Length)
+                throw new ArgumentException("The pixel buffer must match the playback frame size.", nameof(acquirePixels));
+            frame.Pixels.CopyTo(pixels, 0);
+            copied = frame.Pixels;
+            yield return (frame with { Pixels = pixels }, position);
+        }
+    }
+
+    /// <summary>
+    /// Looping playback that decodes ahead and yields each frame in a buffer it owns, without copying. Before yielding a
+    /// frame it calls <paramref name="releasePixels"/> for a buffer from an earlier frame that the caller has finished with,
+    /// or null. The caller may keep the two most recent frames; decoding waits until an older one is released.
+    /// </summary>
+    internal static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackLeasedAsync(
+        VideoInfo video, double seconds, Func<byte[]?> releasePixels, [EnumeratorCancellation] CancellationToken token = default)
+    {
         token.ThrowIfCancellationRequested();
         video.ValidateTrim();
+        ArgumentNullException.ThrowIfNull(releasePixels);
         int capacity = video.FullResolutionPreview ? 1 : 4;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         var frames = Channel.CreateBounded<(PhotoFrame Frame, double Position)>(new BoundedChannelOptions(capacity)
         { SingleReader = true, SingleWriter = true });
-        var available = Channel.CreateBounded<byte[]>(capacity + 1);
+        // The queue holds `capacity` frames, one more decodes while it is full, and the caller keeps up to two.
+        int bufferCount = capacity + 3;
+        var available = Channel.CreateBounded<byte[]>(bufferCount);
         var (width, height) = video.PlaybackSize;
-        for (int i = 0; i <= capacity; i++)
-            available.Writer.TryWrite(GC.AllocateUninitializedArray<byte>(checked(width * height * 4)));
+        int length = checked(width * height * 4);
+        for (int i = 0; i < bufferCount; i++)
+            available.Writer.TryWrite(FrameBufferCache.Rent(length));
         var primed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task DecodeAsync()
         {
             Exception? error = null;
             byte[] pixels = [];
+            // False while `pixels` is rented but not yet in the frame queue.
+            bool queued = true;
             try
             {
                 await using var reader = ReadLoopingPlaybackAsync(video, seconds, () => pixels, cancellation.Token).GetAsyncEnumerator();
@@ -323,9 +356,11 @@ public static partial class VideoService
                 while (true)
                 {
                     pixels = await available.Reader.ReadAsync(cancellation.Token).ConfigureAwait(false);
+                    queued = false;
                     if (!await reader.MoveNextAsync().ConfigureAwait(false))
                         break;
                     await frames.Writer.WriteAsync(reader.Current, cancellation.Token).ConfigureAwait(false);
+                    queued = true;
                     if (++count == Math.Min(3, capacity))
                         primed.TrySetResult();
                 }
@@ -333,6 +368,9 @@ public static partial class VideoService
             catch (Exception ex) { error = ex; }
             finally
             {
+                // The reader has stopped, so a buffer it was filling is free again.
+                if (!queued)
+                    available.Writer.TryWrite(pixels);
                 frames.Writer.TryComplete(error);
                 primed.TrySetResult();
             }
@@ -341,23 +379,26 @@ public static partial class VideoService
         try
         {
             await primed.Task.WaitAsync(token).ConfigureAwait(false);
-            await foreach (var (frame, position) in frames.Reader.ReadAllAsync(token).ConfigureAwait(false))
+            await foreach (var item in frames.Reader.ReadAllAsync(token).ConfigureAwait(false))
             {
-                byte[] pixels = acquirePixels();
-                if (pixels.Length != frame.Pixels.Length)
-                    throw new ArgumentException("The pixel buffer must match the playback frame size.", nameof(acquirePixels));
-                frame.Pixels.CopyTo(pixels, 0);
-                available.Writer.TryWrite(frame.Pixels);
-                yield return (frame with { Pixels = pixels }, position);
+                if (releasePixels() is { } released && released.Length == length)
+                    available.Writer.TryWrite(released);
+                yield return item;
             }
         }
         finally
         {
             cancellation.Cancel();
             await decoding.ConfigureAwait(false);
+            // Frames the caller still holds stay with it; undelivered and idle buffers serve the next playback or seek.
+            while (frames.Reader.TryRead(out var undelivered))
+                FrameBufferCache.Return(undelivered.Frame.Pixels);
+            while (available.Reader.TryRead(out byte[]? idle))
+                FrameBufferCache.Return(idle);
         }
     }
 
+    // Reads each frame straight into the buffer that acquirePixels supplies for it.
     private static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadLoopingPlaybackAsync(
         VideoInfo video, double seconds, Func<byte[]> acquirePixels, [EnumeratorCancellation] CancellationToken token)
     {
@@ -365,11 +406,15 @@ public static partial class VideoService
         video.ValidateTrim();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         var (width, height) = video.PlaybackSize;
-        byte[] currentBuffer = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
-        byte[] nextBuffer = GC.AllocateUninitializedArray<byte>(currentBuffer.Length);
-        IAsyncEnumerator<(PhotoFrame Frame, double Position)> Reader(double start, byte[] buffer)
-            => ReadPlaybackCoreAsync(video, start, () => buffer, cancellation.Token).GetAsyncEnumerator();
-        var current = Reader(seconds, currentBuffer);
+        int length = checked(width * height * 4);
+        bool singleFrame = video.EditedDurationSeconds <= 1 / video.FrameRate + 0.000001;
+        // Holds the first frame of the next pass while the current pass still plays, or the only frame of a one-frame clip.
+        byte[] holding = FrameBufferCache.Rent(length);
+        IAsyncEnumerator<(PhotoFrame Frame, double Position)> Reader(double start, Func<byte[]> acquire)
+            => ReadPlaybackCoreAsync(video, start, acquire, cancellation.Token).GetAsyncEnumerator();
+        // A pass started ahead of time reads into the holding buffer until its first frame has been taken from there.
+        StrongBox<bool>? currentTaken = null, nextTaken = null;
+        var current = Reader(seconds, singleFrame ? () => holding : acquirePixels);
         IAsyncEnumerator<(PhotoFrame Frame, double Position)>? next = null;
         Task<bool>? nextReady = null;
         try
@@ -379,18 +424,25 @@ public static partial class VideoService
             {
                 token.ThrowIfCancellationRequested();
                 var (frame, position) = current.Current;
-                bool singleFrame = video.EditedDurationSeconds <= 1 / video.FrameRate + 0.000001;
-                // Prime the next pass in a separate buffer while the current pass plays.
+                if (ReferenceEquals(frame.Pixels, holding))
+                {
+                    byte[] pixels = acquirePixels();
+                    if (pixels.Length != length)
+                        throw new ArgumentException("The pixel buffer must match the playback frame size.", nameof(acquirePixels));
+                    holding.CopyTo(pixels, 0);
+                    frame = frame with { Pixels = pixels };
+                    if (currentTaken is not null)
+                        currentTaken.Value = true;
+                }
+                // Prime the next pass only now: it reuses the holding buffer that was just copied out.
                 if (!singleFrame && next is null)
                 {
-                    next = Reader(video.TrimStartSeconds, nextBuffer);
+                    var taken = new StrongBox<bool>();
+                    nextTaken = taken;
+                    next = Reader(video.TrimStartSeconds, () => taken.Value ? acquirePixels() : holding);
                     nextReady = next.MoveNextAsync().AsTask();
                 }
-                byte[] pixels = acquirePixels();
-                if (pixels.Length != frame.Pixels.Length)
-                    throw new ArgumentException("The pixel buffer must match the playback frame size.", nameof(acquirePixels));
-                frame.Pixels.CopyTo(pixels, 0);
-                yield return (frame with { Pixels = pixels }, position);
+                yield return (frame, position);
                 if (singleFrame)
                     continue;
                 ready = await current.MoveNextAsync().ConfigureAwait(false);
@@ -398,10 +450,11 @@ public static partial class VideoService
                 {
                     await current.DisposeAsync().ConfigureAwait(false);
                     current = next!;
+                    currentTaken = nextTaken;
                     next = null;
+                    nextTaken = null;
                     ready = await nextReady!.ConfigureAwait(false);
                     nextReady = null;
-                    (currentBuffer, nextBuffer) = (nextBuffer, currentBuffer);
                 }
             }
         }
@@ -418,6 +471,8 @@ public static partial class VideoService
             await current.DisposeAsync().ConfigureAwait(false);
             if (next is not null)
                 await next.DisposeAsync().ConfigureAwait(false);
+            // Both passes have stopped, and every yielded frame was read or copied into the caller's buffers.
+            FrameBufferCache.Return(holding);
         }
     }
 
