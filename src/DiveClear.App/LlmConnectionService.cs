@@ -10,7 +10,7 @@ namespace DiveClear.App;
 
 internal sealed class LlmConnectionService(HttpClient? client = null)
 {
-    internal const string TestPrompt = "Reply with exactly: SeaClear connection successful.";
+    internal const string TestPrompt = "Reply with exactly: \"SeaClear connection successful using \" and then add the model name.";
     private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
         Timeout = TimeSpan.FromSeconds(60),
