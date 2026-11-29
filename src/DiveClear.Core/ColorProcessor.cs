@@ -482,6 +482,8 @@ public static class ColorProcessor
         private readonly double redLuminosity, greenLuminosity, blueLuminosity;
         private readonly double redReconstruction, reconstructionGreenWeight;
         private readonly bool protectHighlights;
+        // False when every dive gain is exactly 1: luma normalization then multiplies each channel by exactly 1.
+        private readonly bool rebalance;
 
         internal Transform(CorrectionSettings settings)
         {
@@ -505,6 +507,7 @@ public static class ColorProcessor
             greenLuminosity = settings.GreenLuminosity;
             blueLuminosity = settings.BlueLuminosity;
             protectHighlights = settings.ProtectHighlights;
+            rebalance = redGain != 1 || greenGain != 1 || blueGain != 1;
         }
 
         // Matches the shader's C[534] > 0 and C[533] != 0 tests.
@@ -533,6 +536,11 @@ public static class ColorProcessor
                     ProcessScalarRow(source, result, linear, token);
                     return;
                 }
+                if (Vector256.IsHardwareAccelerated)
+                {
+                    ProcessWideRow(source, result, linear, token);
+                    return;
+                }
                 int offset = 0;
                 while (offset < source.Length)
                 {
@@ -553,6 +561,102 @@ public static class ColorProcessor
                 return;
             }
             ProcessScalarRow(source, result, linear, token);
+        }
+
+        // Four pixels at a time with the same operations, in the same order, as ProcessPair; each lane is IEEE-identical.
+        private void ProcessWideRow(ReadOnlySpan<byte> source, Span<byte> result, ReadOnlySpan<double> linear, CancellationToken token)
+        {
+            const int step = 4 * 4;
+            var zero = Vector256<double>.Zero;
+            var lumaRed = Vector256.Create(0.2126);
+            var lumaGreen = Vector256.Create(0.7152);
+            var lumaBlue = Vector256.Create(0.0722);
+            var reconstruction = Vector256.Create(redReconstruction);
+            var greenWeight = Vector256.Create(reconstructionGreenWeight);
+            var blueWeight = Vector256.Create(1 - reconstructionGreenWeight);
+            var gainRed = Vector256.Create(redGain);
+            var gainGreen = Vector256.Create(greenGain);
+            var gainBlue = Vector256.Create(blueGain);
+            var hazeDivisor = Vector256.Create(1 - haze);
+            var hazeRed = Vector256.Create(haze * 0.07);
+            var hazeGreen = Vector256.Create(haze * 0.18);
+            var hazeBlue = Vector256.Create(haze * 0.22);
+            var saturationVector = Vector256.Create(saturation);
+            var exposureVector = Vector256.Create(exposure);
+            var contrastVector = Vector256.Create(contrast);
+            var pivot = Vector256.Create(0.18);
+            var channelRed = Vector256.Create(redChannel);
+            var channelGreen = Vector256.Create(greenChannel);
+            var channelBlue = Vector256.Create(blueChannel);
+            var luminosityRed = Vector256.Create(redLuminosity);
+            var luminosityGreen = Vector256.Create(greenLuminosity);
+            var luminosityBlue = Vector256.Create(blueLuminosity);
+            var knee = Vector256.Create(HighlightKnee);
+            var range = Vector256.Create(HighlightLimit - HighlightKnee);
+            bool reconstruct = redReconstruction > 0, dehaze = haze != 0;
+            // The last block overlaps finished pixels so a row of any length still fills whole vectors.
+            int last = source.Length - step;
+            for (int at = 0; ; at = Math.Min(at + step, last))
+            {
+                if ((at & 4095) == 0)
+                    token.ThrowIfCancellationRequested();
+                var input = source.Slice(at, step);
+                var output = result.Slice(at, step);
+                var r = Vector256.Create(linear[input[2]], linear[input[6]], linear[input[10]], linear[input[14]]);
+                var g = Vector256.Create(linear[input[1]], linear[input[5]], linear[input[9]], linear[input[13]]);
+                var b = Vector256.Create(linear[input[0]], linear[input[4]], linear[input[8]], linear[input[12]]);
+                if (reconstruct)
+                {
+                    var estimate = g * greenWeight + b * blueWeight;
+                    r += Vector256.Max(zero, estimate - r) * reconstruction;
+                }
+                if (rebalance)
+                {
+                    var originalLuma = lumaRed * r + lumaGreen * g + lumaBlue * b;
+                    r *= gainRed;
+                    g *= gainGreen;
+                    b *= gainBlue;
+                    var newLuma = lumaRed * r + lumaGreen * g + lumaBlue * b;
+                    var normalization = Vector256.ConditionalSelect(Vector256.GreaterThan(newLuma, zero),
+                        originalLuma / newLuma, Vector256<double>.One);
+                    r *= normalization;
+                    g *= normalization;
+                    b *= normalization;
+                }
+                if (dehaze)
+                {
+                    r = Vector256.Max(zero, (r - hazeRed) / hazeDivisor);
+                    g = Vector256.Max(zero, (g - hazeGreen) / hazeDivisor);
+                    b = Vector256.Max(zero, (b - hazeBlue) / hazeDivisor);
+                }
+                var luma = lumaRed * r + lumaGreen * g + lumaBlue * b;
+                r = Vector256.Max(zero, ((luma + (r - luma) * saturationVector) * exposureVector - pivot) * contrastVector + pivot)
+                    * channelRed + luminosityRed;
+                g = Vector256.Max(zero, ((luma + (g - luma) * saturationVector) * exposureVector - pivot) * contrastVector + pivot)
+                    * channelGreen + luminosityGreen;
+                b = Vector256.Max(zero, ((luma + (b - luma) * saturationVector) * exposureVector - pivot) * contrastVector + pivot)
+                    * channelBlue + luminosityBlue;
+                if (protectHighlights
+                    && !(Vector256.LessThanOrEqualAll(r, knee) && Vector256.LessThanOrEqualAll(g, knee) && Vector256.LessThanOrEqualAll(b, knee)))
+                {
+                    r = Vector256.ConditionalSelect(Vector256.GreaterThan(r, knee),
+                        knee + range * (Vector256.Max(zero, r - knee) / (range + Vector256.Max(zero, r - knee))), r);
+                    g = Vector256.ConditionalSelect(Vector256.GreaterThan(g, knee),
+                        knee + range * (Vector256.Max(zero, g - knee) / (range + Vector256.Max(zero, g - knee))), g);
+                    b = Vector256.ConditionalSelect(Vector256.GreaterThan(b, knee),
+                        knee + range * (Vector256.Max(zero, b - knee) / (range + Vector256.Max(zero, b - knee))), b);
+                }
+                for (int lane = 0; lane < 4; lane++)
+                {
+                    int pixel = lane * 4;
+                    output[pixel + 2] = SrgbEncoding.Encode(r.GetElement(lane));
+                    output[pixel + 1] = SrgbEncoding.Encode(g.GetElement(lane));
+                    output[pixel] = SrgbEncoding.Encode(b.GetElement(lane));
+                    output[pixel + 3] = input[pixel + 3];
+                }
+                if (at == last)
+                    break;
+            }
         }
 
         private void ProcessScalarRow(ReadOnlySpan<byte> source, Span<byte> result, ReadOnlySpan<double> linear, CancellationToken token)
@@ -587,18 +691,25 @@ public static class ColorProcessor
                 double estimate = g * reconstructionGreenWeight + b * (1 - reconstructionGreenWeight);
                 r += Math.Max(0, estimate - r) * redReconstruction;
             }
-            double originalLuma = Luma(r, g, b);
-            r *= redGain;
-            g *= greenGain;
-            b *= blueGain;
-            double newLuma = Luma(r, g, b);
-            double normalization = newLuma > 0 ? originalLuma / newLuma : 1;
-            r *= normalization;
-            g *= normalization;
-            b *= normalization;
-            r = Math.Max(0, (r - haze * 0.07) / (1 - haze));
-            g = Math.Max(0, (g - haze * 0.18) / (1 - haze));
-            b = Math.Max(0, (b - haze * 0.22) / (1 - haze));
+            // Skipped stages return their nonnegative input bit-for-bit: x * 1, luma / luma, and (x - 0) / 1 are exact.
+            if (rebalance)
+            {
+                double originalLuma = Luma(r, g, b);
+                r *= redGain;
+                g *= greenGain;
+                b *= blueGain;
+                double newLuma = Luma(r, g, b);
+                double normalization = newLuma > 0 ? originalLuma / newLuma : 1;
+                r *= normalization;
+                g *= normalization;
+                b *= normalization;
+            }
+            if (haze != 0)
+            {
+                r = Math.Max(0, (r - haze * 0.07) / (1 - haze));
+                g = Math.Max(0, (g - haze * 0.18) / (1 - haze));
+                b = Math.Max(0, (b - haze * 0.22) / (1 - haze));
+            }
             double luma = Luma(r, g, b);
             r = luma + (r - luma) * saturation;
             g = luma + (g - luma) * saturation;
@@ -620,20 +731,26 @@ public static class ColorProcessor
                     + b * Vector128.Create(1 - reconstructionGreenWeight);
                 r += Vector128.Max(Vector128<double>.Zero, estimate - r) * Vector128.Create(redReconstruction);
             }
-            var originalLuma = LumaVector(r, g, b);
-            r *= Vector128.Create(redGain);
-            g *= Vector128.Create(greenGain);
-            b *= Vector128.Create(blueGain);
-            var newLuma = LumaVector(r, g, b);
-            var normalization = Vector128.ConditionalSelect(Vector128.GreaterThan(newLuma, Vector128<double>.Zero),
-                originalLuma / newLuma, Vector128<double>.One);
-            r *= normalization;
-            g *= normalization;
-            b *= normalization;
-            var divisor = Vector128.Create(1 - haze);
-            r = Vector128.Max(Vector128<double>.Zero, (r - Vector128.Create(haze * 0.07)) / divisor);
-            g = Vector128.Max(Vector128<double>.Zero, (g - Vector128.Create(haze * 0.18)) / divisor);
-            b = Vector128.Max(Vector128<double>.Zero, (b - Vector128.Create(haze * 0.22)) / divisor);
+            if (rebalance)
+            {
+                var originalLuma = LumaVector(r, g, b);
+                r *= Vector128.Create(redGain);
+                g *= Vector128.Create(greenGain);
+                b *= Vector128.Create(blueGain);
+                var newLuma = LumaVector(r, g, b);
+                var normalization = Vector128.ConditionalSelect(Vector128.GreaterThan(newLuma, Vector128<double>.Zero),
+                    originalLuma / newLuma, Vector128<double>.One);
+                r *= normalization;
+                g *= normalization;
+                b *= normalization;
+            }
+            if (haze != 0)
+            {
+                var divisor = Vector128.Create(1 - haze);
+                r = Vector128.Max(Vector128<double>.Zero, (r - Vector128.Create(haze * 0.07)) / divisor);
+                g = Vector128.Max(Vector128<double>.Zero, (g - Vector128.Create(haze * 0.18)) / divisor);
+                b = Vector128.Max(Vector128<double>.Zero, (b - Vector128.Create(haze * 0.22)) / divisor);
+            }
             var luma = LumaVector(r, g, b);
             var saturationVector = Vector128.Create(saturation);
             r = GradeVector(luma + (r - luma) * saturationVector);
@@ -679,6 +796,9 @@ public static class ColorProcessor
         private static Vector128<double> ProtectVector(Vector128<double> value)
         {
             var knee = Vector128.Create(HighlightKnee);
+            // Below the knee the select keeps every lane, so the division is not needed.
+            if (Vector128.LessThanOrEqualAll(value, knee))
+                return value;
             var range = Vector128.Create(HighlightLimit - HighlightKnee);
             var excess = Vector128.Max(Vector128<double>.Zero, value - knee);
             return Vector128.ConditionalSelect(Vector128.GreaterThan(value, knee),
