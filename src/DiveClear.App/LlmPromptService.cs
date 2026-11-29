@@ -67,6 +67,23 @@ internal static class LlmPromptService
     ];
     private static readonly string[] ChannelNames = ["Red", "Green", "Blue"];
 
+    internal static async Task<BitmapSource> RenderPreviewAsync(BitmapSource image)
+    {
+        var raster = await Task.Run(() =>
+        {
+            var source = image.Format == PixelFormats.Bgra32 ? image
+                : new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+            var pixels = new byte[source.PixelWidth * source.PixelHeight * 4];
+            source.CopyPixels(pixels, source.PixelWidth * 4, 0);
+            var parade = RgbParade.Calculate(pixels, source.PixelWidth, source.PixelHeight);
+            var result = new byte[RgbParadeControl.RasterWidth * 256 * 4];
+            RgbParadeControl.Rasterize(parade, result);
+            return result;
+        });
+        var plot = RenderParade(raster, Math.Max(MinimumParadeWidth, CompositeImageSize(image).Width));
+        return RenderComposite(image, "Current original preview", plot, "RGB parade of the current original preview", labelImages: false);
+    }
+
     /// <summary>
     /// Measures the photo or video, renders images A and B, and builds the prompt. Call it on the UI thread: the images are
     /// rendered there, and the decoding, statistics, and encoding run on the thread pool.

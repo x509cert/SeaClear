@@ -20,6 +20,7 @@ public partial class LlmPromptWindow : Window
     private bool loadingConnection;
     private string connectionWarning = "";
     private Func<string, CancellationToken, Task<LlmPromptResult>>? buildPrompt;
+    private int previewGeneration;
 
     public LlmPromptWindow() : this(new LlmConnectionStore(), new LlmConnectionService()) { }
 
@@ -29,17 +30,19 @@ public partial class LlmPromptWindow : Window
         this.service = service;
         InitializeComponent();
         ClipboardChoice.IsChecked = true;
-        Closed += (_, _) => CancelRequest();
+        Closed += (_, _) => { previewGeneration++; CancelRequest(); };
     }
 
     internal LlmPrompt? Prompt { get; private set; }
     internal Task RequestTask { get; private set; } = Task.CompletedTask;
+    internal Task PreviewTask { get; private set; } = Task.CompletedTask;
 
     internal void ShowRequest(string fileName, System.Windows.Media.Imaging.BitmapSource? preview,
         Func<string, CancellationToken, Task<LlmPromptResult>> builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
         CancelRequest();
+        int generation = ++previewGeneration;
         buildPrompt = null;
         DetailsText.Text = "";
         Prompt = null;
@@ -47,7 +50,7 @@ public partial class LlmPromptWindow : Window
         PromptTitle.Text = $"Restoration for {fileName}";
         PromptHeadline.Text = "Add any restoration details, then build the prompt or request advice.";
         CompositePreview.Source = preview;
-        CompositePreview.ToolTip = "Current original preview. Building the prompt adds its RGB parade; videos use the middle of the retained range.";
+        CompositePreview.ToolTip = "Current original preview; preparing its RGB parade. Video prompts use the middle of the retained range.";
         RestorationOutlookLabel.Text = "Restoration outlook";
         RestorationOutlookText.Text = "";
         PromptText.Text = "";
@@ -55,13 +58,32 @@ public partial class LlmPromptWindow : Window
         buildPrompt = builder;
         LoadConnection(resetMode: true);
         SetCopyEnabled(false);
-        CopyStatus.Text = "Nothing has been gathered, copied, or sent. Enter optional details, then choose an action.";
+        CopyStatus.Text = "The prompt has not been built, copied, or sent. Enter optional details, then choose an action.";
+        PreviewTask = preview is null ? Task.CompletedTask : UpdatePreviewAsync(preview, generation);
+    }
+
+    private async Task UpdatePreviewAsync(System.Windows.Media.Imaging.BitmapSource image, int generation)
+    {
+        try
+        {
+            var preview = await LlmPromptService.RenderPreviewAsync(image);
+            if (generation != previewGeneration || Prompt is not null)
+                return;
+            CompositePreview.Source = preview;
+            CompositePreview.ToolTip = "Current original preview and its RGB parade. Video prompts use the middle of the retained range.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            if (generation == previewGeneration && Prompt is null)
+                CopyStatus.Text = $"Could not prepare the RGB parade: {ex.Message}";
+        }
     }
 
     internal void ShowPrompt(LlmPromptResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
         CancelRequest();
+        previewGeneration++;
         buildPrompt = null;
         DisplayPrompt(result.Prompt);
         ClearResponse();
@@ -126,9 +148,7 @@ public partial class LlmPromptWindow : Window
     private void UpdateMode()
     {
         bool use = connection is not null && UseLlmChoice.IsChecked == true;
-        PromptDetails.IsExpanded = !use;
         RequestButton.Content = use ? "Get Restoration Advice" : "Build prompt";
-        BuildOnlyButton.Visibility = use && buildPrompt is not null ? Visibility.Visible : Visibility.Collapsed;
         RequestButton.ToolTip = use ? "Send the complete restoration prompt and image/parade to this model (Enter)"
             : "Build and copy the complete prompt and images with your details, without calling an LLM (Enter)";
         ResponseLabel.Visibility = ResponsePanel.Visibility = use ? Visibility.Visible : Visibility.Collapsed;
@@ -145,7 +165,7 @@ public partial class LlmPromptWindow : Window
     private void SetPending(bool pending)
     {
         UseLlmChoice.IsEnabled = !pending && connection is not null;
-        ClipboardChoice.IsEnabled = RequestButton.IsEnabled = BuildOnlyButton.IsEnabled = !pending;
+        ClipboardChoice.IsEnabled = RequestButton.IsEnabled = !pending;
         DetailsText.IsEnabled = !pending && buildPrompt is not null;
         CancelRequestButton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
         WaitingProgress.IsIndeterminate = pending;
@@ -154,22 +174,16 @@ public partial class LlmPromptWindow : Window
 
     private async void Request_Click(object sender, RoutedEventArgs e)
     {
-        RequestTask = RequestAsync(buildOnly: false);
+        RequestTask = RequestAsync();
         await RequestTask;
     }
 
-    private async void BuildOnly_Click(object sender, RoutedEventArgs e)
-    {
-        RequestTask = RequestAsync(buildOnly: true);
-        await RequestTask;
-    }
-
-    private async Task RequestAsync(bool buildOnly)
+    private async Task RequestAsync()
     {
         if (requesting is not null || (buildPrompt is null && Prompt is null))
             return;
         LoadConnection();
-        bool send = !buildOnly && connection is not null && UseLlmChoice.IsChecked == true;
+        bool send = connection is not null && UseLlmChoice.IsChecked == true;
         var selectedConnection = connection;
         var builder = buildPrompt;
         string details = DetailsText.Text.Trim();

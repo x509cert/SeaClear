@@ -94,6 +94,9 @@ internal static partial class Program
                     && dialog.PromptAdvice.Text.Contains(settings.Profile(defaultProvider).Model, StringComparison.Ordinal),
                     "Opening restoration sent data, retained a model selector, or did not default to the saved configured LLM.");
                 dialog.ClipboardChoice.IsChecked = true;
+                Check(Equals(dialog.RequestButton.Content, "Build prompt") && dialog.FindName("BuildOnlyButton") is null
+                    && !dialog.PromptDetails.IsExpanded,
+                    "Clipboard mode did not use the single primary action.");
                 const string details = "Kona, HI. Preserve blue water. <keep> & {{literal}}";
                 dialog.DetailsText.Text = details;
                 dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -103,22 +106,33 @@ internal static partial class Program
                     && sentPrompt!.Markdown.Contains(details, StringComparison.Ordinal)
                     && sentPrompt.ClipboardHtml.Contains("&lt;keep&gt; &amp; {{literal}}", StringComparison.Ordinal),
                     "Explicit clipboard mode did not retain the full prompt and images.");
-                dialog.UseLlmChoice.IsChecked = true;
-                Check(dialog.BuildOnlyButton.IsVisible, "LLM mode did not offer a separate Build prompt action.");
-                dialog.BuildOnlyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.RequestTask;
-                Check(copies.Count == 2, "Build prompt in LLM mode did not copy the complete prompt.");
+                Check(copies.Count == 2, "Rebuilding in clipboard mode did not copy the complete prompt.");
+                dialog.UseLlmChoice.IsChecked = true;
+                Check(Equals(dialog.RequestButton.Content, "Get Restoration Advice"), "LLM mode did not update the single primary action.");
                 Check(calls.Count == 0, "Changing request mode sent data.");
                 dialog.WindowState = WindowState.Normal;
                 dialog.Width = dialog.MinWidth;
                 dialog.Height = dialog.MinHeight;
                 dialog.UpdateLayout();
+                var requestCard = (Grid)dialog.RequestButton.Parent;
+                Check(requestCard.Children.OfType<Button>().Count(button => button.IsVisible) == 1
+                    && Math.Abs(dialog.DetailsText.TranslatePoint(new Point(), dialog).X
+                        - dialog.UseLlmChoice.TranslatePoint(new Point(), dialog).X) < 1
+                    && Math.Abs(dialog.DetailsText.TranslatePoint(new Point(), dialog).X
+                        - dialog.ClipboardChoice.TranslatePoint(new Point(), dialog).X) < 1
+                    && dialog.RequestButton.TranslatePoint(new Point(), dialog).X
+                        >= dialog.DetailsText.TranslatePoint(new Point(dialog.DetailsText.ActualWidth, 0), dialog).X,
+                    "The Restoration request card did not match the single-button Marine Life layout.");
                 Check(dialog.ResponseView.ActualHeight > 40 && !dialog.PromptText.IsVisible
                     && dialog.CopyImageButton.TranslatePoint(new Point(dialog.CopyImageButton.ActualWidth, dialog.CopyImageButton.ActualHeight), dialog).X <= dialog.ActualWidth,
                     $"Provider controls crowded out the reply or copy controls at the minimum dialog size: "
                     + $"response height {dialog.ResponseView.ActualHeight}, prompt visible {dialog.PromptText.IsVisible}, "
                     + $"copy right {dialog.CopyImageButton.TranslatePoint(new Point(dialog.CopyImageButton.ActualWidth, 0), dialog).X}, width {dialog.ActualWidth}.");
                 dialog.PromptDetails.IsExpanded = true;
+                dialog.ClipboardChoice.IsChecked = true;
+                dialog.UseLlmChoice.IsChecked = true;
                 dialog.UpdateLayout();
                 Check(dialog.PromptText.IsVisible && dialog.RestorationOutlookText.IsVisible,
                     $"The full prompt and outlook could not be opened in LLM mode: expanded {dialog.PromptDetails.IsExpanded}, "
@@ -205,7 +219,7 @@ internal static partial class Program
                         store.Save(settings);
                     dialog.ShowPrompt(new(prompt, null));
                     Check(dialog.ClipboardChoice.IsChecked == true && !dialog.UseLlmChoice.IsEnabled
-                        && Equals(dialog.RequestButton.Content, "Build prompt"),
+                        && Equals(dialog.RequestButton.Content, "Build prompt") && !dialog.PromptDetails.IsExpanded,
                         "An unconfigured saved default enabled LLM mode or silently selected another provider.");
                 }
             }
@@ -719,8 +733,15 @@ internal static partial class Program
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var promptWindow = window.PromptWindow ?? throw new InvalidOperationException("The prompt window did not open.");
                 Check(promptWindow.Prompt is null && copies.Count == 0 && !editor.IsBusy
-                    && promptWindow.CompositePreview.Source is BitmapSource { IsFrozen: true },
+                    && promptWindow.CompositePreview.Source is BitmapSource { IsFrozen: true } && !promptWindow.PromptDetails.IsExpanded,
                     "Opening Restoration gathered data, copied a prompt, or omitted its preview.");
+                await promptWindow.PreviewTask;
+                var openingPreview = (BitmapSource)promptWindow.CompositePreview.Source;
+                Check(openingPreview.IsFrozen && openingPreview.PixelWidth == 992 && openingPreview.PixelHeight > 360
+                    && promptWindow.Prompt is null && copies.Count == 0 && !editor.IsBusy,
+                    "Opening Restoration did not show its original/parade composite independently of prompt building.");
+                var openingParade = new CroppedBitmap(openingPreview, new Int32Rect(16, openingPreview.PixelHeight - 16 - 360, 960, 360));
+                CheckParadeTraces(ReadPixels(openingParade), 960, 360, [65, 140, 170]);
                 promptWindow.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await promptWindow.RequestTask;
                 const string headline = "Restoration likelihood 30% (very poor) | red absent, blue cast";
@@ -764,6 +785,8 @@ internal static partial class Program
                     && prompt.PreviewComposite is { IsFrozen: true } && ReferenceEquals(promptWindow.CompositePreview.Source, prompt.PreviewComposite)
                     && promptWindow.CopyStatus.Text.StartsWith("Prompt text, formatted prompt, and images A + B copied to the clipboard at", StringComparison.Ordinal),
                     "The prompt window did not show the gathered prompt.");
+                Check(!promptWindow.PromptDetails.IsExpanded, "Building a clipboard prompt expanded the details automatically.");
+                promptWindow.PromptDetails.IsExpanded = true;
                 promptWindow.UpdateLayout();
                 Check(promptWindow.RestorationOutlookLabel.Text == "Restoration Outlook - Very poor (30%)"
                     && promptWindow.RestorationOutlookText.IsVisible && promptWindow.RestorationOutlookText.IsReadOnly
@@ -840,6 +863,10 @@ internal static partial class Program
                 int copiesBeforeChange = copies.Count;
                 await editor.LoadAsync(CreateFixture("restoration-new-source.png", 24, 16));
                 await WaitForPreview(editor);
+                editor.RotateRight();
+                await WaitForPreview(editor);
+                Check(editor.CaptureRestorationPreview() is { IsFrozen: true, PixelWidth: 16, PixelHeight: 24 },
+                    "The opening Restoration snapshot did not respect rotation.");
                 promptWindow.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await promptWindow.RequestTask;
                 Check(copies.Count == copiesBeforeChange && ReferenceEquals(previewSnapshot, promptWindow.CompositePreview.Source)
@@ -855,11 +882,14 @@ internal static partial class Program
                     return lateBuild.Task;
                 });
                 closingDialog.Show();
+                var closedPreview = closingDialog.CompositePreview.Source;
                 closingDialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 closingDialog.Close();
                 lateBuild.SetResult(new(prompt, null));
                 await closingDialog.RequestTask;
-                Check(buildToken.IsCancellationRequested && closingDialog.Prompt is null && copies.Count == copiesBeforeChange,
+                await closingDialog.PreviewTask;
+                Check(buildToken.IsCancellationRequested && closingDialog.Prompt is null && copies.Count == copiesBeforeChange
+                    && ReferenceEquals(closedPreview, closingDialog.CompositePreview.Source),
                     "Closing during a build allowed a late prompt to appear or be copied.");
 
                 var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(promptWindow)!, 0, Key.Escape)
@@ -916,6 +946,10 @@ internal static partial class Program
                 Click();
                 var dialog = window.PromptWindow!;
                 Check(dialog.Prompt is null && !editor.IsBusy && copies.Count == 0, "Opening video Restoration started gathering.");
+                await dialog.PreviewTask;
+                Check(dialog.CompositePreview.Source is BitmapSource { PixelWidth: >= 992, PixelHeight: > 360 }
+                    && dialog.Prompt is null && copies.Count == 0 && !editor.IsBusy,
+                    "Opening video Restoration omitted the parade or started prompt gathering.");
                 void Build() => dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Build();
                 Check(editor.IsGatheringLlmPrompt && editor.IsBusy && (string)button.Content == "Cancel prompt" && button.IsEnabled,

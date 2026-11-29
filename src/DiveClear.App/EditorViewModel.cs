@@ -1818,10 +1818,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     internal BitmapSource? CaptureRestorationPreview()
     {
         PausePlayback();
-        EnsureOriginalPreview();
-        var preview = originalBitmap?.CloneCurrentValue();
-        preview?.Freeze();
-        return preview;
+        return original?.ToBitmap(rotationDegrees);
     }
 
     public void CancelLlmPrompt() => llmPromptCancellation?.Cancel();
