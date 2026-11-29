@@ -68,15 +68,21 @@ To get through a large folder faster:
 
 - **Restoration outlook before you spend time editing.** See an estimated restoration likelihood and the channel findings behind it, colored green for 75-100%, yellow for 34-74%, and red for 33% or less. This is a statistical guide, not a guarantee or a judgment of focus, composition, or subject quality.
 
-- **AI-ready advice with your actual settings.** Generate a prompt containing the original preview, RGB parade, measured statistics, and SeaClear controls, then copy it into your chosen image-capable AI tool. **AI prompt** is in the header's Adjustments box. The instructions live in an editable `LlmPrompt.md` beside the application, so you can customize them without rebuilding.
+- **AI-ready advice with your actual settings.** Generate a prompt containing the original preview, RGB parade, measured statistics, and SeaClear controls, then copy it into your chosen image-capable AI tool. **Restoration** is in the header's **AI** box. The instructions live in an editable `LlmPrompt.md` beside the application, so you can customize them without rebuilding.
 
-- **What fish is that?** **AI Prompt Identify** in the Files box (**Ctrl+Shift+I**) asks where you took the shot, then copies a fish-identification prompt with the corrected photo or the video frame on screen, ready to paste into an AI chat. Its wording is in an editable `FishIdPrompt.md` beside the application.
+- **Identify Marine Life.** **Identify Marine Life** in the **AI** box (**Ctrl+Shift+I**) asks where you took the shot, then sends the full prompt and corrected photo or displayed video still to your saved OpenAI or Claude connection. The reply identifies visible organisms and gives their positions and approximate bounding boxes. Without a configured LLM, or if you opt out, copy the prompt and image into an AI chat instead. Edit `MarineLifePrompt.md` beside the application to change the wording.
 
 - **All the metadata in one place.** The page icon above the preview (**Ctrl+Shift+M**) lists every EXIF, GPS, XMP, and IPTC field of a photo, or every container, stream, and tag of a video, in collapsible sections with a filter and copy.
 
 ## Get started
 
 SeaClear is a **Windows desktop application** (tested on Windows 11). For a portable download, choose `SeaClear-win-x64.zip` for Intel/AMD PCs or `SeaClear-win-arm64.zip` for ARM64 PCs, extract the **entire ZIP**, and double-click `SeaClear.exe`. Keep the extracted files together. These bundles include the .NET desktop runtime and native FFmpeg video tools: no installer, administrator access, separate downloads, or internet connection is needed to run them.
+
+### Optional LLM connection setup
+
+Click **Configure LLM** in the header's **AI** box, or press **Ctrl+Shift+K**, to configure OpenAI or Claude. Each provider has its own API URI, model ID, and masked access key. **Save settings** keeps both profiles and the selected provider in `%LOCALAPPDATA%\SeaClear\config.json`; keys are encrypted for your Windows user.
+
+**Test connection** sends a short message and displays the reply. **Identify Marine Life** opens maximized and offers a **Model** dropdown for all configured providers, shown only when **Use configured LLM** is selected. The choices show each provider and its saved model. **Restoration** also opens maximized, with the same request-mode controls, a provider/model dropdown for successful saved connections, collapsible prompt details, and readable/raw response views. Its left preview has no Image A/B labels; prompt attachments retain their labels. Changing the URI, model, or key clears that test result. API access and credits are separate from chat subscriptions, and requests may incur charges. Connection tests send only text. Both dialogs offer **Copy/paste details instead** without making an API call. **Restoration** starts in clipboard mode; choose **Use configured LLM**, then **Ask LLM** to send its complete prompt and images A + B for advice. No settings are applied automatically.
 
 ### Build from source
 
@@ -102,7 +108,7 @@ Bundling downloads missing video tools automatically and publishes a self-contai
 
 ## Keep expectations realistic
 
-SeaClear processes media locally and does not upload it to an AI service; copying a prompt into an external tool is your choice. Edits do not overwrite source pixels, but review actions can move originals or send them to the Recycle Bin.
+SeaClear's color processing stays local. **Marine Life** uploads the current edited image and identification prompt only when you request identification with **Use configured LLM** enabled. The prompt includes the filename, typed location, capture date, and video still time, but not GPS tags or the source folder. You can use the clipboard instead. Edits do not overwrite source pixels, but review actions can move originals or send them to the Recycle Bin.
 
 Underwater correction cannot recover color or detail that was never recorded. SeaClear currently processes 8-bit SDR imagery, not HDR, and it does not provide RAW/HEIC photo import, local masks, backscatter removal, or saved editing projects. Video keyframes are session edits, so export your result before moving on.
 

@@ -1,10 +1,13 @@
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -31,6 +34,123 @@ internal static partial class Program
 
     private static async Task RunLlmPromptTests()
     {
+        await TestAsync("Restoration selects providers, sends complete text and both images, and supports clipboard and cancellation", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "restoration choices", "config.json"));
+            var settings = new LlmConnectionSettings
+            {
+                OpenAI = new("https://openai.example.test/responses", "openai-test", "demo-openai-key", true),
+                Claude = new("https://claude.example.test/messages", "claude-test", "demo-claude-key", true)
+            };
+            store.Save(settings);
+            var calls = new List<LlmProvider>();
+            var completion = new TaskCompletionSource<HttpResponseMessage>();
+            LlmPrompt? sentPrompt = null;
+            using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
+            {
+                var provider = request.Headers.Authorization is null ? LlmProvider.Claude : LlmProvider.OpenAI;
+                calls.Add(provider);
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                var root = body.RootElement;
+                var content = provider == LlmProvider.Claude ? root.GetProperty("messages")[0].GetProperty("content")
+                    : root.GetProperty("input")[0].GetProperty("content");
+                string text = (provider == LlmProvider.Claude ? content[1] : content[0]).GetProperty("text").GetString()!;
+                string image = provider == LlmProvider.Claude ? content[0].GetProperty("source").GetProperty("data").GetString()!
+                    : content[1].GetProperty("image_url").GetString()!.Split(',')[1];
+                var attached = Decode(Convert.FromBase64String(image));
+                Check(text == sentPrompt!.Markdown && attached.PixelWidth == sentPrompt.Composite.PixelWidth
+                    && attached.PixelHeight == sentPrompt.Composite.PixelHeight
+                    && root.GetProperty("model").GetString() == settings.Profile(provider).Model
+                    && request.RequestUri == new Uri(settings.Profile(provider).Uri),
+                    "Restoration omitted full text, combined images A + B, or selected connection settings.");
+                if (calls.Count <= 2)
+                    return await completion.Task;
+                if (calls.Count == 3)
+                    return LlmReply("""{"error":{"message":"Rejected demo-openai-key"}}""", HttpStatusCode.Unauthorized);
+                await Task.Delay(Timeout.Infinite, token);
+                return LlmReply("{}");
+            }));
+            var copies = new List<IDataObject>();
+            var sink = LlmPromptClipboard.Sink;
+            LlmPromptClipboard.Sink = copies.Add;
+            var window = new MainWindow { ConnectionStore = store, IdentificationService = new LlmConnectionService(client) };
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                await window.Editor.LoadAsync(CreateFixture("restoration-choice.png", 32, 24));
+                await WaitForPreview(window.Editor);
+                ((Button)window.FindName("LlmPromptButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await window.LlmPromptTask;
+                var dialog = window.PromptWindow!;
+                sentPrompt = dialog.Prompt;
+                Check(dialog.WindowState == WindowState.Maximized && dialog.ClipboardChoice.IsChecked == true
+                    && dialog.UseLlmChoice.IsEnabled && dialog.RequestButton.IsDefault && calls.Count == 0,
+                    "Opening restoration sent data or changed the existing clipboard default.");
+                dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.RequestTask;
+                Check(copies.Count == 2 && copies[^1].GetDataPresent(DataFormats.Html) && copies[^1].GetDataPresent("PNG"),
+                    "Explicit clipboard mode did not retain the full prompt and images.");
+                dialog.UseLlmChoice.IsChecked = true;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.Claude;
+                Check(dialog.ProviderPanel.IsVisible && dialog.ProviderChoice.Items.Count == 2 && calls.Count == 0,
+                    "Both working providers were not offered, or changing mode sent data.");
+                dialog.WindowState = WindowState.Normal;
+                dialog.Width = dialog.MinWidth;
+                dialog.Height = dialog.MinHeight;
+                dialog.UpdateLayout();
+                Check(dialog.ResponseView.ActualHeight > 40 && !dialog.PromptText.IsVisible
+                    && dialog.CopyImageButton.TranslatePoint(new Point(dialog.CopyImageButton.ActualWidth, dialog.CopyImageButton.ActualHeight), dialog).X <= dialog.ActualWidth,
+                    $"Provider controls crowded out the reply or copy controls at the minimum dialog size: "
+                    + $"response height {dialog.ResponseView.ActualHeight}, prompt visible {dialog.PromptText.IsVisible}, "
+                    + $"copy right {dialog.CopyImageButton.TranslatePoint(new Point(dialog.CopyImageButton.ActualWidth, 0), dialog).X}, width {dialog.ActualWidth}.");
+                dialog.PromptDetails.IsExpanded = true;
+                Check(dialog.PromptText.IsVisible && dialog.RestorationOutlookText.IsVisible,
+                    "The full prompt and outlook could not be opened in LLM mode.");
+                dialog.PromptDetails.IsExpanded = false;
+                dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.WaitingProgress.IsIndeterminate && !dialog.ProviderChoice.IsEnabled && !dialog.ClipboardChoice.IsEnabled,
+                    "A pending request did not animate or lock its request choices.");
+                const string reply = "## Advice\n\nUse a **small** red gain increase.";
+                completion.SetResult(LlmReply(JsonSerializer.Serialize(new { content = new[] { new { type = "text", text = reply } } })));
+                await dialog.RequestTask;
+                Check(calls.SequenceEqual(new[] { LlmProvider.Claude }) && copies.Count == 2
+                    && new TextRange(dialog.ResponseView.Document.ContentStart, dialog.ResponseView.Document.ContentEnd).Text.Contains("small", StringComparison.Ordinal)
+                    && !dialog.WaitingProgress.IsIndeterminate, "The reply did not render or the wrong provider was called.");
+                Check(dialog.RawResponseChoice.IsEnabled && dialog.ResponseView.IsVisible && !dialog.ResponseText.IsVisible
+                    && !dialog.PromptDetails.IsExpanded, "Restoration did not default to the readable response with collapsed details.");
+                dialog.RawResponseChoice.IsChecked = true;
+                Check(dialog.ResponseText.IsVisible && !dialog.ResponseView.IsVisible && dialog.ResponseText.Text == reply && calls.Count == 1,
+                    "Raw view changed the reply or sent another request.");
+                dialog.RawResponseChoice.IsChecked = false;
+                completion = new TaskCompletionSource<HttpResponseMessage>();
+                dialog.ProviderChoice.SelectedValue = LlmProvider.OpenAI;
+                dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var oldRequest = dialog.RequestTask;
+                dialog.ShowPrompt(new(sentPrompt!, null));
+                completion.SetResult(LlmReply("""{"output":[{"content":[{"type":"output_text","text":"Stale advice"}]}]}"""));
+                await oldRequest;
+                Check(dialog.ResponseView.Document.Blocks.Count == 0 && !dialog.WaitingProgress.IsIndeterminate,
+                    "A stale reply replaced the newly displayed prompt.");
+                Check(dialog.ResponseText.Text.Length == 0 && !dialog.RawResponseChoice.IsEnabled,
+                    "Replacing the prompt retained raw response state.");
+                dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.RequestTask;
+                Check(dialog.CopyStatus.Text.Contains("HTTP 401", StringComparison.Ordinal)
+                    && !dialog.CopyStatus.Text.Contains("demo-openai-key", StringComparison.Ordinal),
+                    "Restoration errors hid failure or revealed a key.");
+                dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.CancelRequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.RequestTask;
+                Check(dialog.CopyStatus.Text == "Restoration request canceled." && !dialog.WaitingProgress.IsIndeterminate
+                    && dialog.ProviderChoice.IsEnabled, "Cancel did not stop the request and restore its controls.");
+                dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.Close();
+                await dialog.RequestTask;
+                Check(!dialog.WaitingProgress.IsIndeterminate && calls.Count == 5, "Close did not cancel the request.");
+            }
+            finally { window.Close(); LlmPromptClipboard.Sink = sink; }
+        });
+
         Test("LLM prompt reloads external Markdown edits for text and HTML while retaining live data and images", () =>
         {
             string path = Path.Combine(TemporaryDirectory, "editable-llm-prompt.md");
@@ -482,6 +602,18 @@ internal static partial class Program
                 }
             Check(imageTop > 0 && a >= 40 && b >= 40 && misplaced == 0,
                 $"Badges were misplaced (image top {imageTop}, A {a}, B {b}, elsewhere {misplaced}).");
+            var preview = LlmPromptService.RenderComposite(image, "Image A: caption", parade, "Image B: caption", labelImages: false);
+            byte[] previewPixels = ReadPixels(preview);
+            Check(preview.IsFrozen && preview.PixelWidth == width && preview.PixelHeight == composite.PixelHeight
+                && !previewPixels.SequenceEqual(pixels), "The unlabeled preview did not differ from the labeled attachment.");
+            for (int y = 0; y < 300; y++)
+                Check(previewPixels.AsSpan(((imageTop + y) * width + imageLeft) * 4, 400 * 4)
+                    .SequenceEqual(gray.AsSpan(y * 400 * 4, 400 * 4)), "Removing image labels changed or covered the original image.");
+            int previewBadges = 0;
+            for (int i = 0; i < previewPixels.Length; i += 4)
+                if (previewPixels[i + 2] <= 140 && previewPixels[i + 1] >= 170 && previewPixels[i] >= 150)
+                    previewBadges++;
+            Check(previewBadges == 0, "An Image A or Image B badge remained in the displayed preview.");
         });
 
         await TestAsync("LLM prompt gathers a photo, copies rich clipboard data, and shows the prompt window", async () =>
@@ -496,7 +628,7 @@ internal static partial class Program
                 await ShowLinkedRgbWindowAsync(window);
                 var editor = window.Editor;
                 var button = (Button)window.FindName("LlmPromptButton");
-                Check(!button.IsEnabled && (string)button.Content == "AI prompt" && !editor.CanGatherLlmPrompt,
+                Check(!button.IsEnabled && (string)button.Content == "Restoration" && !editor.CanGatherLlmPrompt,
                     "LLM prompt was available without media.");
 
                 var adjustments = FindLogical<AdjustmentControl>(window).ToArray();
@@ -554,10 +686,10 @@ internal static partial class Program
                 Check(prompt.Composite.PixelWidth == 992 && prompt.Composite.IsFrozen
                     && Decode(prompt.CompositePng).PixelWidth == 992, "The combined image had the wrong size.");
 
-                Check(promptWindow.IsVisible && promptWindow.Title == "SeaClear | AI prompt | llm-prompt.png"
-                    && promptWindow.PromptTitle.Text == "AI prompt for llm-prompt.png" && promptWindow.PromptHeadline.Text == headline
+                Check(promptWindow.IsVisible && promptWindow.Title == "SeaClear | Restoration | llm-prompt.png"
+                    && promptWindow.PromptTitle.Text == "Restoration for llm-prompt.png" && promptWindow.PromptHeadline.Text == headline
                     && promptWindow.PromptText.Text == prompt.Markdown.ReplaceLineEndings(Environment.NewLine)
-                    && ReferenceEquals(promptWindow.CompositePreview.Source, prompt.Composite)
+                    && prompt.PreviewComposite is { IsFrozen: true } && ReferenceEquals(promptWindow.CompositePreview.Source, prompt.PreviewComposite)
                     && promptWindow.CopyStatus.Text.StartsWith("Prompt text, formatted prompt, and images A + B copied to the clipboard at", StringComparison.Ordinal),
                     "The prompt window did not show the gathered prompt.");
                 promptWindow.UpdateLayout();
@@ -565,7 +697,7 @@ internal static partial class Program
                     && promptWindow.RestorationOutlookText.IsVisible && promptWindow.RestorationOutlookText.IsReadOnly
                     && promptWindow.RestorationOutlookText.Text == prompt.RestorationSummary.ReplaceLineEndings(Environment.NewLine)
                     && promptWindow.RestorationOutlookText.Text.Contains("30% (very poor)", StringComparison.Ordinal)
-                    && promptWindow.PromptTextLabel.Text == "AI Prompt"
+                    && promptWindow.PromptTextLabel.Text == "Restoration prompt"
                     && promptWindow.RestorationOutlookText.TranslatePoint(new Point(), promptWindow).X
                         > promptWindow.CompositePreview.TranslatePoint(new Point(), promptWindow).X
                     && promptWindow.CompositePreview.TranslatePoint(new Point(), promptWindow).Y
@@ -573,10 +705,10 @@ internal static partial class Program
                     && promptWindow.RestorationOutlookText.TranslatePoint(new Point(0, promptWindow.RestorationOutlookText.ActualHeight), promptWindow).Y
                         < promptWindow.PromptTextLabel.TranslatePoint(new Point(), promptWindow).Y
                     && promptWindow.PromptTextLabel.TranslatePoint(new Point(0, promptWindow.PromptTextLabel.ActualHeight), promptWindow).Y
-                        <= promptWindow.PromptAdvice.TranslatePoint(new Point(), promptWindow).Y
+                        <= promptWindow.PromptText.TranslatePoint(new Point(), promptWindow).Y
                     && promptWindow.PromptAdvice.IsVisible && promptWindow.PromptAdvice.Text.StartsWith("Paste into Claude", StringComparison.Ordinal)
                     && promptWindow.PromptAdvice.TranslatePoint(new Point(0, promptWindow.PromptAdvice.ActualHeight), promptWindow).Y
-                        <= promptWindow.PromptText.TranslatePoint(new Point(), promptWindow).Y,
+                        <= promptWindow.PromptDetails.TranslatePoint(new Point(), promptWindow).Y,
                     "The outlook and labeled full prompt were not arranged separately on the right.");
                 foreach (var (verdict, likelihood, expected, color) in new[]
                 {
@@ -676,7 +808,7 @@ internal static partial class Program
                 Check(Escape(), "Esc did not cancel gathering.");
                 await window.LlmPromptTask;
                 Check(editor.Status == "AI prompt cancelled." && copies.Count == 0 && window.PromptWindow is null && !editor.IsBusy
-                    && (string)button.Content == "AI prompt", "Esc did not cancel cleanly: " + editor.Status);
+                    && (string)button.Content == "Restoration", "Esc did not cancel cleanly: " + editor.Status);
                 Click();
                 Click();
                 await window.LlmPromptTask;

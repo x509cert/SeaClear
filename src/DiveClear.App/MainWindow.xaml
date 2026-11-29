@@ -160,11 +160,7 @@
                             Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}"
                             AutomationProperties.AutomationId="FilesGroup">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="Files" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Button x:Name="IdentifyButton" Content="AI Prompt Identify" Click="Identify_Click" Padding="6,5" FontSize="11"
-                                    IsEnabled="{Binding CanIdentify}"
-                                    ToolTip="Build a prompt that asks AI to identify the fish in this photo or the video frame on screen; asks where you took it (Ctrl+Shift+I)"
-                                    AutomationProperties.Name="Identify fish" AutomationProperties.AutomationId="Identify"/>
+                            <TextBlock x:Name="FilesGroupLabel" Text="Files" Style="{StaticResource HeaderGroupLabel}"/>
                             <Button x:Name="FloatMediaRibbonButton" Content="Float" Click="FloatMediaRibbon_Click" Padding="6,5" FontSize="11"
                                     Margin="4,0,0,0" ToolTip="Move the file ribbon into a separate window" AutomationProperties.AutomationId="FloatMediaRibbon"/>
                             <Button x:Name="ToggleMediaRibbonButton" Content="Hide" Click="ToggleMediaRibbon_Click" Padding="6,5" FontSize="11"
@@ -175,7 +171,7 @@
                     <Border x:Name="AdjustmentsGroup" Style="{StaticResource HeaderGroup}"
                             AutomationProperties.AutomationId="AdjustmentsGroup">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="Adjustments" Style="{StaticResource HeaderGroupLabel}"/>
+                            <TextBlock x:Name="AdjustmentsGroupLabel" Text="Adjustments" Style="{StaticResource HeaderGroupLabel}"/>
                             <Button Content="Reset" Padding="6,5" FontSize="11" Click="Reset_Click" IsEnabled="{Binding CanEdit}"
                                     ToolTip="Reset to neutral and restore rotation/full video range. Ctrl+Z instead restores the correction applied when the asset loaded."
                                     AutomationProperties.AutomationId="ResetCorrection"/>
@@ -185,10 +181,33 @@
                             <Button x:Name="ToggleAdjustmentsButton" Content="Hide" Padding="6,5" FontSize="11" Margin="4,0,0,0"
                                     Click="ToggleAdjustments_Click" ToolTip="Hide the Adjustments pane"
                                     AutomationProperties.Name="Hide adjustments" AutomationProperties.AutomationId="ToggleAdjustments"/>
-                            <Button x:Name="LlmPromptButton" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
-                                    IsEnabled="{Binding CanToggleLlmPrompt}" Padding="6,5" FontSize="11" Margin="4,0,0,0"
-                                    ToolTip="Copy a color-correction prompt for AI: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
-                                    AutomationProperties.Name="AI prompt" AutomationProperties.AutomationId="LlmPrompt"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="AiGroup" Style="{StaticResource HeaderGroup}" AutomationProperties.AutomationId="AiGroup">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="AI" Style="{StaticResource HeaderGroupLabel}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Button x:Name="LlmConnectionButton" Content="Configure LLM" Click="LlmConnection_Click" Padding="6,5" FontSize="11"
+                                        ToolTip="Configure and test OpenAI or Claude (Ctrl+Shift+K)"
+                                        AutomationProperties.Name="Configure LLM" AutomationProperties.AutomationId="LlmConnection"/>
+                                <Button x:Name="IdentifyButton" Grid.Column="1" Content="Identify Marine Life" Click="Identify_Click"
+                                        Padding="6,5" FontSize="11" Margin="4,0,0,0" IsEnabled="{Binding CanIdentify}"
+                                        ToolTip="Identify marine life and its position in this photo or video still using your configured LLM, or build a prompt to copy (Ctrl+Shift+I)"
+                                        AutomationProperties.Name="Identify Marine Life" AutomationProperties.AutomationId="Identify"/>
+                                <Button x:Name="LlmPromptButton" Grid.Column="2" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
+                                        IsEnabled="{Binding CanToggleLlmPrompt}" Padding="6,5" FontSize="11" Margin="4,0,0,0"
+                                        ToolTip="Build a restoration prompt for AI: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
+                                        AutomationProperties.Name="Restoration" AutomationProperties.AutomationId="LlmPrompt"/>
+                            </Grid>
                         </StackPanel>
                     </Border>
                     <Button x:Name="StarredButton" Click="Starred_Click" Margin="0,0,6,0" Padding="8,7"
@@ -229,6 +248,15 @@
                                   Data="M 9,5 L 9,5.2 M 9,8 L 9,13"/>
                         </Grid>
                     </Button>
+                    <Button x:Name="HeaderHelpButton" Click="Help_Click" Padding="10" Margin="8,0,0,0"
+                            ToolTip="How SeaClear works (F1)" AutomationProperties.Name="How SeaClear works"
+                            AutomationProperties.AutomationId="HeaderHowItWorks">
+                        <Grid Width="18" Height="18">
+                            <Ellipse Stroke="#E8F0F4" StrokeThickness="1.6"/>
+                            <TextBlock Text="?" FontSize="14" FontWeight="Bold" Foreground="#E8F0F4"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
+                        </Grid>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
@@ -245,8 +273,8 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                <DockPanel x:Name="MediaTitleStrip">
+                    <StackPanel x:Name="MediaToolbar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
                         <Button x:Name="StarButton" Click="Star_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding CanStar}"
                                 ToolTip="{Binding StarToolTip}" AutomationProperties.Name="Star"
                                 AutomationProperties.AutomationId="Star">
@@ -323,7 +351,7 @@
                             </Grid>
                         </Button>
                     </StackPanel>
-                    <StackPanel Margin="0,0,14,0" VerticalAlignment="Center">
+                    <StackPanel x:Name="MediaInfoPanel" DockPanel.Dock="Left" Margin="0,0,14,0" VerticalAlignment="Center">
                         <Grid HorizontalAlignment="Left">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -380,27 +408,33 @@
                                 AutomationProperties.AutomationId="SeaClearEditIndicator">
                             <TextBlock Text="Previously edited by SeaClear" Foreground="#4DDCC3" FontSize="11" FontWeight="SemiBold"/>
                         </Border>
-                        <Border x:Name="MissingRedNotice" Margin="0,6,0,0" Padding="8,6" Background="#332C2436"
-                                BorderBrush="#C0A7FF" BorderThickness="1" CornerRadius="4"
-                                Visibility="{Binding HasMissingRed, Converter={StaticResource BoolVisibility}}"
-                                AutomationProperties.AutomationId="MissingRedNotice"
-                                ToolTip="The displayed source averages at most 1/255 red, while green or blue averages at least 10/255. Fully transparent pixels are ignored.">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Grid x:Name="MissingRedIcon" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Top"
-                                      AutomationProperties.Name="Warning" AutomationProperties.AutomationId="MissingRedIcon">
-                                    <Ellipse Stroke="#FF4D5A" StrokeThickness="1.5"/>
-                                    <Path Stroke="#FF4D5A" StrokeThickness="2" Data="M 9,4 L 9,10 M 9,12 L 9,14"/>
-                                </Grid>
-                                <TextBlock x:Name="MissingRedMessage" Grid.Column="1"
-                                           Text="The source has almost no red. Consider using the Apply Red Filter option in the Adjustments menu"
-                                           TextWrapping="Wrap" Foreground="#E5D8FF" FontSize="11"/>
-                            </Grid>
-                        </Border>
                     </StackPanel>
+                    <!-- Fills the space between the file details and the toolbar; never taller than the toolbar, so it cannot move the preview. -->
+                    <Border x:Name="MissingRedNotice" Margin="0,0,8,0" Padding="8,4" Background="#332C2436"
+                            BorderBrush="#C0A7FF" BorderThickness="1" CornerRadius="4"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                            MaxHeight="{Binding ActualHeight, ElementName=MediaToolbar}"
+                            Visibility="{Binding HasMissingRed, Converter={StaticResource BoolVisibility}}"
+                            AutomationProperties.AutomationId="MissingRedNotice">
+                        <Border.ToolTip>
+                            <TextBlock MaxWidth="360" TextWrapping="Wrap"
+                                       Text="The source has almost no red. Consider using the Apply Red Filter option in the Adjustments menu. The displayed source averages at most 1/255 red, while green or blue averages at least 10/255. Fully transparent pixels are ignored."/>
+                        </Border.ToolTip>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid x:Name="MissingRedIcon" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center"
+                                  AutomationProperties.Name="Warning" AutomationProperties.AutomationId="MissingRedIcon">
+                                <Ellipse Stroke="#FF4D5A" StrokeThickness="1.5"/>
+                                <Path Stroke="#FF4D5A" StrokeThickness="2" Data="M 9,4 L 9,10 M 9,12 L 9,14"/>
+                            </Grid>
+                            <TextBlock x:Name="MissingRedMessage" Grid.Column="1" VerticalAlignment="Center"
+                                       Text="The source has almost no red. Consider using the Apply Red Filter option in the Adjustments menu"
+                                       TextWrapping="Wrap" TextTrimming="WordEllipsis" Foreground="#E5D8FF" FontSize="11"/>
+                        </Grid>
+                    </Border>
                 </DockPanel>
                 <Border x:Name="PreviewSurface" Grid.Row="1" Background="#091219" BorderBrush="#243641"
                         BorderThickness="1" CornerRadius="10" ClipToBounds="True" Focusable="True"

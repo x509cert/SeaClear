@@ -126,12 +126,12 @@ internal static partial class Program
                 foreach (bool original in new[] { false, true })
                 {
                     editor.ShowOriginal = original;
-                    HoverPhotoTile(tile);
-                    await WaitForPhotoHover(window, "03-portrait.png");
                     window.Width = original ? 980 : 1280;
                     window.Height = original ? 660 : 880;
                     await Task.Delay(40);
                     window.UpdateLayout();
+                    HoverPhotoTile(tile);
+                    await WaitForPhotoHover(window, "03-portrait.png");
                     Point topLeft = card.TranslatePoint(new Point(), layout);
                     Point currentRight = comparison.TranslatePoint(new Point(comparison.ActualWidth, 0), layout);
                     Check(topLeft.X >= currentRight.X && topLeft.X + card.ActualWidth <= layout.ActualWidth

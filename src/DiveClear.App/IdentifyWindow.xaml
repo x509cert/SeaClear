@@ -1,10 +1,8 @@
 <Window x:Class="DiveClear.App.IdentifyWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="SeaClear | Identify" Icon="Assets/SeaClear.ico" Width="980" Height="820" MinWidth="640" MinHeight="480"
-        MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width}"
-        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Title="SeaClear | Marine Life" Icon="Assets/SeaClear.ico" Width="980" Height="820" MinWidth="640" MinHeight="480"
+        WindowState="Maximized" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="#14232D" Foreground="#E8F0F5" FontFamily="Segoe UI" FontSize="13"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Grid Margin="20">
@@ -15,11 +13,15 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,12">
-            <TextBlock x:Name="IdentifyTitle" Text="Identify fish" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="IdentifyTitle" Text="Identify Marine Life" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="StillDescription" Foreground="#B8CAD5" Margin="0,6,0,0" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="IdentifyStillDescription"/>
             <TextBlock x:Name="CopyStatus" Foreground="#9EB2BE" Margin="0,6,0,0" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="IdentifyCopyStatus"/>
+            <ProgressBar x:Name="WaitingProgress" Height="4" Margin="0,8,0,0" Visibility="Collapsed"
+                         Foreground="#4DDCC3" Background="#293C48" IsIndeterminate="False"
+                         AutomationProperties.Name="Waiting for Marine Life identification"
+                         AutomationProperties.AutomationId="IdentifyWaiting"/>
         </StackPanel>
         <Border Grid.Row="1" Background="#102029" BorderBrush="#293C48" BorderThickness="1" CornerRadius="4" Padding="12,10" Margin="0,0,0,12">
             <Grid>
@@ -31,6 +33,8 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Label x:Name="LocationLabel" Content="_Where was this taken?" Target="{Binding ElementName=LocationText}"
                        Foreground="#E8F0F5" Padding="0" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -39,10 +43,25 @@
                          AutomationProperties.LabeledBy="{Binding ElementName=LocationLabel}"
                          AutomationProperties.Name="Dive location" AutomationProperties.AutomationId="IdentifyLocation"/>
                 <Button x:Name="BuildButton" Grid.Column="2" Content="Build prompt" IsDefault="True" Click="Build_Click" Margin="10,0,0,0" Padding="14,5"
-                        ToolTip="Fill FishIdPrompt.md with this location and the still, then copy it to the clipboard (Enter)"
+                        ToolTip="Build the Marine Life prompt for this location and still (Enter)"
                         AutomationProperties.AutomationId="IdentifyBuild"/>
                 <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Foreground="#9EB2BE" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"
                            Text="Dive site, region, or country, e.g. &quot;Blue Corner, Palau&quot; or &quot;Red Sea, Egypt&quot;. Leave blank if you'd rather not say; the location narrows the likely species a lot. SeaClear never reads GPS tags for this."/>
+                <RadioButton x:Name="UseLlmChoice" GroupName="RequestMode" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0"
+                          Content="Use configured LLM (send prompt and image)" Foreground="#E8F0F5"
+                          Checked="UseLlm_Changed" Unchecked="UseLlm_Changed"
+                          AutomationProperties.AutomationId="IdentifyUseLlm"/>
+                <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0">
+                    <RadioButton x:Name="ClipboardChoice" GroupName="RequestMode" Content="Copy/paste details instead (no LLM call)"
+                                 Foreground="#E8F0F5" Checked="UseLlm_Changed"
+                                 AutomationProperties.AutomationId="IdentifyClipboardMode"/>
+                    <StackPanel x:Name="ProviderPanel" Orientation="Horizontal" Margin="0,8,0,0" Visibility="Collapsed">
+                        <Label Content="_Model:" Target="{Binding ElementName=ProviderChoice}" Foreground="#E8F0F5" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="ProviderChoice" MinWidth="240" MaxWidth="480" SelectionChanged="Provider_Changed"
+                                  DisplayMemberPath="Value" SelectedValuePath="Key"
+                                  AutomationProperties.Name="LLM model to identify marine life" AutomationProperties.AutomationId="IdentifyProvider"/>
+                    </StackPanel>
+                </StackPanel>
             </Grid>
         </Border>
         <Grid Grid.Row="2">
@@ -50,37 +69,85 @@
                 <ColumnDefinition Width="2*" MinWidth="200"/>
                 <ColumnDefinition Width="3*" MinWidth="260"/>
             </Grid.ColumnDefinitions>
-            <Border Background="#0C171F" BorderBrush="#293C48" BorderThickness="1" Margin="0,0,12,0">
-                <Image x:Name="StillPreview" Stretch="Uniform" VerticalAlignment="Top" Margin="6" RenderOptions.BitmapScalingMode="HighQuality"
+            <Grid x:Name="StillLayout" Margin="0,0,12,0" SizeChanged="StillPreview_SizeChanged">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Border Background="#0C171F" BorderBrush="#293C48" BorderThickness="1">
+                    <Grid ClipToBounds="True">
+                        <Image x:Name="StillPreview" Stretch="Uniform" VerticalAlignment="Top" Margin="6" RenderOptions.BitmapScalingMode="HighQuality"
+                       SizeChanged="StillPreview_SizeChanged"
                        AutomationProperties.Name="Image to identify" AutomationProperties.AutomationId="IdentifyStill"/>
-            </Border>
+                        <Canvas x:Name="IdentificationOverlay" Margin="6" IsHitTestVisible="False" ClipToBounds="True"
+                                SizeChanged="StillPreview_SizeChanged">
+                            <Rectangle x:Name="SelectedOutline" Stroke="#4DDCC3" StrokeThickness="3" Fill="#164DDCC3" Visibility="Collapsed"/>
+                        </Canvas>
+                    </Grid>
+                </Border>
+                <ScrollViewer x:Name="IdentifiedPanel" Grid.Row="1" Margin="0,10,0,0" Visibility="Collapsed"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <TextBlock Text="Click an identified item to highlight it" Foreground="#B8CAD5" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                        <ListBox x:Name="IdentifiedItems" DisplayMemberPath="Name" MaxHeight="140"
+                                 Background="#14212A" Foreground="#E8F0F4" BorderBrush="#293C48"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="IdentifiedItem_SelectionChanged"
+                                 AutomationProperties.Name="Identified marine life" AutomationProperties.AutomationId="IdentifyItems"/>
+                        <TextBlock x:Name="HighlightStatus" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,6,0,0" FontSize="12"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
             <Grid Grid.Column="1">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
+                    <RowDefinition x:Name="PromptRow" Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition x:Name="ResponseRow" Height="0"/>
                 </Grid.RowDefinitions>
                 <StackPanel Margin="0,0,0,6">
-                    <TextBlock x:Name="PromptTextLabel" Text="Fish ID prompt" FontSize="14" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="PromptTextLabel" Text="Marine Life prompt" FontSize="14" FontWeight="SemiBold"/>
                     <TextBlock x:Name="PromptAdvice" Margin="0,4,0,0" TextWrapping="Wrap"
-                               Text="Paste into Claude (Opus or Sonnet), ChatGPT, Copilot, or xAI Grok. If the image doesn't appear, click Copy text and paste, then click Copy image and paste again. Edit FishIdPrompt.md beside SeaClear.exe to change the wording."
+                               Text="Use your configured LLM, or copy the prompt and image into an AI chat. Edit MarineLifePrompt.md beside SeaClear.exe to change the wording."
                                AutomationProperties.AutomationId="IdentifyAdvice"/>
                 </StackPanel>
-                <TextBox x:Name="PromptText" Grid.Row="1" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
+                <Expander x:Name="PromptDetails" Grid.Row="1" Header="View prompt" Foreground="#E8F0F4" IsExpanded="True">
+                    <TextBox x:Name="PromptText" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
                          TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Background="#14212A" Foreground="#E8F0F4"
                          BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                          AutomationProperties.LabeledBy="{Binding ElementName=PromptTextLabel}"
-                         AutomationProperties.Name="Fish ID prompt text" AutomationProperties.AutomationId="IdentifyPromptText"/>
+                         AutomationProperties.Name="Marine Life prompt text" AutomationProperties.AutomationId="IdentifyPromptText"/>
+                </Expander>
+                <DockPanel x:Name="ResponseLabel" Grid.Row="2" Margin="0,10,0,6" Visibility="Collapsed">
+                    <CheckBox x:Name="RawResponseChoice" DockPanel.Dock="Right" Content="Raw response" IsEnabled="False"
+                              Checked="RawResponse_Changed" Unchecked="RawResponse_Changed" Margin="12,0,0,0"
+                              ToolTip="Show the original, unformatted reply from the LLM"
+                              AutomationProperties.AutomationId="IdentifyRawResponse"/>
+                    <TextBlock Text="Marine Life identification" FontSize="14" FontWeight="SemiBold"/>
+                </DockPanel>
+                <Grid x:Name="ResponsePanel" Grid.Row="3" Visibility="Collapsed">
+                    <RichTextBox x:Name="ResponseView" IsReadOnly="True" IsUndoEnabled="False" IsDocumentEnabled="True"
+                                 Background="#14212A" Foreground="#E8F0F4" BorderBrush="#293C48" Padding="12"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                 AutomationProperties.Name="Readable Marine Life identification" AutomationProperties.AutomationId="IdentifyReadableResponse"/>
+                    <TextBox x:Name="ResponseText" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
+                         TextWrapping="Wrap" Background="#14212A" Foreground="#E8F0F4" BorderBrush="#293C48" Padding="12"
+                         FontFamily="Consolas" FontSize="12"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"
+                         AutomationProperties.Name="Marine Life identification response" AutomationProperties.AutomationId="IdentifyResponse"/>
+                </Grid>
             </Grid>
         </Grid>
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="CopyAllButton" Content="Copy all" Click="CopyAll_Click" Margin="0,0,8,0" IsEnabled="False"
+        <WrapPanel Grid.Row="3" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="CancelRequestButton" Content="Cancel identification" Click="CancelRequest_Click" Margin="0,0,8,0"
+                    Visibility="Collapsed" IsEnabled="False" AutomationProperties.AutomationId="IdentifyCancel"/>
+            <Button x:Name="CopyAllButton" Content="Copy Prompt (All)" Click="CopyAll_Click" Margin="0,0,8,0" IsEnabled="False"
                     ToolTip="Copy the text, the formatted prompt with the image, and the image"
                     AutomationProperties.AutomationId="IdentifyCopyAll"/>
-            <Button x:Name="CopyTextButton" Content="Copy text" Click="CopyText_Click" Margin="0,0,8,0" IsEnabled="False"
+            <Button x:Name="CopyTextButton" Content="Copy Prompt (Text only)" Click="CopyText_Click" Margin="0,0,8,0" IsEnabled="False"
                     ToolTip="Copy only the prompt text (Markdown)" AutomationProperties.AutomationId="IdentifyCopyText"/>
-            <Button x:Name="CopyImageButton" Content="Copy image" Click="CopyImage_Click" Margin="0,0,8,0" IsEnabled="False"
+            <Button x:Name="CopyImageButton" Content="Copy Prompt (Image)" Click="CopyImage_Click" Margin="0,0,8,0" IsEnabled="False"
                     ToolTip="Copy only the edited image" AutomationProperties.AutomationId="IdentifyCopyImage"/>
             <Button Content="Close" Click="Close_Click"/>
-        </StackPanel>
+        </WrapPanel>
     </Grid>
 </Window>

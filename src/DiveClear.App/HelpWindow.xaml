@@ -14,16 +14,26 @@
         <!-- A screenshot slot: the image when its file exists in Help\, otherwise a placeholder describing what to capture. -->
         <DataTemplate x:Key="ScreenshotSlot" DataType="{x:Type local:HelpScreenshot}">
             <Grid>
-                <Grid Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
-                    <Border x:Name="ImageMask" CornerRadius="10" Background="White"/>
-                    <Image Source="{Binding Image}" Stretch="Uniform" StretchDirection="Both"
-                           RenderOptions.BitmapScalingMode="HighQuality"
-                           AutomationProperties.Name="{Binding Caption}"/>
-                    <Border CornerRadius="10" BorderBrush="#2F4654" BorderThickness="1"/>
-                    <Grid.OpacityMask>
-                        <VisualBrush Visual="{Binding ElementName=ImageMask}"/>
-                    </Grid.OpacityMask>
-                </Grid>
+                <StackPanel Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
+                    <Grid>
+                        <Border x:Name="ImageMask" CornerRadius="10" Background="White"/>
+                        <Image Source="{Binding Image}" Stretch="Uniform" StretchDirection="Both"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               AutomationProperties.Name="{Binding Caption}"/>
+                        <Border CornerRadius="10" BorderBrush="#2F4654" BorderThickness="1"/>
+                        <Grid.OpacityMask>
+                            <VisualBrush Visual="{Binding ElementName=ImageMask}"/>
+                        </Grid.OpacityMask>
+                    </Grid>
+                    <TextBlock Margin="0,10,0,0" FontSize="12" FontWeight="SemiBold" Foreground="#4DDCC3"
+                               Text="{Binding Caption}"/>
+                    <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" FontSize="12.5" Foreground="#B8CAD5"
+                               Text="{Binding Capture}"/>
+                    <TextBlock Margin="0,6,0,0" FontFamily="Cascadia Mono, Consolas" FontSize="11.5"
+                               Foreground="#7E96A4" Text="{Binding RelativePath}"/>
+                    <TextBlock Margin="0,4,0,0" FontSize="11.5" Foreground="#7E96A4" TextWrapping="Wrap"
+                               Text="{Binding SizeHint}"/>
+                </StackPanel>
                 <Grid Visibility="{Binding IsPlaceholder, Converter={StaticResource BoolVisibility}}" Height="{Binding PlaceholderHeight}"
                       AutomationProperties.Name="{Binding PlaceholderName}" AutomationProperties.AutomationId="HelpPlaceholder">
                     <Rectangle RadiusX="10" RadiusY="10" Fill="#121F28" Stroke="#4DDCC3" StrokeThickness="1.5"
@@ -72,6 +82,9 @@
                     </StackPanel>
                 </StackPanel>
 
+                <TextBlock x:Name="WorkflowIntro" Margin="0,0,0,18" TextWrapping="Wrap" LineHeight="22" Foreground="#D5E1E8"
+                           Text="SeaClear is built around a speedy workflow. Open a dive folder, check Auto RGB, make small adjustments only when needed, then save, keep, or delete and move straight to the next item. Copy/Paste and Use for next items speed up similar shots; star the best ones to revisit later."/>
+
                 <ContentPresenter x:Name="OverviewSlot" Content="{Binding Overview}" ContentTemplate="{StaticResource ScreenshotSlot}"
                                   Margin="0,0,0,28"/>
 
@@ -81,12 +94,16 @@
                             <Border Background="#14232D" BorderBrush="#293C48" BorderThickness="1" CornerRadius="12"
                                     Padding="24,22" Margin="0,0,0,18">
                                 <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" MinWidth="260"/>
                                         <ColumnDefinition Width="24"/>
                                         <ColumnDefinition Width="1.35*"/>
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel>
+                                    <StackPanel x:Name="StepText">
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                             <Border Width="34" Height="34" CornerRadius="17" Background="#4DDCC3" Margin="0,0,12,0">
                                                 <TextBlock Text="{Binding Number}" Foreground="#0C171F" FontWeight="Bold" FontSize="16"
@@ -113,10 +130,19 @@
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                     </StackPanel>
-                                    <ContentPresenter Grid.Column="2" Content="{Binding Screenshot}" VerticalAlignment="Top"
+                                    <ContentPresenter x:Name="StepScreenshot" Grid.Column="2" Content="{Binding Screenshot}" VerticalAlignment="Top"
                                                       ContentTemplate="{StaticResource ScreenshotSlot}"/>
                                 </Grid>
                             </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Number}" Value="4">
+                                    <Setter TargetName="StepText" Property="Grid.ColumnSpan" Value="3"/>
+                                    <Setter TargetName="StepScreenshot" Property="Grid.Row" Value="1"/>
+                                    <Setter TargetName="StepScreenshot" Property="Grid.Column" Value="0"/>
+                                    <Setter TargetName="StepScreenshot" Property="Grid.ColumnSpan" Value="3"/>
+                                    <Setter TargetName="StepScreenshot" Property="Margin" Value="0,16,0,0"/>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

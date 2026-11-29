@@ -42,12 +42,44 @@ public static class PhotoService
     public static PhotoFrame Load(string path, bool preview, int maximumEdge = PreviewSize)
     {
         using var stream = File.OpenRead(path);
+        var frame = OpenFrame(stream);
+        return Decode(stream, frame, frame.Metadata as BitmapMetadata, preview, maximumEdge);
+    }
+
+    /// <summary>Decodes a ribbon thumbnail and reads its capture time from the same decoder, so the file is opened once.</summary>
+    internal static (PhotoFrame Frame, CaptureTime? Taken) LoadThumbnail(string path, int maximumEdge)
+    {
+        using var stream = File.OpenRead(path);
+        var frame = OpenFrame(stream);
+        var metadata = frame.Metadata as BitmapMetadata;
+        var taken = TryReadCaptureTime(metadata);
+        return (Decode(stream, frame, metadata, true, maximumEdge), taken);
+    }
+
+    /// <summary>Decodes the editor preview and reads the header details from the same decoder, so the file is opened once.</summary>
+    internal static (PhotoFrame Frame, (string Description, bool PreviouslyEditedBySeaClear, int Width, int Height) Details)
+        LoadPreview(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var frame = OpenFrame(stream);
+        var metadata = frame.Metadata as BitmapMetadata;
+        var details = Describe(frame, metadata);
+        return (Decode(stream, frame, metadata, true, PreviewSize), details);
+    }
+
+    private static BitmapFrame OpenFrame(Stream stream)
+    {
         var decoder = BitmapDecoder.Create(stream,
             BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
         var frame = decoder.Frames[0];
         if ((long)frame.PixelWidth * frame.PixelHeight > MaximumPixels)
             throw new InvalidDataException("This image exceeds the 100-megapixel limit.");
-        int orientation = ReadOrientation(frame.Metadata as BitmapMetadata);
+        return frame;
+    }
+
+    private static PhotoFrame Decode(Stream stream, BitmapFrame frame, BitmapMetadata? metadata, bool preview, int maximumEdge)
+    {
+        int orientation = ReadOrientation(metadata);
         BitmapSource bitmap;
         if (preview && Math.Max(frame.PixelWidth, frame.PixelHeight) > maximumEdge)
         {
@@ -72,7 +104,8 @@ public static class PhotoService
             bitmap = new ColorConvertedBitmap(bitmap, contexts[0], new ColorContext(PixelFormats.Bgra32), PixelFormats.Bgra32);
         bitmap = Orient(bitmap, orientation);
         var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
-        byte[] pixels = new byte[checked(converted.PixelWidth * converted.PixelHeight * 4)];
+        // CopyPixels overwrites every byte, so zeroing the buffer first is wasted work.
+        byte[] pixels = GC.AllocateUninitializedArray<byte>(checked(converted.PixelWidth * converted.PixelHeight * 4));
         converted.CopyPixels(pixels, converted.PixelWidth * 4, 0);
         return new(pixels, converted.PixelWidth, converted.PixelHeight,
             converted.DpiX > 0 ? converted.DpiX : 96, converted.DpiY > 0 ? converted.DpiY : 96);
@@ -93,27 +126,20 @@ public static class PhotoService
     internal static (string Description, bool PreviouslyEditedBySeaClear, int Width, int Height) ReadDetails(string path)
     {
         using var stream = File.OpenRead(path);
-        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+        var decoder = BitmapDecoder.Create(stream,
+            BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
         var frame = decoder.Frames[0];
-        var metadata = frame.Metadata as BitmapMetadata;
+        return Describe(frame, frame.Metadata as BitmapMetadata);
+    }
+
+    private static (string Description, bool PreviouslyEditedBySeaClear, int Width, int Height) Describe(
+        BitmapFrame frame, BitmapMetadata? metadata)
+    {
         int orientation = ReadOrientation(metadata);
         var (width, height) = orientation >= 5
             ? (frame.PixelHeight, frame.PixelWidth) : (frame.PixelWidth, frame.PixelHeight);
         var parts = new List<string> { $"{width:N0} x {height:N0}", $"{frame.Format.BitsPerPixel}-bit" };
-        CaptureTime? taken = null;
-        if (metadata is not null)
-        {
-            try
-            {
-                taken = ReadCaptureTime(metadata);
-            }
-            catch (Exception ex) when (ex is NotSupportedException or ArgumentException or FormatException or InvalidOperationException
-                or System.Runtime.InteropServices.COMException)
-            {
-                // An unreadable date is reported as unknown.
-            }
-        }
-        parts.Add(CaptureTime.Describe(taken));
+        parts.Add(CaptureTime.Describe(TryReadCaptureTime(metadata)));
         if (metadata is not null)
         {
             try
@@ -239,7 +265,12 @@ public static class PhotoService
     {
         using var stream = File.OpenRead(path);
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
-        if (decoder.Frames[0].Metadata is not BitmapMetadata metadata)
+        return TryReadCaptureTime(decoder.Frames[0].Metadata as BitmapMetadata);
+    }
+
+    private static CaptureTime? TryReadCaptureTime(BitmapMetadata? metadata)
+    {
+        if (metadata is null)
             return null;
         try
         {

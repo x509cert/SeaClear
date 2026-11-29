@@ -121,7 +121,7 @@ internal static partial class Program
 
     private static async Task RunRedReconstructionEditorTests()
     {
-        await TestAsync("Missing-red notice shows a red warning icon and advice, uses source colors, and excludes dark and transparent images", async () =>
+        await TestAsync("Missing-red notice is centered in the title strip without moving the preview, uses source colors, and excludes dark and transparent images", async () =>
         {
             string Source(string name, byte[] pixels)
             {
@@ -147,13 +147,32 @@ internal static partial class Program
                     System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "ShowOriginal").Parent;
                 var buttons = toolbar.Children.OfType<Button>().ToArray();
                 var buttonSizes = buttons.Select(button => new Size(button.ActualWidth, button.ActualHeight)).ToArray();
+                var preview = (Border)window.FindName("PreviewSurface");
+                var info = (StackPanel)window.FindName("MediaInfoPanel");
+                double PreviewTop() => preview.TranslatePoint(new Point(), window).Y;
+                double previewTop = PreviewTop();
                 void CheckToolbarSizes()
                 {
                     window.UpdateLayout();
                     Check(buttons.Select((button, index) =>
                         Math.Abs(button.ActualWidth - buttonSizes[index].Width) < 0.01
                         && Math.Abs(button.ActualHeight - buttonSizes[index].Height) < 0.01).All(value => value),
-                        "Showing or wrapping the missing-red notice resized the right-hand toolbar buttons.");
+                        "Showing or narrowing the missing-red notice resized the right-hand toolbar buttons.");
+                    Check(Math.Abs(PreviewTop() - previewTop) < 0.5,
+                        $"Showing the missing-red notice moved the preview from {previewTop:0.#} to {PreviewTop():0.#}.");
+                }
+                void CheckNoticePlacement()
+                {
+                    window.UpdateLayout();
+                    double left = notice.TranslatePoint(new Point(), window).X;
+                    double right = left + notice.ActualWidth;
+                    double infoRight = info.TranslatePoint(new Point(info.ActualWidth, 0), window).X;
+                    double toolbarLeft = toolbar.TranslatePoint(new Point(), window).X;
+                    Check(notice.ActualWidth > 40 && left >= infoRight - 0.5 && right <= toolbarLeft + 0.5
+                        && Math.Abs((left - infoRight - info.Margin.Right) - (toolbarLeft - right - notice.Margin.Right)) < 2
+                        && notice.ActualHeight <= toolbar.ActualHeight + 0.5,
+                        $"The missing-red notice was not centered between the file details ({infoRight:0}) and toolbar ({toolbarLeft:0}) "
+                        + $"within the toolbar height: {left:0}-{right:0}, height {notice.ActualHeight:0.#} of {toolbar.ActualHeight:0.#}.");
                 }
                 await editor.LoadAsync(Source("missing-red", [160, 100, 0, 255, 160, 100, 0, 255, 0, 0, 255, 0]));
                 await WaitForPreview(editor);
@@ -163,9 +182,12 @@ internal static partial class Program
                 var icon = (Grid)window.FindName("MissingRedIcon");
                 var message = (TextBlock)window.FindName("MissingRedMessage");
                 CheckToolbarSizes();
+                CheckNoticePlacement();
                 window.Width = window.MinWidth;
+                window.UpdateLayout();
+                previewTop = PreviewTop();
                 CheckToolbarSizes();
-                Check(message.ActualHeight > message.FontSize * 1.5, "The narrow-window test did not wrap the missing-red notice.");
+                CheckNoticePlacement();
                 var color = ((System.Windows.Media.SolidColorBrush)FindVisuals<System.Windows.Shapes.Path>(icon).Single().Stroke).Color;
                 Check(icon.IsVisible && color.R > 200 && color.G < 120 && color.B < 120
                     && icon.TranslatePoint(new Point(icon.ActualWidth, 0), notice).X <= message.TranslatePoint(new Point(), notice).X

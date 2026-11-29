@@ -8,7 +8,7 @@ public sealed partial class EditorViewModel
     public bool CanIdentify => CanGatherLlmPrompt;
 
     /// <summary>
-    /// Pauses playback and copies the edited image on screen, rotated as shown, for a fish-identification prompt. For a video this
+    /// Pauses playback and copies the edited image on screen, rotated as shown, for a Marine Life prompt. For a video this
     /// is the displayed frame. Returns null when no media is ready.
     /// </summary>
     internal IdentifyStill? CaptureIdentifyStill()
@@ -27,13 +27,15 @@ public sealed partial class EditorViewModel
         }
         string captured = metadata.Split(" | ").FirstOrDefault(CaptureTime.IsLabel) is { } label && label != CaptureTime.Unknown
             ? label[CaptureTime.TakenPrefix.Length..] : "Unknown";
-        Status = "Identify: enter where you took this, then Build prompt.";
+        Status = "Marine Life: enter where you took this, then identify or build a prompt.";
         return new IdentifyStill(sourcePath, video is null ? null : videoPosition, captured, image);
     }
 
     internal void ReportIdentifyPrompt(IdentifyPrompt prompt, string? copyError) => Status = copyError is null
-        ? $"Fish ID prompt for {prompt.FileName} copied to the clipboard (text, HTML, and image)."
-        : $"Fish ID prompt ready, but the clipboard could not be set: {copyError}";
+        ? $"Marine Life prompt for {prompt.FileName} copied to the clipboard (text, HTML, and image)."
+        : $"Marine Life prompt ready, but the clipboard could not be set: {copyError}";
 
-    internal void ReportIdentifyError(string message) => Status = $"Could not build the fish ID prompt: {message}";
+    internal void ReportIdentifyError(string message) => Status = $"Could not build the Marine Life prompt: {message}";
+
+    internal void ReportIdentificationStatus(string message) => Status = message;
 }

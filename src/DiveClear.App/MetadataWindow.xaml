@@ -20,11 +20,6 @@
                        AutomationProperties.AutomationId="MetadataStatus"/>
         </StackPanel>
         <DockPanel Grid.Row="1" Margin="0,0,0,10">
-            <Button x:Name="ExpandAllButton" DockPanel.Dock="Right" Content="_Expand all" Click="ExpandAll_Click" Margin="8,0,0,0"
-                    IsEnabled="False" ToolTip="Expand every section" AutomationProperties.AutomationId="MetadataExpandAll"/>
-            <Button x:Name="CollapseAllButton" DockPanel.Dock="Right" Content="C_ollapse all" Click="CollapseAll_Click" Margin="12,0,0,0"
-                    IsEnabled="False" ToolTip="Collapse every section to its header, then open only the ones you need"
-                    AutomationProperties.AutomationId="MetadataCollapseAll"/>
             <Label x:Name="FilterLabel" Content="_Filter" Target="{Binding ElementName=FilterText}" Foreground="#E8F0F5"
                    Padding="0" VerticalAlignment="Center" Margin="0,0,10,0"/>
             <TextBox x:Name="FilterText" Padding="6,4" Background="#14212A" Foreground="#E8F0F4" BorderBrush="#3A5566" CaretBrush="#E8F0F4"
@@ -51,6 +46,7 @@
                 <Style TargetType="DataGridCell">
                     <Setter Property="BorderThickness" Value="0"/>
                     <Setter Property="Padding" Value="8,3"/>
+                    <Setter Property="Foreground" Value="#FFFFFF"/>
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="DataGridCell">
@@ -138,7 +134,7 @@
                     <DataGridTextColumn.ElementStyle>
                         <Style TargetType="TextBlock">
                             <Setter Property="TextWrapping" Value="Wrap"/>
-                            <Setter Property="Foreground" Value="#B8CAD5"/>
+                            <Setter Property="Foreground" Value="#FFFFFF"/>
                         </Style>
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
@@ -146,6 +142,7 @@
                     <DataGridTextColumn.ElementStyle>
                         <Style TargetType="TextBlock">
                             <Setter Property="TextWrapping" Value="Wrap"/>
+                            <Setter Property="Foreground" Value="#FFFFFF"/>
                         </Style>
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>

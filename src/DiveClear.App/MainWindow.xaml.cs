@@ -50,11 +50,21 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(new EditorViewModel()) { }
 
+    // The file details leave room for the missing-red notice whether or not it is shown, so the notice never reflows them.
+    private void ReserveMissingRedSpace()
+    {
+        double available = MediaTitleStrip.ActualWidth - MediaToolbar.ActualWidth - MediaInfoPanel.Margin.Right;
+        double reserve = Math.Min(220, Math.Max(0, available) * 0.4);
+        MediaInfoPanel.MaxWidth = Math.Clamp(available - reserve, 0, 560);
+    }
+
     public MainWindow(EditorViewModel editor)
     {
         Editor = editor;
         InitializeComponent();
         SourceInitialized += MediaRibbonWindow_SourceInitialized;
+        MediaTitleStrip.SizeChanged += (_, _) => ReserveMissingRedSpace();
+        MediaToolbar.SizeChanged += (_, _) => ReserveMissingRedSpace();
         NameScope.SetNameScope(AdjustmentsPanel, NameScope.GetNameScope(this));
         DataContext = Editor;
         // Keep selection bindings intact while the ribbon moves between windows.
@@ -227,6 +237,14 @@ public partial class MainWindow : Window
     // Drop the title text, keeping the icon, when the header groups need the room.
     private void Header_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        bool compact = HeaderGrid.ActualWidth < 1200;
+        FilesGroupLabel.Visibility = AdjustmentsGroupLabel.Visibility =
+            compact ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetRow(IdentifyButton, compact ? 1 : 0);
+        Grid.SetColumn(IdentifyButton, compact ? 0 : 1);
+        Grid.SetColumnSpan(IdentifyButton, compact ? 3 : 1);
+        IdentifyButton.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(4, 0, 0, 0);
+        Grid.SetColumn(LlmPromptButton, compact ? 1 : 2);
         BrandText.Visibility = Visibility.Visible;
         BrandText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double room = HeaderGrid.ActualWidth - HeaderActions.ActualWidth - 52 - 16;
@@ -449,6 +467,26 @@ public partial class MainWindow : Window
     }
 
     private void About_Click(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
+
+    internal LlmConnectionStore ConnectionStore { get; set; } = new();
+    internal LlmConnectionWindow? ConnectionWindow { get; private set; }
+
+    private void LlmConnection_Click(object sender, RoutedEventArgs e) => ShowLlmConnection();
+
+    internal void ShowLlmConnection()
+    {
+        if (ConnectionWindow is not null)
+        {
+            if (ConnectionWindow.WindowState == WindowState.Minimized)
+                ConnectionWindow.WindowState = WindowState.Normal;
+            ConnectionWindow.Activate();
+            return;
+        }
+        var window = new LlmConnectionWindow(ConnectionStore, new LlmConnectionService()) { Owner = this };
+        ConnectionWindow = window;
+        window.Closed += (_, _) => ConnectionWindow = null;
+        window.Show();
+    }
 
     private void Help_Click(object sender, RoutedEventArgs e) => ShowHelp();
 
@@ -705,7 +743,7 @@ public partial class MainWindow : Window
             return;
         if (promptWindow is null)
         {
-            promptWindow = new LlmPromptWindow { Owner = this };
+            promptWindow = new LlmPromptWindow(ConnectionStore, IdentificationService) { Owner = this };
             promptWindow.Closed += (_, _) => promptWindow = null;
         }
         promptWindow.ShowPrompt(result);
@@ -724,9 +762,10 @@ public partial class MainWindow : Window
             return;
         if (IdentifyWindow is null)
         {
-            var window = new IdentifyWindow { Owner = this };
+            var window = new IdentifyWindow(ConnectionStore, IdentificationService) { Owner = this };
             window.PromptBuilt += Editor.ReportIdentifyPrompt;
             window.PromptFailed += Editor.ReportIdentifyError;
+            window.IdentificationStatus += Editor.ReportIdentificationStatus;
             window.Closed += (_, _) => IdentifyWindow = null;
             IdentifyWindow = window;
         }
@@ -734,6 +773,8 @@ public partial class MainWindow : Window
         IdentifyWindow.Show();
         IdentifyWindow.Activate();
     }
+
+    internal LlmConnectionService IdentificationService { get; set; } = new();
 
     private void Metadata_Click(object sender, RoutedEventArgs e) => ShowMetadata();
 
@@ -1242,6 +1283,12 @@ public partial class MainWindow : Window
         {
             if (!e.IsRepeat)
                 ToggleFileActivity();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.K)
+        {
+            if (!e.IsRepeat)
+                ShowLlmConnection();
             e.Handled = true;
         }
         else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.L)

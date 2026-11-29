@@ -60,10 +60,19 @@ if ($Setup) {
 }
 foreach ($target in $architectures) {
     $runtime = "win-$target"
+    # Old self-contained publishes can leave hosts that override installed runtime discovery.
+    foreach ($output in @('src\DiveClear.App', 'tests\DiveClear.Tests')) {
+        $outputDirectory = Join-Path $PSScriptRoot "$output\bin\Release\net10.0-windows\$runtime"
+        foreach ($file in @('hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll')) {
+            $runtimeFile = Join-Path $outputDirectory $file
+            if (Test-Path -LiteralPath $runtimeFile -PathType Leaf) {
+                Remove-Item -LiteralPath $runtimeFile -Force
+            }
+        }
+    }
     Write-Host "Building optimized Release for $runtime (native CPU: $nativeArchitecture)..."
     & dotnet build $project --configuration Release --runtime $runtime --self-contained false --nologo `
-        "-p:PlatformTarget=$target" -p:Optimize=true -p:TieredCompilation=true -p:TieredPGO=true `
-        -p:TieredCompilationQuickJitForLoops=true
+        "-p:PlatformTarget=$target" -p:Optimize=true
     if ($LASTEXITCODE -ne 0) {
         throw "SeaClear $runtime Release build failed with exit code $LASTEXITCODE."
     }
@@ -96,16 +105,16 @@ if ($Bundle) {
             $publishDirectory = Join-Path $staging "SeaClear-$runtime"
             Write-Host "Publishing self-contained SeaClear for $runtime..."
             & dotnet publish $appProject --configuration Release --runtime $runtime --self-contained true --nologo `
+                --artifacts-path (Join-Path $staging 'build') `
                 --output $publishDirectory "-p:PlatformTarget=$target" "-p:VideoToolsDirectory=$videoDirectory" `
-                -p:PublishSingleFile=false -p:PublishTrimmed=false -p:PublishAot=false `
-                -p:DebugType=None -p:DebugSymbols=false -p:Optimize=true -p:TieredCompilation=true `
-                -p:TieredPGO=true -p:TieredCompilationQuickJitForLoops=true
+                -p:PublishSingleFile=false -p:PublishTrimmed=false -p:PublishAot=false -p:PublishReadyToRun=true `
+                -p:DebugType=None -p:DebugSymbols=false -p:Optimize=true
             if ($LASTEXITCODE -ne 0) {
                 throw "SeaClear $runtime publish failed with exit code $LASTEXITCODE."
             }
             foreach ($file in @('SeaClear.exe', 'SeaClear.runtimeconfig.json', 'coreclr.dll', 'hostfxr.dll',
                     'hostpolicy.dll', 'PresentationFramework.dll', 'PresentationNative_cor3.dll',
-                    'LlmPrompt.md', 'FishIdPrompt.md', 'tools\ffmpeg\ffmpeg.exe', 'tools\ffmpeg\ffprobe.exe')) {
+                    'LlmPrompt.md', 'MarineLifePrompt.md', 'tools\ffmpeg\ffmpeg.exe', 'tools\ffmpeg\ffprobe.exe')) {
                 if (-not (Test-Path -LiteralPath (Join-Path $publishDirectory $file) -PathType Leaf)) {
                     throw "SeaClear $runtime bundle is missing $file."
                 }

@@ -16,7 +16,7 @@ internal enum LlmPromptParts { All, Text, Image }
 /// CF_HTML with images A and B embedded, and <see cref="Composite"/> shows image A above image B with their captions.
 /// </summary>
 internal sealed record LlmPrompt(string FileName, string Headline, RestorationOutlook Outlook, string RestorationSummary, string Markdown, string ClipboardHtml,
-    BitmapSource Composite, byte[] CompositePng);
+    BitmapSource Composite, byte[] CompositePng, BitmapSource? PreviewComposite = null);
 
 /// <summary>A gathered prompt and, when the automatic copy failed, the reason.</summary>
 internal sealed record LlmPromptResult(LlmPrompt Prompt, string? CopyError);
@@ -87,6 +87,7 @@ internal static class LlmPromptService
         var image = measurement.ImageA;
         var parade = RenderParade(measurement.ParadeRaster, Math.Max(MinimumParadeWidth, CompositeImageSize(image).Width));
         var composite = RenderComposite(image, LlmPromptBuilder.ImageACaption(input), parade, LlmPromptBuilder.ImageBCaption);
+        var preview = RenderComposite(image, LlmPromptBuilder.ImageACaption(input), parade, LlmPromptBuilder.ImageBCaption, labelImages: false);
         return await Task.Run(() =>
         {
             var images = new Dictionary<string, PromptImageData>
@@ -99,7 +100,7 @@ internal static class LlmPromptService
             var document = LlmPromptBuilder.Build(input);
             return new LlmPrompt(input.FileName, LlmPromptBuilder.Headline(input), input.Frames[input.ImageFrame].Outlook,
                 LlmPromptBuilder.RestorationSummary(input), document.ToMarkdown(), PromptDocument.ToClipboardHtml(document.ToHtml(images)), composite,
-                Encode(new PngBitmapEncoder(), composite));
+                Encode(new PngBitmapEncoder(), composite), preview);
         }, token);
     }
 
@@ -246,8 +247,13 @@ internal static class LlmPromptService
     /// Image A above image B, each under its caption, on one picture for apps that accept a single image. Image A is tagged in
     /// its top-right corner and image B in its header strip; the separately embedded images A and B are not tagged.
     /// </summary>
-    internal static BitmapSource RenderComposite(BitmapSource image, string imageCaption, BitmapSource parade, string paradeCaption)
+    internal static BitmapSource RenderComposite(BitmapSource image, string imageCaption, BitmapSource parade, string paradeCaption, bool labelImages = true)
     {
+        if (!labelImages)
+        {
+            imageCaption = imageCaption.Replace("Image A: ", "", StringComparison.Ordinal);
+            paradeCaption = paradeCaption.Replace("Image B: ", "", StringComparison.Ordinal).Replace(" of image A", "", StringComparison.Ordinal);
+        }
         var (imageWidth, imageHeight) = CompositeImageSize(image);
         int content = Math.Max(imageWidth, parade.PixelWidth);
         var first = Text(imageCaption, CaptionFont, 15, CaptionBrush, content);
@@ -265,15 +271,19 @@ internal static class LlmPromptService
             y += firstHeight + CaptionGap;
             var imageRect = new Rect(Padding + (content - imageWidth) / 2, y, imageWidth, imageHeight);
             context.DrawImage(image, imageRect);
-            double imageBadge = Math.Clamp(Math.Min(imageWidth, imageHeight) * 0.05, 9, 22);
-            DrawBadge(context, "Image A", imageBadge, imageRect.Right - imageBadge * 0.4, imageRect.Top + imageBadge * 0.4, centered: false);
+            if (labelImages)
+            {
+                double imageBadge = Math.Clamp(Math.Min(imageWidth, imageHeight) * 0.05, 9, 22);
+                DrawBadge(context, "Image A", imageBadge, imageRect.Right - imageBadge * 0.4, imageRect.Top + imageBadge * 0.4, centered: false);
+            }
             y += imageHeight + SectionGap;
             context.DrawText(second, new Point(Padding, y));
             y += secondHeight + CaptionGap;
             var paradeRect = new Rect(Padding + (content - parade.PixelWidth) / 2, y, parade.PixelWidth, parade.PixelHeight);
             context.DrawImage(parade, paradeRect);
             // Centered in the parade's header strip, so it never covers a trace.
-            DrawBadge(context, "Image B", 22, paradeRect.Right - 12, paradeRect.Top + ParadeTop / 2.0, centered: true);
+            if (labelImages)
+                DrawBadge(context, "Image B", 22, paradeRect.Right - 12, paradeRect.Top + ParadeTop / 2.0, centered: true);
         }
         return Render(visual, width, height);
     }

@@ -114,7 +114,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public bool IsGatheringLlmPrompt => llmPromptCancellation is not null;
     /// <summary>The LLM prompt button gathers a prompt or, while one is being gathered, cancels it.</summary>
     public bool CanToggleLlmPrompt => IsGatheringLlmPrompt || CanGatherLlmPrompt;
-    public string LlmPromptLabel => IsGatheringLlmPrompt ? "Cancel prompt" : "AI prompt";
+    public string LlmPromptLabel => IsGatheringLlmPrompt ? "Cancel prompt" : "Restoration";
     public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos); }
     public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
     internal bool IsRefreshingMediaItems { get; private set; }
@@ -598,27 +598,56 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         var cancellation = new CancellationTokenSource();
         thumbnailCancellation = cancellation;
-        try
+        var remaining = new List<MediaItem>(items);
+        var order = new Dictionary<MediaItem, int>(MediaItems.Count);
+        for (int i = 0; i < MediaItems.Count; i++)
+            order.TryAdd(MediaItems[i], i);
+        // Workers run on this context, so the shared list needs no lock; each decode runs on the thread pool.
+        using var videoSlots = new SemaphoreSlim(MaximumConcurrentVideoThumbnails);
+
+        MediaItem? TakeNearest()
         {
-            foreach (var item in items)
+            int best = -1;
+            long bestScore = long.MaxValue;
+            int current = Math.Max(SelectedMediaIndex, 0);
+            for (int i = 0; i < remaining.Count; i++)
             {
-                cancellation.Token.ThrowIfCancellationRequested();
+                int distance = order.TryGetValue(remaining[i], out int index) ? index - current : int.MaxValue / 2;
+                // Equal distances prefer the item ahead, which is where review moves next.
+                long score = distance >= 0 ? 2L * distance : -2L * distance + 1;
+                if (score < bestScore)
+                    (best, bestScore) = (i, score);
+            }
+            if (best < 0)
+                return null;
+            var item = remaining[best];
+            remaining.RemoveAt(best);
+            return item;
+        }
+
+        async Task WorkAsync()
+        {
+            while (!disposed && !cancellation.IsCancellationRequested && TakeNearest() is { } item)
+            {
                 try
                 {
                     var (bitmap, taken) = await Task.Run(async () =>
                     {
-                        PhotoFrame frame;
-                        if (item.IsVideo)
-                            frame = await VideoService.ReadThumbnailAsync(item.Path, cancellation.Token);
-                        else
-                            frame = PhotoService.Load(item.Path, true, 160);
-                        CaptureTime? captured = null;
-                        if (!item.IsVideo && !item.CaptureTimeRead)
+                        if (!item.IsVideo)
                         {
-                            try { captured = PhotoService.ReadCaptureTime(item.Path); }
-                            catch (Exception ex) when (IsPhotoError(ex)) { }
+                            var (photo, captured) = PhotoService.LoadThumbnail(item.Path, 160);
+                            return (photo.ToBitmap(), captured);
                         }
-                        return (frame.ToBitmap(), captured);
+                        await videoSlots.WaitAsync(cancellation.Token);
+                        try
+                        {
+                            var frame = await VideoService.ReadThumbnailAsync(item.Path, cancellation.Token);
+                            return (frame.ToBitmap(), (CaptureTime?)null);
+                        }
+                        finally
+                        {
+                            videoSlots.Release();
+                        }
                     }, cancellation.Token);
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     if (disposed || cancellation.IsCancellationRequested)
@@ -635,6 +664,15 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 catch (Exception ex) when (IsPhotoError(ex)) { }
             }
         }
+
+        try
+        {
+            int workers = Math.Min(items.Length, Math.Clamp(Environment.ProcessorCount / 2, 2, 4));
+            var tasks = new Task[workers];
+            for (int i = 0; i < workers; i++)
+                tasks[i] = WorkAsync();
+            await Task.WhenAll(tasks);
+        }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         finally
         {
@@ -643,6 +681,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             cancellation.Dispose();
         }
     }
+
+    private const int MaximumConcurrentVideoThumbnails = 2;
 
     private void NotifyFolder()
     {

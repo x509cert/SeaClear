@@ -56,7 +56,6 @@ public partial class MetadataWindow : Window
         MetadataTitle.Text = $"Metadata for {name}";
         MetadataStatus.Text = VideoService.IsVideo(path) ? "Reading the video with ffprobe..." : "Reading the photo...";
         CopyAllButton.IsEnabled = false;
-        CollapseAllButton.IsEnabled = ExpandAllButton.IsEnabled = false;
         AllEntries = [];
         view = null;
         Entries.ItemsSource = null;
@@ -84,7 +83,6 @@ public partial class MetadataWindow : Window
         ApplyFilter();
         Entries.ItemsSource = view;
         CopyAllButton.IsEnabled = true;
-        CollapseAllButton.IsEnabled = ExpandAllButton.IsEnabled = true;
     }
 
     private void ApplyFilter()
@@ -139,18 +137,6 @@ public partial class MetadataWindow : Window
         if (!sections.TryGetValue(name, out var section))
             sections[name] = section = new MetadataSection(this, name);
         return section;
-    }
-
-    private void CollapseAll_Click(object sender, RoutedEventArgs e) => SetAllSections(collapse: true);
-    private void ExpandAll_Click(object sender, RoutedEventArgs e) => SetAllSections(collapse: false);
-
-    private void SetAllSections(bool collapse)
-    {
-        if (view?.Groups is null)
-            return;
-        foreach (var group in view.Groups.OfType<CollectionViewGroup>())
-            if (group.Name is string section)
-                SetSectionCollapsed(section, collapse);
     }
 
     private void RefreshSections()

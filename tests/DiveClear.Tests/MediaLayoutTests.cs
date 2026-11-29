@@ -15,7 +15,7 @@ internal static partial class Program
 {
     private static async Task RunMediaLayoutTests()
     {
-        await TestAsync("How it works opens from the start screen with screenshot placeholders and shows added screenshots at full resolution", async () =>
+        await TestAsync("How it works opens with screenshot placeholders and preserves descriptions when screenshots are added", async () =>
         {
             var window = new MainWindow();
             HelpWindow? custom = null;
@@ -31,12 +31,17 @@ internal static partial class Program
                 help.UpdateLayout();
                 var placeholders = FindVisuals<Grid>(help).Where(grid => grid.IsVisible
                     && System.Windows.Automation.AutomationProperties.GetAutomationId(grid) == "HelpPlaceholder").ToList();
-                Check(help.IsVisible && help.Owner == window && help.Steps.Count == 5 && placeholders.Count == 6
-                    && help.ScreenshotStatus.Text.StartsWith("6 of 6 screenshots", StringComparison.Ordinal)
-                    && FindVisuals<TextBlock>(help).Any(text => text.Text == @"Help\04-decide.png")
+                int missing = help.Screenshots.Count(screenshot => !screenshot.HasImage);
+                Check(help.IsVisible && help.Owner == window && help.Steps.Count == 5 && placeholders.Count == missing
+                    && (missing == 0 ? help.ScreenshotStatus.Text.Length == 0
+                        : help.ScreenshotStatus.Text.StartsWith($"{missing} of 6 screenshots", StringComparison.Ordinal))
+                    && help.Screenshots.Where(screenshot => !screenshot.HasImage).All(screenshot =>
+                        FindVisuals<TextBlock>(help).Any(text => text.IsVisible && text.Text == screenshot.RelativePath))
                     && help.OpenFolderButton.IsVisible && help.Keys.Any(key => key.Keys.SequenceEqual(["F1"])),
-                    $"How it works did not list five steps with six placeholders ({placeholders.Count}).");
-                window.ShowHelp();
+                    $"How it works did not list five steps with {missing} missing-image placeholders ({placeholders.Count}).");
+                var headerHelp = (Button)window.FindName("HeaderHelpButton");
+                Check(headerHelp.IsVisible && headerHelp.IsEnabled, "The header did not show an enabled help button.");
+                headerHelp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(window.OwnedWindows.OfType<HelpWindow>().Count() == 1, "How it works opened a second window.");
                 var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(help), Environment.TickCount, Key.Escape)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };
@@ -45,17 +50,48 @@ internal static partial class Program
 
                 string helpFolder = Path.Combine(TemporaryDirectory, "help screenshots");
                 Directory.CreateDirectory(helpFolder);
-                File.Move(CreateFixture("help-shot.png", 1600, 900), Path.Combine(helpFolder, "01-open-folder.png"));
+                File.Move(CreateFixture("help-overview.png", 1920, 720), Path.Combine(helpFolder, "00-overview-annotated.png"));
+                File.Move(CreateFixture("help-shot.png", 1600, 900), Path.Combine(helpFolder, "01-auto-correction.png"));
+                File.Move(CreateFixture("help-rgb.png", 664, 824), Path.Combine(helpFolder, "02-rgb-balance.png"));
+                File.Move(CreateFixture("help-video-controls.png", 2000, 220), Path.Combine(helpFolder, "04-decide.png"));
                 custom = new HelpWindow(helpDirectory: helpFolder) { Owner = window };
                 custom.Show();
                 custom.UpdateLayout();
+                Check(custom.WorkflowIntro.IsVisible && custom.WorkflowIntro.ActualHeight > 0
+                    && custom.WorkflowIntro.TranslatePoint(new Point(0, custom.WorkflowIntro.ActualHeight), custom).Y
+                        <= custom.OverviewSlot.TranslatePoint(new Point(), custom).Y,
+                    "The workflow introduction was not visible above the annotated overview.");
                 var shot = custom.Steps[0].Screenshot;
                 var shown = FindVisuals<Image>(custom).SingleOrDefault(image => ReferenceEquals(image.Source, shot.Image));
                 Check(shot.Image is { PixelWidth: 1600, PixelHeight: 900 } && shown is { IsVisible: true, ActualWidth: > 0 }
                     && Math.Abs(shown.ActualWidth / shown.ActualHeight - 16.0 / 9) < 0.02
                     && RenderOptions.GetBitmapScalingMode(shown) == BitmapScalingMode.HighQuality
-                    && custom.ScreenshotStatus.Text.StartsWith("5 of 6", StringComparison.Ordinal) && !custom.OpenFolderButton.IsVisible,
+                    && custom.ScreenshotStatus.Text.StartsWith("2 of 6", StringComparison.Ordinal) && !custom.OpenFolderButton.IsVisible,
                     "An added screenshot did not replace its placeholder at full resolution.");
+                var rgb = custom.Steps[1].Screenshot;
+                var rgbImage = FindVisuals<Image>(custom).Single(image => ReferenceEquals(image.Source, rgb.Image));
+                Check(rgb.Image is { PixelWidth: 664, PixelHeight: 824 } && rgbImage.IsVisible
+                    && Math.Abs(rgbImage.ActualWidth / rgbImage.ActualHeight - 664.0 / 824) < 0.02,
+                    "The RGB parade screenshot did not load in Step 2 with its portrait aspect ratio.");
+                var videoControls = custom.Steps[3].Screenshot;
+                var videoImage = FindVisuals<Image>(custom).Single(image => ReferenceEquals(image.Source, videoControls.Image));
+                var videoSlot = FindVisuals<ContentPresenter>(custom).Single(presenter => ReferenceEquals(presenter.Content, videoControls));
+                var videoCard = (Grid)VisualTreeHelper.GetParent(videoSlot);
+                Check(videoImage.IsVisible && videoImage.ActualWidth >= videoCard.ActualWidth * 0.99
+                    && Math.Abs(videoImage.ActualHeight - videoImage.ActualWidth * 220.0 / 2000) < 1,
+                    $"The wide video-controls screenshot did not span the Step 4 card without cropping: "
+                    + $"image {videoImage.ActualWidth}x{videoImage.ActualHeight}, card width {videoCard.ActualWidth}, "
+                    + $"slot {videoSlot.ActualWidth}x{videoSlot.ActualHeight}, column {Grid.GetColumn(videoSlot)}, span {Grid.GetColumnSpan(videoSlot)}.");
+                foreach (var screenshot in new[] { custom.Overview, shot, rgb, videoControls })
+                {
+                    var image = FindVisuals<Image>(custom).Single(item => ReferenceEquals(item.Source, screenshot.Image));
+                    var text = FindVisuals<TextBlock>(custom).Single(item => item.IsVisible && item.Text == screenshot.Capture);
+                    Check(image.IsVisible && text.ActualHeight > 0
+                        && text.TranslatePoint(new Point(), custom).Y >= image.TranslatePoint(new Point(0, image.ActualHeight), custom).Y
+                        && FindVisuals<TextBlock>(custom).Any(item => item.IsVisible && item.Text == screenshot.RelativePath)
+                        && FindVisuals<TextBlock>(custom).Any(item => item.IsVisible && item.Text == screenshot.SizeHint),
+                        "Adding a screenshot hid its description, file name, or size information.");
+                }
             }
             finally
             {
@@ -82,15 +118,39 @@ internal static partial class Program
                 window.Height = window.MinHeight;
                 window.UpdateLayout();
                 var about = (Button)window.FindName("AboutButton");
+                var headerHelp = (Button)window.FindName("HeaderHelpButton");
+                var connection = (Button)window.FindName("LlmConnectionButton");
                 var open = (Button)window.FindName("OpenFolderButton");
                 Rect Bounds(FrameworkElement element) => element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
                 var appIcon = FindVisuals<Image>(window).Single(image =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(image) == "AppIcon");
                 var branding = (FrameworkElement)VisualTreeHelper.GetParent(appIcon);
                 var toolbar = (FrameworkElement)VisualTreeHelper.GetParent(open);
-                Check(about.IsVisible && about.IsEnabled && Bounds(about).Left >= Bounds(open).Right + 7
-                    && Bounds(about).Right <= window.ActualWidth - 20 && Bounds(branding).Right <= Bounds(toolbar).Left,
-                    "The About icon is not beside Open folder, or the header overlaps at minimum width with a folder open.");
+                var aiGroup = (Border)window.FindName("AiGroup");
+                foreach (double width in new[] { window.MinWidth, 1400 })
+                {
+                    window.Width = width;
+                    window.UpdateLayout();
+                    var header = (Grid)window.FindName("HeaderGrid");
+                    var identify = (Button)window.FindName("IdentifyButton");
+                    Check(connection.IsVisible && connection.IsEnabled && connection.IsDescendantOf(aiGroup)
+                        && Grid.GetRow(identify) == (width == window.MinWidth ? 1 : 0)
+                        && FindVisuals<Button>(aiGroup).All(button => Bounds(aiGroup).Contains(Bounds(button)))
+                        && FindVisuals<Button>(toolbar).All(button => Bounds(header).Contains(Bounds(button)))
+                        && about.IsVisible && about.IsEnabled && Bounds(about).Left >= Bounds(open).Right + 7
+                        && headerHelp.IsVisible && headerHelp.IsEnabled && Bounds(headerHelp).Left >= Bounds(about).Right + 7
+                        && Bounds(headerHelp).Right <= window.ActualWidth - 20 && Bounds(branding).Right <= Bounds(toolbar).Left,
+                        $"The AI group or About/help icons are clipped, misplaced, or overlapping with a folder open: "
+                        + $"AI {Bounds(aiGroup)}, open {Bounds(open)}, About {Bounds(about)}, help {Bounds(headerHelp)}, "
+                        + $"branding {Bounds(branding)}, toolbar {Bounds(toolbar)}, window width {window.ActualWidth}.");
+                }
+                window.Width = window.MinWidth;
+                window.UpdateLayout();
+                headerHelp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(window.HelpWindow is { IsVisible: true } && window.HelpWindow.Owner == window
+                    && ReferenceEquals(window.Editor.Preview, preview) && window.Editor.Exposure == 0.5,
+                    "The header help button did not open the guide without disturbing the edit.");
+                window.HelpWindow!.Close();
                 for (int attempt = 0; attempt < 2; attempt++)
                 {
                     int closeMode = attempt;

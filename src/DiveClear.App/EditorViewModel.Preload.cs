@@ -21,11 +21,11 @@ public sealed partial class EditorViewModel
     private static async Task<LoadedSource> ReadSourceAsync(string path, bool fullResolution, CancellationToken token)
     {
         VideoInfo? info = VideoService.IsVideo(path) ? await VideoService.ProbeAsync(path, token) : null;
-        var frame = info is null ? PhotoService.Load(path, preview: true)
-            : await VideoService.ReadFrameAsync(fullResolution ? info with { FullResolutionPreview = true } : info,
-                0, preview: true, token);
+        // A photo's preview and header details come from one decoder.
+        var (frame, photoDetails) = info is null ? PhotoService.LoadPreview(path)
+            : (await VideoService.ReadFrameAsync(fullResolution ? info with { FullResolutionPreview = true } : info,
+                0, preview: true, token), default);
         var fitted = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height, CorrectionSettings.Neutral, token);
-        var photoDetails = info is null ? PhotoService.ReadDetails(path) : default;
         string details = info is null ? photoDetails.Description
             : $"{info.Width:N0} x {info.Height:N0} | {info.FrameRate:0.##} fps | {TimeLabel(info.DurationSeconds)} | {CaptureTime.Describe(info.CaptureTime)}";
         details += $" | {Path.GetExtension(path).TrimStart('.').ToUpperInvariant()} | {new FileInfo(path).Length / 1048576.0:0.##} MB";

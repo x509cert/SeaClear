@@ -186,7 +186,8 @@ public partial class BurstWindow : Window
                 {
                     var frame = cached ?? PhotoService.Load(item.Path, preview: true, TileEdge);
                     token.ThrowIfCancellationRequested();
-                    var shown = correction is null ? frame : PhotoService.CorrectInto(frame, new byte[frame.Pixels.Length], correction, token);
+                    var shown = correction is null ? frame
+                        : PhotoService.CorrectInto(frame, GC.AllocateUninitializedArray<byte>(frame.Pixels.Length), correction, token);
                     return (frame, shown.ToBitmap());
                 }, token);
                 if (token.IsCancellationRequested)
