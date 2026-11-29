@@ -93,10 +93,26 @@ function Stop-RunningExecutable {
     }
 }
 
+function Step-BuildVersion {
+    $propsPath = Join-Path $PSScriptRoot 'Directory.Build.props'
+    $content = Get-Content -LiteralPath $propsPath -Raw
+    $match = [regex]::Match($content, '<SeaClearVersion>(\d{2})\.(\d{4})\.(\d{4})</SeaClearVersion>')
+    if (-not $match.Success) {
+        throw "Could not find a valid nn.nnnn.nnnn <SeaClearVersion> in $propsPath."
+    }
+    $nextPatch = [int]$match.Groups[3].Value + 1
+    if ($nextPatch -gt 9999) {
+        throw "Build number exceeded 9999 in $($match.Groups[1].Value).$($match.Groups[2].Value).$($match.Groups[3].Value). Use .\set-version.ps1 to advance the minor version."
+    }
+    $nextVersion = '{0}.{1}.{2:D4}' -f $match.Groups[1].Value, $match.Groups[2].Value, $nextPatch
+    & (Join-Path $PSScriptRoot 'set-version.ps1') $nextVersion | ForEach-Object { Write-Host $_ }
+}
+
 $project = Join-Path $PSScriptRoot 'tests\DiveClear.Tests\DiveClear.Tests.csproj'
 if ($Setup) {
     & (Join-Path $PSScriptRoot 'setup-video.ps1')
 }
+Step-BuildVersion
 foreach ($target in $architectures) {
     $runtime = "win-$target"
     foreach ($executable in @(
