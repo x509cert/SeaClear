@@ -32,21 +32,85 @@ public static partial class VideoService
             (double)shortEdge / Math.Min(video.Width, video.Height));
     }
 
-    private static string[] EncoderArguments(VideoExportFormat format, bool hardware, bool oddDimensions)
+    /// <summary>The software encoder, or a hardware encoder in the order an export tries them.</summary>
+    internal enum VideoEncoder { Software, Nvenc, QuickSync, Amf, MediaFoundation }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(VideoEncoder, VideoExportFormat), bool> hardwareEncoderResults = new();
+
+    /// <summary>
+    /// Hardware encoders worth trying for this format, in order. An encoder that failed for a format without ever
+    /// succeeding in it this session is left out, so later exports do not repeat a failed start. One that has worked
+    /// stays in, because its failures (such as a busy encoder) can be temporary.
+    /// </summary>
+    internal static VideoEncoder[] HardwareEncoderCandidates(VideoExportFormat format, bool oddDimensions)
+    {
+        // Only NVENC encodes lossless RGB, or the 4:4:4 frames that odd dimensions need.
+        VideoEncoder[] encoders = format == VideoExportFormat.Lossless || oddDimensions
+            ? [VideoEncoder.Nvenc]
+            : [VideoEncoder.Nvenc, VideoEncoder.QuickSync, VideoEncoder.Amf, VideoEncoder.MediaFoundation];
+        return Array.FindAll(encoders, encoder => !hardwareEncoderResults.TryGetValue((encoder, format), out bool worked) || worked);
+    }
+
+    internal static void RecordHardwareEncoder(VideoEncoder encoder, VideoExportFormat format, bool worked)
+    {
+        if (worked)
+            hardwareEncoderResults[(encoder, format)] = true;
+        else
+            hardwareEncoderResults.TryAdd((encoder, format), false);
+    }
+
+    /// <summary>Test hook: forgets which hardware encoders worked or failed.</summary>
+    internal static void ResetHardwareEncoders() => hardwareEncoderResults.Clear();
+
+    internal static string EncoderLabel(VideoEncoder encoder, VideoExportFormat format)
+    {
+        string codec = format switch
+        {
+            VideoExportFormat.H264 => " H.264",
+            VideoExportFormat.Hevc => " HEVC",
+            _ => ""
+        };
+        return encoder switch
+        {
+            VideoEncoder.Nvenc => "NVIDIA NVENC" + codec,
+            VideoEncoder.QuickSync => "Intel Quick Sync" + codec,
+            VideoEncoder.Amf => "AMD AMF" + codec,
+            VideoEncoder.MediaFoundation => "Media Foundation" + codec,
+            _ => format switch
+            {
+                VideoExportFormat.H264 => "software libx264",
+                VideoExportFormat.Hevc => "software libx265",
+                _ => "software libx264rgb"
+            }
+        };
+    }
+
+    internal static string[] EncoderArguments(VideoExportFormat format, VideoEncoder encoder, bool oddDimensions)
     {
         if (format == VideoExportFormat.Lossless)
-            return hardware
+            return encoder == VideoEncoder.Nvenc
                 ? ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "lossless", "-rc", "constqp", "-qp", "0",
                     "-rc-lookahead", "0", "-bf", "0", "-profile:v", "high444p", "-pix_fmt", "gbrp"]
                 : ["-c:v", "libx264rgb", "-preset", "fast", "-crf", "0", "-pix_fmt", "bgr0"];
+        bool hevc = format == VideoExportFormat.Hevc;
         string pixelFormat = oddDimensions ? "yuv444p" : "yuv420p";
-        if (hardware)
-            return ["-c:v", format == VideoExportFormat.Hevc ? "hevc_nvenc" : "h264_nvenc",
-                "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", format == VideoExportFormat.Hevc ? "20" : "18",
-                "-b:v", "0", "-pix_fmt", pixelFormat];
-        return format == VideoExportFormat.Hevc
-            ? ["-c:v", "libx265", "-preset", "medium", "-crf", "20", "-pix_fmt", pixelFormat, "-x265-params", "log-level=error"]
-            : ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", pixelFormat];
+        // Each hardware encoder targets constant quality near the software encoders' CRF 18 (H.264) and 20 (HEVC).
+        string quality = hevc ? "20" : "18";
+        return encoder switch
+        {
+            VideoEncoder.Nvenc => ["-c:v", hevc ? "hevc_nvenc" : "h264_nvenc",
+                "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", quality, "-b:v", "0", "-pix_fmt", pixelFormat],
+            VideoEncoder.QuickSync => ["-c:v", hevc ? "hevc_qsv" : "h264_qsv",
+                "-preset", "medium", "-global_quality", quality, "-pix_fmt", "nv12"],
+            VideoEncoder.Amf => ["-c:v", hevc ? "hevc_amf" : "h264_amf",
+                "-quality", "quality", "-rc", "cqp", "-qp_i", quality, "-qp_p", quality, "-pix_fmt", "nv12"],
+            // Media Foundation reaches vendor encoders that have no dedicated FFmpeg encoder, such as Qualcomm's on ARM64.
+            VideoEncoder.MediaFoundation => ["-c:v", hevc ? "hevc_mf" : "h264_mf",
+                "-hw_encoding", "1", "-rate_control", "quality", "-quality", "85", "-pix_fmt", "nv12"],
+            _ => hevc
+                ? ["-c:v", "libx265", "-preset", "medium", "-crf", "20", "-pix_fmt", pixelFormat, "-x265-params", "log-level=error"]
+                : ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", pixelFormat]
+        };
     }
 
     private static int AacSampleRate(int sourceRate)

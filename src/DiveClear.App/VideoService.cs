@@ -610,14 +610,14 @@ public static partial class VideoService
         statusProgress?.Report(new(VideoExportPhase.Rendering, 0));
         var audio = await ReadAudioExportAsync(video.Path, token, options.Format == VideoExportFormat.Lossless);
         bool hardwareDecode = CanDecodeInHardware(video), hardwareDecodeFailed = false;
-        async Task AttemptAsync(bool hardwareEncode)
+        async Task AttemptAsync(VideoEncoder encoder)
         {
             if (hardwareDecode)
             {
                 try
                 {
                     await EncodeAttemptAsync(video, destination, settings, progress, token, rotationDegrees, options, stage, statusProgress,
-                        audio, hardwareEncode, hardwareDecode: true);
+                        audio, encoder, hardwareDecode: true);
                     return;
                 }
                 catch (HardwareDecodingException ex)
@@ -629,33 +629,40 @@ public static partial class VideoService
                 }
             }
             await EncodeAttemptAsync(video, destination, settings, progress, token, rotationDegrees, options, stage, statusProgress,
-                audio, hardwareEncode, hardwareDecode: false);
+                audio, encoder, hardwareDecode: false);
             // Only a working software retry shows that the hardware decoder, not the source, was at fault.
             if (hardwareDecodeFailed)
                 HardwareDecodingFailed = true;
         }
         if (options.UseHardwareEncoding)
         {
-            try
+            foreach (var encoder in HardwareEncoderCandidates(options.Format, video.Width % 2 != 0 || video.Height % 2 != 0))
             {
-                await AttemptAsync(hardwareEncode: true);
-                return;
-            }
-            catch (VideoEncoderException ex) when (!token.IsCancellationRequested)
-            {
-                Trace.TraceWarning($"Hardware encoding failed; retrying software in {options.Format} format: {ex.Message}");
-                stage?.Report($"Hardware export failed; retrying software in the same {options.Format} format. {ex.Message}");
+                try
+                {
+                    await AttemptAsync(encoder);
+                    RecordHardwareEncoder(encoder, options.Format, worked: true);
+                    return;
+                }
+                catch (VideoEncoderException ex) when (!token.IsCancellationRequested)
+                {
+                    RecordHardwareEncoder(encoder, options.Format, worked: false);
+                    string name = EncoderLabel(encoder, options.Format);
+                    Trace.TraceWarning($"{name} encoding failed; retrying in {options.Format} format: {ex.Message}");
+                    stage?.Report($"Hardware export with {name} failed; retrying in the same {options.Format} format. {ex.Message}");
+                }
             }
         }
-        await AttemptAsync(hardwareEncode: false);
+        await AttemptAsync(VideoEncoder.Software);
     }
 
     private static async Task EncodeAttemptAsync(VideoInfo video, string destination, CorrectionSettings settings,
         IProgress<double>? progress, CancellationToken token, int rotationDegrees, VideoExportOptions options, IProgress<string>? stage,
-        IProgress<VideoExportProgress>? statusProgress, AudioExport? audio, bool hardware,
+        IProgress<VideoExportProgress>? statusProgress, AudioExport? audio, VideoEncoder encoderChoice,
         bool hardwareDecode)
     {
         token.ThrowIfCancellationRequested();
+        bool hardware = encoderChoice != VideoEncoder.Software;
         bool lossless = options.Format == VideoExportFormat.Lossless;
         statusProgress?.Report(new(VideoExportPhase.Rendering, 0, "Detecting HW / SW..."));
         string rotation = rotationDegrees switch
@@ -695,7 +702,7 @@ public static partial class VideoService
                 "-video_size", $"{video.Width}x{video.Height}", "-framerate", video.RateText, "-i", encodingPipe.Url,
                 "-ss", Seconds(video.TrimStartSeconds), "-i", video.Path, "-map", "0:v:0", "-map", "1:a:0?", "-map_metadata", "-1"
             ];
-            encoding.AddRange(EncoderArguments(options.Format, hardware, video.Width % 2 != 0 || video.Height % 2 != 0));
+            encoding.AddRange(EncoderArguments(options.Format, encoderChoice, video.Width % 2 != 0 || video.Height % 2 != 0));
             encoding.AddRange(
             [
                 "-colorspace", lossless ? "rgb" : "bt709", "-color_range", lossless ? "pc" : "tv",
@@ -729,12 +736,7 @@ public static partial class VideoService
                 long corrected = 0, frames = 0;
                 string? reportedBackend = null;
                 string backend = "";
-                string encoderName = options.Format switch
-                {
-                    VideoExportFormat.H264 => hardware ? "NVIDIA NVENC H.264" : "software libx264",
-                    VideoExportFormat.Hevc => hardware ? "NVIDIA NVENC HEVC" : "software libx265",
-                    _ => hardware ? "NVIDIA NVENC" : "software libx264rgb"
-                };
+                string encoderName = EncoderLabel(encoderChoice, options.Format);
                 // Decoding, correction, and encoding overlap; correction keeps frame order and source keyframe times.
                 await RunFramePipelineAsync(checked(video.Width * video.Height * 4),
                     (pixels, stageToken) => ReadPixelsAsync(decodedPipe.Stream, pixels, stageToken),

@@ -1092,9 +1092,9 @@
                                         <CheckBox Content="DirectX FP64 correction" IsChecked="{Binding UseDirectXExport}" FontSize="11" Margin="0,2"
                                                   AutomationProperties.AutomationId="DirectXExport"
                                                   ToolTip="Use a compatible GPU for large video frames, including keyframed exports. Strict double precision; the first frame of each correction path is checked against CPU. Falls back to CPU without changing pixels. Preview and photo export remain CPU-based."/>
-                                        <CheckBox Content="NVIDIA encoding (when available)" IsChecked="{Binding UseHardwareEncoding}" FontSize="11" Margin="0,2"
+                                        <CheckBox Content="Hardware encoding (when available)" IsChecked="{Binding UseHardwareEncoding}" FontSize="11" Margin="0,2"
                                                   AutomationProperties.AutomationId="HardwareExport"
-                                                  ToolTip="Prefer NVIDIA NVENC for the selected format. Unavailable or failed hardware retries software in the same format. Archival mode never falls back to lossy encoding."/>
+                                                  ToolTip="Prefer a hardware encoder for the selected format: NVIDIA NVENC, then Intel Quick Sync, AMD AMF, and Windows Media Foundation. Unavailable or failed hardware retries the next encoder, then software, in the same format. Archival mode uses NVIDIA or software only and never falls back to lossy encoding."/>
                                         <Button x:Name="ExportOptions" Content="Export options..." Click="ExportOptions_Click"
                                                 HorizontalAlignment="Left" Padding="8,4" Margin="0,6,0,0"
                                                 AutomationProperties.AutomationId="ExportOptions"

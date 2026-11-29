@@ -58,6 +58,40 @@ internal static partial class Program
 
     private static void RunExportFrameTests()
     {
+        Test("Hardware encoder choices keep archival and odd-sized exports exact and skip encoders that never worked", () =>
+        {
+            VideoService.ResetHardwareEncoders();
+            try
+            {
+                var all = new[] { VideoService.VideoEncoder.Nvenc, VideoService.VideoEncoder.QuickSync, VideoService.VideoEncoder.Amf,
+                    VideoService.VideoEncoder.MediaFoundation };
+                Check(VideoService.HardwareEncoderCandidates(VideoExportFormat.H264, false).SequenceEqual(all)
+                    && VideoService.HardwareEncoderCandidates(VideoExportFormat.Hevc, false).SequenceEqual(all)
+                    && VideoService.HardwareEncoderCandidates(VideoExportFormat.Hevc, true).SequenceEqual([VideoService.VideoEncoder.Nvenc])
+                    && VideoService.HardwareEncoderCandidates(VideoExportFormat.Lossless, false).SequenceEqual([VideoService.VideoEncoder.Nvenc]),
+                    "Lossless or 4:4:4 exports were offered an encoder that cannot keep them exact, or an encoder was missing.");
+                VideoService.RecordHardwareEncoder(VideoService.VideoEncoder.Nvenc, VideoExportFormat.H264, worked: false);
+                VideoService.RecordHardwareEncoder(VideoService.VideoEncoder.QuickSync, VideoExportFormat.H264, worked: true);
+                VideoService.RecordHardwareEncoder(VideoService.VideoEncoder.QuickSync, VideoExportFormat.H264, worked: false);
+                Check(VideoService.HardwareEncoderCandidates(VideoExportFormat.H264, false).SequenceEqual(all.Skip(1))
+                    && VideoService.HardwareEncoderCandidates(VideoExportFormat.Hevc, false).SequenceEqual(all),
+                    "A failed start was retried, a working encoder was dropped after one failure, or another format was affected.");
+                foreach (var format in new[] { VideoExportFormat.H264, VideoExportFormat.Hevc })
+                    foreach (var encoder in all.Append(VideoService.VideoEncoder.Software))
+                    {
+                        string[] arguments = VideoService.EncoderArguments(format, encoder, false);
+                        string codec = arguments[Array.IndexOf(arguments, "-c:v") + 1];
+                        Check((codec.Contains(format == VideoExportFormat.Hevc ? "hevc" : "264") || codec == "libx265")
+                            && arguments.Contains("-pix_fmt") && VideoService.EncoderLabel(encoder, format).Length > 0,
+                            $"{encoder} arguments do not encode {format}.");
+                    }
+                Check(VideoService.EncoderLabel(VideoService.VideoEncoder.Nvenc, VideoExportFormat.Lossless) == "NVIDIA NVENC"
+                    && VideoService.EncoderLabel(VideoService.VideoEncoder.Software, VideoExportFormat.Lossless) == "software libx264rgb"
+                    && VideoService.EncoderArguments(VideoExportFormat.Lossless, VideoService.VideoEncoder.Software, false).Contains("libx264rgb"),
+                    "Archival encoder labels or arguments changed.");
+            }
+            finally { VideoService.ResetHardwareEncoders(); }
+        });
         Test("Export remaining-time estimates require five seconds of usable phase progress and clear when stopped", () =>
         {
             string Format(double elapsed, double phaseSeconds, VideoExportPhase? phase, double fraction, bool running = true)
