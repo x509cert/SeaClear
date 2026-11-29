@@ -442,8 +442,8 @@ internal static partial class Program
                 "NVIDIA GeForce RTX 4080", 16UL * 1024 * 1024 * 1024, true, 16));
             Check(fullGpu.Mode == HardwareAccelerationMode.GpuFullFp64
                 && fullGpu.Title == "GPU: NVIDIA GeForce RTX 4080 (16 GB VRAM)"
-                && fullGpu.Details.Contains("DirectX 11 FP64") && fullGpu.Details.Contains("D3D11VA")
-                && fullGpu.Details.Contains("NVENC") && fullGpu.Details.Contains("CPU (16 cores)"),
+                && fullGpu.Details.Contains("HW (GPU DirectX 11 FP64") && fullGpu.Details.Contains("HW (GPU D3D11VA)")
+                && fullGpu.Details.Contains("HW (GPU NVENC") && fullGpu.Details.Contains("SW (CPU, 16 cores)"),
                 $"Unexpected full-GPU summary: {fullGpu.Title} | {fullGpu.Details}");
 
             var videoOnlyGpu = HardwareCapabilities.Describe(new HardwareProbeResult(
@@ -451,18 +451,18 @@ internal static partial class Program
             Check(videoOnlyGpu.Mode == HardwareAccelerationMode.GpuVideoOnly
                 && videoOnlyGpu.Title == "GPU: Qualcomm(R) Adreno(TM) X1-85 GPU"
                 && !videoOnlyGpu.Title.Contains("VRAM")
-                && videoOnlyGpu.Details.Contains("D3D11VA") && videoOnlyGpu.Details.Contains("lacks FP64")
-                && videoOnlyGpu.Details.Contains("CPU (12 cores)"),
+                && videoOnlyGpu.Details.Contains("HW (GPU D3D11VA)") && videoOnlyGpu.Details.Contains("lacks strict FP64")
+                && videoOnlyGpu.Details.Contains("SW (CPU, 12 cores)"),
                 $"Unexpected video-only GPU summary: {videoOnlyGpu.Title} | {videoOnlyGpu.Details}");
 
             var cpuOnly = HardwareCapabilities.Describe(new HardwareProbeResult(null, 0, false, 8));
             Check(cpuOnly.Mode == HardwareAccelerationMode.CpuOnly
                 && cpuOnly.Title == "CPU only (8 logical cores)"
-                && cpuOnly.Details.Contains("No compatible hardware GPU") && cpuOnly.Details.Contains("CPU (8 cores)"),
+                && cpuOnly.Details.Contains("no compatible hardware GPU") && cpuOnly.Details.Contains("SW (CPU, 8 cores)"),
                 $"Unexpected CPU-only summary: {cpuOnly.Title} | {cpuOnly.Details}");
 
             var singleCore = HardwareCapabilities.Describe(new HardwareProbeResult(null, 0, false, 1));
-            Check(singleCore.Title == "CPU only (1 logical core)" && singleCore.Details.Contains("CPU (1 core)."),
+            Check(singleCore.Title == "CPU only (1 logical core)" && singleCore.Details.Contains("SW (CPU, 1 core)"),
                 $"Unexpected singular core wording: {singleCore.Title} | {singleCore.Details}");
 
             var live = HardwareCapabilities.Detect();
@@ -2564,12 +2564,14 @@ internal static partial class Program
                 hardwareToggle.IsChecked = true;
                 window.UpdateLayout();
                 Check(hardwareBox.IsVisible
+                    && hardwareTitle.TextWrapping == TextWrapping.NoWrap
+                    && hardwareDetails.TextWrapping == TextWrapping.NoWrap
                     && !string.IsNullOrWhiteSpace(hardwareTitle.Text)
                     && !hardwareTitle.Text.Contains("Detecting", StringComparison.OrdinalIgnoreCase)
                     && !string.IsNullOrWhiteSpace(hardwareDetails.Text)
                     && (hardwareTitle.Text.StartsWith("GPU:", StringComparison.Ordinal)
                         || hardwareTitle.Text.StartsWith("CPU only", StringComparison.Ordinal)),
-                    $"Startup hardware box was not populated when expanded: '{hardwareTitle.Text}' / '{hardwareDetails.Text}'.");
+                    $"Startup hardware box was not populated cleanly without wrapping: '{hardwareTitle.Text}' / '{hardwareDetails.Text}'.");
                 Console.WriteLine($"Startup hardware: {hardwareTitle.Text} | {hardwareDetails.Text}");
                 double height = window.Height;
                 try

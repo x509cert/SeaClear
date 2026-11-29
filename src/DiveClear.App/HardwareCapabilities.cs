@@ -129,7 +129,10 @@ internal static class HardwareCapabilities
             return new HardwareSummary(
                 HardwareAccelerationMode.CpuOnly,
                 $"CPU only ({logicalCoreLabel})",
-                $"No compatible hardware GPU detected. Image correction, video decoding/encoding, live previews, photo exports, Auto RGB, and scopes will run on CPU ({coreLabel}).",
+                string.Join(Environment.NewLine,
+                    $"• Video export correction: SW (CPU, {coreLabel}) — no compatible hardware GPU detected.",
+                    $"• Video decode & encode: SW (CPU, {coreLabel}) via FFmpeg software decoders and encoders.",
+                    $"• Photos, previews & scopes: SW (CPU, {coreLabel}) for live previews, photo exports, Auto RGB, and scopes."),
                 probe);
         }
 
@@ -140,10 +143,10 @@ internal static class HardwareCapabilities
                 HardwareAccelerationMode.GpuFullFp64,
                 $"GPU: {gpuDisplay}",
                 string.Join(Environment.NewLine,
-                    "• Video export correction: DirectX 11 FP64 shader for large frames (≥ 1 MP), verified against CPU.",
-                    "• Video decode: D3D11VA hardware decode for H.264/HEVC exports and playback above 1080p60.",
-                    "• Video encode: Hardware H.264/HEVC encoding (NVENC, Quick Sync, AMF, or Media Foundation).",
-                    $"• CPU ({coreLabel}): Live previews, photo exports, Auto RGB, scopes, and automatic fallback."),
+                    "• Video export correction: HW (GPU DirectX 11 FP64, ≥ 1 MP frames, CPU-verified); SW (CPU) for neutral, 1D-LUT, or smaller frames.",
+                    "• Video decode: HW (GPU D3D11VA) for H.264/HEVC exports and playback above 1080p60; SW (CPU) for 1080p60 and below.",
+                    "• Video encode: HW (GPU NVENC, Quick Sync, AMF, or Media Foundation) for H.264/HEVC; SW (CPU) fallback if unavailable.",
+                    $"• Photos, previews & scopes: SW (CPU, {coreLabel}) for live previews, photo exports, Auto RGB, scopes, and automatic fallback."),
                 probe);
         }
 
@@ -151,9 +154,10 @@ internal static class HardwareCapabilities
             HardwareAccelerationMode.GpuVideoOnly,
             $"GPU: {gpuDisplay}",
             string.Join(Environment.NewLine,
-                "• Video decode: D3D11VA hardware decode for H.264/HEVC exports and playback above 1080p60.",
-                "• Video encode: Hardware H.264/HEVC encoding (NVENC, Quick Sync, AMF, or Media Foundation).",
-                $"• CPU ({coreLabel}): Image and video color correction (GPU lacks FP64 shaders), live previews, photo exports, Auto RGB, and scopes."),
+                $"• Video export correction: SW (CPU, {coreLabel}) — GPU lacks strict FP64 shader support.",
+                "• Video decode: HW (GPU D3D11VA) for H.264/HEVC exports and playback above 1080p60; SW (CPU) for 1080p60 and below.",
+                "• Video encode: HW (GPU NVENC, Quick Sync, AMF, or Media Foundation) for H.264/HEVC; SW (CPU) fallback if unavailable.",
+                $"• Photos, previews & scopes: SW (CPU, {coreLabel}) for live previews, photo exports, Auto RGB, and scopes."),
             probe);
     }
 
