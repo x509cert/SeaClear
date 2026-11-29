@@ -56,6 +56,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private int rotationDegrees;
     private ComparisonMode comparison;
     private bool seekPending;
+    // True while the displayed video frame is a nearby keyframe shown during scrubbing, not the frame at the position.
+    private bool approximateFrame;
     private bool resumeAfterSeek;
     private bool seeking;
     private bool exporting;
@@ -411,7 +413,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     }
     public bool HasMissingRed => ImageChange.Red.Original <= 1
         && Math.Max(ImageChange.Green.Original, ImageChange.Blue.Original) >= 10;
-    public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); NotifyKeyframeControls(); } }
+    public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); NotifyKeyframeControls(); if (!value) ShowExactFrame(); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
     public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
@@ -760,6 +762,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             if (disposed)
                 return false;
             hasLoadedMedia = true;
+            approximateFrame = false;
             settings = loaded.Settings;
             loadedCorrection = loaded.Settings;
             ClearCorrectionKeyframes();
@@ -1285,6 +1288,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         originalBitmapStale = false;
         originalHistogram = correctedHistogram = null;
         video = null;
+        approximateFrame = false;
         sourcePath = null;
         metadata = "";
         PreviouslyEditedBySeaClear = false;
@@ -1458,6 +1462,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 long editedUploadStarted = Stopwatch.GetTimestamp();
                 correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
                 long presentedAt = Stopwatch.GetTimestamp();
+                approximateFrame = false;
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
                 if (result.ImageChange is not null)
@@ -2141,10 +2146,23 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         QueuePreview();
     }
 
+    // Replaces a scrubbing keyframe left on screen, for example after the seek was interrupted, with the exact frame.
+    private void ShowExactFrame()
+    {
+        if (approximateFrame && video is not null && seekCancellation is null && !IsPlaying && !IsBusy && !disposed)
+            QueueSeek();
+    }
+
     private async void QueuePreview()
     {
         if (original is null || disposed || IsPlaying)
             return;
+        // Regrading a scrubbing keyframe would only refine the wrong frame; the exact frame takes the new settings.
+        if (approximateFrame && video is not null)
+        {
+            ShowExactFrame();
+            return;
+        }
         previewPending = true;
         if (previewCancellation is not null)
             return;
@@ -2210,6 +2228,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         seekCancellation = cancellation;
         var sourceVideo = PreviewVideo(video);
         IsSeeking = true;
+        // While the position keeps moving, the next keyframe is shown instead of the exact frame: it decodes one frame
+        // rather than up to a whole group of pictures, so scrubbing follows the pointer. The exact frame replaces it as
+        // soon as the position rests, and only the exact frame updates the frame position and ends the seek.
+        bool moving = false;
         bool succeeded = false;
         var (width, height) = sourceVideo.PreviewSize;
         byte[] first = FrameBufferCache.Rent(checked(width * height * 4));
@@ -2223,6 +2245,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 await Task.Delay(50, cancellation.Token);
                 seekPending = false;
                 double position = videoPosition;
+                bool keyframeFirst = moving;
                 ApplyCorrectionTimeline(position);
                 var snapshot = settings;
                 byte[] pixels = ReferenceEquals(original?.Pixels, first) ? second : first;
@@ -2230,16 +2253,31 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 bool needCorrectedHistogram = IsHistogramActive && !ShowOriginal;
                 var result = await Task.Run(async () =>
                 {
-                    var source = await VideoService.ReadFrameIntoAsync(sourceVideo, position, pixels, cancellation.Token);
+                    PhotoFrame? source = null;
+                    if (keyframeFirst)
+                    {
+                        try
+                        {
+                            source = await VideoService.ReadKeyframeIntoAsync(sourceVideo, position, pixels, cancellation.Token);
+                        }
+                        catch (Exception ex) when (!cancellation.IsCancellationRequested && IsPhotoError(ex))
+                        {
+                            // No keyframe follows the position, as near the end of a clip; read the exact frame instead.
+                        }
+                    }
+                    bool exact = source is null;
+                    source ??= await VideoService.ReadFrameIntoAsync(sourceVideo, position, pixels, cancellation.Token);
                     var corrected = PhotoService.CorrectInto(source, correctedPixels, snapshot, cancellation.Token);
-                    return (Source: source, Corrected: corrected,
+                    return (Source: source, Exact: exact, Corrected: corrected,
                         OriginalHistogram: needOriginalHistogram ? CalculateHistogram(source.Pixels, cancellation.Token) : null,
                         CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
                         ImageChange: CalculateImageChange(source.Pixels, corrected.Pixels, cancellation.Token));
                 }, cancellation.Token);
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
-                if (Math.Abs(position - videoPosition) > 0.000001)
+                moving = Math.Abs(position - videoPosition) > 0.000001;
+                // An exact frame for a position already left behind is not worth showing.
+                if (moving && result.Exact)
                 {
                     seekPending = true;
                     continue;
@@ -2252,6 +2290,13 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
                 ImageChange = result.ImageChange;
+                approximateFrame = !result.Exact;
+                if (approximateFrame)
+                {
+                    NotifyFrames();
+                    seekPending = true;
+                    continue;
+                }
                 framePosition = position;
                 NotifyFrames();
                 Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
@@ -2264,6 +2309,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex) when (IsPhotoError(ex))
         {
+            // Keep editing whatever frame is shown rather than retrying a seek that cannot succeed.
+            approximateFrame = false;
             if (!cancellation.IsCancellationRequested && !disposed)
                 Status = $"Could not seek video: {ex.Message}";
         }

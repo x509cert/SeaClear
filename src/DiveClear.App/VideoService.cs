@@ -244,8 +244,17 @@ public static partial class VideoService
         CancellationToken token = default)
         => ReadFrameCoreAsync(video, seconds, preview, pixels, token);
 
+    /// <summary>
+    /// Reads the first keyframe at or after <paramref name="seconds"/> instead of the exact frame. The decoder skips every
+    /// other frame, so this is much faster inside a long group of pictures. It throws <see cref="InvalidDataException"/>
+    /// when the retained range has no keyframe from that position on.
+    /// </summary>
+    internal static Task<PhotoFrame> ReadKeyframeIntoAsync(VideoInfo video, double seconds, byte[] pixels,
+        CancellationToken token = default)
+        => ReadFrameCoreAsync(video, seconds, true, pixels, token, keyframeOnly: true);
+
     private static async Task<PhotoFrame> ReadFrameCoreAsync(VideoInfo video, double seconds, bool preview,
-        byte[]? pixels, CancellationToken token, bool background = false)
+        byte[]? pixels, CancellationToken token, bool background = false, bool keyframeOnly = false)
     {
         token.ThrowIfCancellationRequested();
         video.ValidateTrim();
@@ -262,9 +271,15 @@ public static partial class VideoService
         // A single thumbnail must not start a full decoder/filter thread pool beside live playback.
         if (background)
             arguments.AddRange(["-threads", "1", "-filter_threads", "1"]);
+        // With only keyframes decoded, the first frame output is the first keyframe at or after the position.
+        if (keyframeOnly)
+            arguments.AddRange(["-skip_frame", "nokey"]);
+        arguments.AddRange(["-ss", Seconds(seconds), "-i", video.Path]);
+        // A keyframe beyond a trimmed range must not be shown; a normal read is already clamped to that range.
+        if (keyframeOnly && video.IsTrimmed)
+            arguments.AddRange(["-t", Seconds(Math.Max(0, video.EndSeconds - seconds))]);
         arguments.AddRange(
         [
-            "-ss", Seconds(seconds), "-i", video.Path,
             "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn",
             "-vf", $"scale={width}:{height},setsar=1"
         ]);
