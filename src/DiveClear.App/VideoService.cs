@@ -226,6 +226,10 @@ public static partial class VideoService
         CancellationToken token = default)
         => ReadFrameCoreAsync(video, seconds, true, pixels, token);
 
+    internal static Task<PhotoFrame> ReadFrameIntoAsync(VideoInfo video, double seconds, bool preview, byte[] pixels,
+        CancellationToken token = default)
+        => ReadFrameCoreAsync(video, seconds, preview, pixels, token);
+
     private static async Task<PhotoFrame> ReadFrameCoreAsync(VideoInfo video, double seconds, bool preview,
         byte[]? pixels, CancellationToken token, bool background = false)
     {

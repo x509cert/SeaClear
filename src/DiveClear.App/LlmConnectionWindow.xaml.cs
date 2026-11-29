@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -39,7 +40,7 @@ public partial class LlmConnectionWindow : Window
         ProviderChoice.SelectedItem = provider;
         ShowProfile();
         ShowDefault();
-        TestMessage.Text = LlmConnectionService.TestPrompt;
+        TestMessage.Text = UseImageChoice.IsChecked == true ? LlmConnectionService.ImageTestPrompt : LlmConnectionService.TestPrompt;
         ConfigPathText.Text = $"Config: {store.FilePath}";
         initializing = false;
     }
@@ -75,6 +76,15 @@ public partial class LlmConnectionWindow : Window
                 new("grok-2-vision-1212", "Solid dedicated vision model if grok-4 is unavailable"),
                 new("grok-3", "Fine for common fish and obvious animals"),
                 new("grok-3-mini", "High-volume, coarse labels only")
+            ],
+            LlmProvider.Gemini =>
+            [
+                new("gemini-4-carbon", "Highest-capability image detection and multi-class accuracy"),
+                new("gemini-4-neon", "Complex visual reasoning, OCR, and instance segmentation"),
+                new("gemini-4-hydrogen", "Fast, balanced everyday detection and segmentation pipelines"),
+                new("gemini-4-argon", "High-precision detection in crowded or dense scenes"),
+                new("gemini-3.8-flash", "Cost-efficient, high-volume recognition and edge workloads"),
+                new("gemini-3.5-flash-lite", "Ultra-low-latency, minimal-thinking image recognition")
             ],
             _ => throw new ArgumentOutOfRangeException(nameof(provider))
         };
@@ -124,9 +134,7 @@ public partial class LlmConnectionWindow : Window
             store.Save(saved);
             settings = saved;
             ShowDefault();
-            ConnectionStatus.Text = $"Saved all profiles. Default LLM: {settings.SelectedProvider}, model {settings.Profile(settings.SelectedProvider).Model}.";
-            if (makeDefault)
-                Close();
+            ConnectionStatus.Text = "Saved all profiles.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or ArgumentException)
         {
@@ -153,11 +161,14 @@ public partial class LlmConnectionWindow : Window
         var tested = ReadProfile();
         try
         {
-            string response = await service.TestAsync(provider, tested, TestMessage.Text, cancellation.Token);
+            long started = Stopwatch.GetTimestamp();
+            string response = await service.TestAsync(provider, tested, TestMessage.Text, cancellation.Token,
+                includeImage: UseImageChoice.IsChecked == true);
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
             cancellation.Token.ThrowIfCancellationRequested();
             settings = settings.WithProfile(provider, tested with { ConnectionVerified = true });
             ResponseText.Text = response;
-            ConnectionStatus.Text = $"{provider} responded successfully. Save settings to keep this connection.";
+            ConnectionStatus.Text = $"{provider} responded successfully in {elapsed.TotalSeconds:F1} s. Save settings to keep this connection.";
         }
         catch (OperationCanceledException)
         {
@@ -167,9 +178,16 @@ public partial class LlmConnectionWindow : Window
             or ArgumentException or TimeoutException)
         {
             settings = settings.WithProfile(provider, tested with { ConnectionVerified = false });
-            ConnectionStatus.Text = ex is HttpRequestException ? "Could not reach the API. Check the URI, network, and TLS certificate."
+            string message = ex is HttpRequestException ? "Could not reach the API. Check the URI, network, and TLS certificate."
                 : ex is JsonException ? "The API returned an invalid JSON response. Check the endpoint."
                 : ex.Message;
+            if (ex is InvalidOperationException && message.StartsWith("HTTP ", StringComparison.Ordinal))
+            {
+                ResponseText.Text = message;
+                ConnectionStatus.Text = $"{provider} connection test failed.";
+            }
+            else
+                ConnectionStatus.Text = message;
         }
         finally
         {
@@ -177,6 +195,17 @@ public partial class LlmConnectionWindow : Window
             ProfileFields.IsEnabled = SaveButton.IsEnabled = MakeDefaultButton.IsEnabled = TestButton.IsEnabled = true;
             CancelTestButton.IsEnabled = false;
         }
+    }
+
+    private void UseImage_Changed(object sender, RoutedEventArgs e)
+    {
+        if (initializing)
+            return;
+        string current = TestMessage.Text.Trim();
+        if (current.Length == 0 || current is LlmConnectionService.TestPrompt or LlmConnectionService.ImageTestPrompt)
+            TestMessage.Text = UseImageChoice.IsChecked == true
+                ? LlmConnectionService.ImageTestPrompt
+                : LlmConnectionService.TestPrompt;
     }
 
     private void CancelTest_Click(object sender, RoutedEventArgs e) => testing?.Cancel();

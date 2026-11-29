@@ -1690,6 +1690,9 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                     Status = ProgressStatus(done);
             });
             int completed = 0;
+            var (previewWidth, previewHeight) = source.PreviewSize;
+            int frameBytes = checked(previewWidth * previewHeight * 4);
+            var buffers = new System.Collections.Concurrent.ConcurrentBag<byte[]>();
             // Each sample is an independent FFmpeg seek, so a few can decode at once without starving playback-sized work.
             await Parallel.ForEachAsync(Enumerable.Range(0, samples.Length), new ParallelOptions
             {
@@ -1697,8 +1700,16 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 4, 1, 4)
             }, async (i, token) =>
             {
-                var frame = await VideoService.ReadFrameAsync(source, samples[i].Seconds, preview: true, token).ConfigureAwait(false);
-                fits[i] = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height, bases[i], token);
+                byte[] pixels = buffers.TryTake(out var reused) ? reused : GC.AllocateUninitializedArray<byte>(frameBytes);
+                try
+                {
+                    var frame = await VideoService.ReadFrameIntoAsync(source, samples[i].Seconds, preview: true, pixels, token).ConfigureAwait(false);
+                    fits[i] = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height, bases[i], token);
+                }
+                finally
+                {
+                    buffers.Add(pixels);
+                }
                 progress.Report(Interlocked.Increment(ref completed));
             });
             if (disposed)

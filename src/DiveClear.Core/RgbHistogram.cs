@@ -4,19 +4,34 @@ namespace DiveClear.Core;
 
 public sealed class RgbHistogram
 {
+    private readonly int[] red, green, blue;
     public IReadOnlyList<int> Red { get; }
     public IReadOnlyList<int> Green { get; }
     public IReadOnlyList<int> Blue { get; }
     public int SampleCount { get; }
     public int PeakCount { get; }
 
+    internal ReadOnlySpan<int> RedSpan => red;
+    internal ReadOnlySpan<int> GreenSpan => green;
+    internal ReadOnlySpan<int> BlueSpan => blue;
+
     private RgbHistogram(int[] red, int[] green, int[] blue, int sampleCount)
     {
+        this.red = red;
+        this.green = green;
+        this.blue = blue;
         Red = Array.AsReadOnly(red);
         Green = Array.AsReadOnly(green);
         Blue = Array.AsReadOnly(blue);
         SampleCount = sampleCount;
-        PeakCount = Math.Max(red.Max(), Math.Max(green.Max(), blue.Max()));
+        int peak = 0;
+        for (int i = 0; i < 256; i++)
+        {
+            int channelMax = Math.Max(red[i], Math.Max(green[i], blue[i]));
+            if (channelMax > peak)
+                peak = channelMax;
+        }
+        PeakCount = peak;
     }
 
     /// <summary>Counts 8-bit sRGB channels in straight-alpha BGRA32 pixels, excluding fully transparent pixels.</summary>

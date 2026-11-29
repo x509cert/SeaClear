@@ -203,7 +203,7 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 <Button x:Name="LlmConnectionButton" Content="Configure LLM" Click="LlmConnection_Click" Padding="6,5" FontSize="11"
-                                        ToolTip="Configure and test OpenAI, Claude, or xAI (Ctrl+Shift+K)"
+                                        ToolTip="Configure and test OpenAI, Claude, xAI, or Gemini (Ctrl+Shift+K)"
                                         AutomationProperties.Name="Configure LLM" AutomationProperties.AutomationId="LlmConnection"/>
                                 <Button x:Name="IdentifyButton" Grid.Column="1" Content="Identify Marine Life" Click="Identify_Click"
                                         Padding="6,5" FontSize="11" Margin="4,0,0,0" IsEnabled="{Binding CanIdentify}"

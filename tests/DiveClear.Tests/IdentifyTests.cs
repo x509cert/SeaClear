@@ -286,30 +286,43 @@ internal static partial class Program
                     using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                     var root = body.RootElement;
                     Check(root.GetProperty("model").GetString() == "vision-test", "Identification ignored the configured model.");
-                    bool responses = provider != LlmProvider.Claude;
-                    JsonElement content = responses
-                        ? root.GetProperty("input")[0].GetProperty("content")
-                        : root.GetProperty("messages")[0].GetProperty("content");
-                    string text = content.EnumerateArray().Single(block =>
-                        block.GetProperty("type").GetString() == (responses ? "input_text" : "text"))
-                        .GetProperty("text").GetString()!;
-                    var attachment = content.EnumerateArray().Single(block =>
-                        block.GetProperty("type").GetString() == (responses ? "input_image" : "image"));
-                    string data;
-                    if (responses)
+                    string text, data;
+                    if (provider is LlmProvider.OpenAI or LlmProvider.xAI)
                     {
-                        string url = attachment.GetProperty("image_url").GetString()!;
+                        var content = root.GetProperty("input")[0].GetProperty("content");
+                        text = content.EnumerateArray().Single(block => block.GetProperty("type").GetString() == "input_text")
+                            .GetProperty("text").GetString()!;
+                        string url = content.EnumerateArray().Single(block => block.GetProperty("type").GetString() == "input_image")
+                            .GetProperty("image_url").GetString()!;
                         Check(url.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal)
                             && !root.GetProperty("store").GetBoolean() && request.Headers.Authorization?.Parameter == "demo-marine-key",
                             $"{provider} did not receive an inline image, bearer key, or disabled storage.");
                         data = url["data:image/jpeg;base64,".Length..];
                     }
-                    else
+                    else if (provider == LlmProvider.Claude)
                     {
-                        var source = attachment.GetProperty("source");
+                        var content = root.GetProperty("messages")[0].GetProperty("content");
+                        text = content.EnumerateArray().Single(block => block.GetProperty("type").GetString() == "text")
+                            .GetProperty("text").GetString()!;
+                        var source = content.EnumerateArray().Single(block => block.GetProperty("type").GetString() == "image")
+                            .GetProperty("source");
                         Check(source.GetProperty("type").GetString() == "base64" && source.GetProperty("media_type").GetString() == "image/jpeg",
                             "Claude received an invalid image source.");
                         data = source.GetProperty("data").GetString()!;
+                    }
+                    else
+                    {
+                        var step = root.GetProperty("input")[0];
+                        Check(step.GetProperty("type").GetString() == "user_input", "Gemini multimodal input did not use a user_input step.");
+                        var content = step.GetProperty("content");
+                        text = content.EnumerateArray().Single(block => block.GetProperty("type").GetString() == "text")
+                            .GetProperty("text").GetString()!;
+                        var imagePart = content.EnumerateArray().Single(block => block.GetProperty("type").GetString() == "image");
+                        Check(imagePart.GetProperty("mime_type").GetString() == "image/jpeg"
+                            && !root.GetProperty("store").GetBoolean()
+                            && request.Headers.GetValues("x-goog-api-key").Single() == "demo-marine-key",
+                            "Gemini did not receive an inline JPEG image, x-goog-api-key header, or disabled storage.");
+                        data = imagePart.GetProperty("data").GetString()!;
                     }
                     Check(text == prompt.Markdown && text.Contains("Custom identification instruction.", StringComparison.Ordinal)
                         && Convert.FromBase64String(data).SequenceEqual(prompt.ImageJpeg),
@@ -317,9 +330,12 @@ internal static partial class Program
                     using var stream = new MemoryStream(Convert.FromBase64String(data));
                     var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
                     Check(frame.PixelWidth == 64 && frame.PixelHeight == 48, "The API attachment was not the captured still.");
-                    return LlmReply(responses
-                        ? """{"output":[{"content":[{"type":"output_text","text":"Turtle. Position: center. Bounding box (%): [20, 20, 80, 80]."}]}]}"""
-                        : """{"content":[{"type":"text","text":"Turtle. Position: center. Bounding box (%): [20, 20, 80, 80]."}]}""");
+                    return LlmReply(provider switch
+                    {
+                        LlmProvider.Claude => """{"content":[{"type":"text","text":"Turtle. Position: center. Bounding box (%): [20, 20, 80, 80]."}]}""",
+                        LlmProvider.Gemini => """{"steps":[{"type":"model_output","content":[{"type":"text","text":"Turtle. Position: center. Bounding box (%): [20, 20, 80, 80]."}]}]}""",
+                        _ => """{"output":[{"content":[{"type":"output_text","text":"Turtle. Position: center. Bounding box (%): [20, 20, 80, 80]."}]}]}"""
+                    });
                 }));
                 string result = await new LlmConnectionService(client).IdentifyAsync(provider,
                     new("https://vision.example.test/api", "vision-test", "demo-marine-key"), prompt, default);
@@ -362,10 +378,12 @@ internal static partial class Program
                 window.ShowIdentify();
                 var dialog = window.IdentifyWindow!;
                 Check(dialog.UseLlmChoice.IsChecked == true && calls == 0 && copies.Count == 0
+                    && dialog.IdentifyTitle.Text == $"Identify Marine Life in {Path.GetFileName(photoPath)} using vision-test"
+                    && dialog.CopyStatusErrorPrefix.Text == ""
                     && dialog.Still!.Image.PixelWidth == 48 && dialog.Still.Image.PixelHeight == 64
                     && ReadPixels(dialog.Still.Image).SequenceEqual(ReadPixels(
                         new TransformedBitmap(window.Editor.EditedPreview!, new RotateTransform(90)))),
-                    "Marine Life sent before consent, chose clipboard mode, or captured the wrong image.");
+                    "Marine Life sent before consent, chose clipboard mode, omitted the model in the title, or captured the wrong image.");
                 dialog.LocationText.Text = "Palau";
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(dialog.CopyStatus.Text == "Waiting for Claude (vision-test) to identify Marine Life...",
@@ -489,10 +507,17 @@ internal static partial class Program
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.IdentificationTask;
                 Check(dialog.CopyStatus.Text.Contains("HTTP 401", StringComparison.Ordinal)
+                    && dialog.CopyStatusErrorPrefix.Text == "ERROR "
+                    && dialog.CopyStatusErrorPrefix.FontWeight == FontWeights.Bold
+                    && dialog.CopyStatusErrorPrefix.Foreground is SolidColorBrush errorBrush
+                    && errorBrush.Color == Color.FromRgb(0xFF, 0x40, 0x40)
                     && !dialog.CopyStatus.Text.Contains("demo-marine-key", StringComparison.Ordinal) && copies.Count == 0
                     && !dialog.WaitingProgress.IsIndeterminate && !dialog.WaitingProgress.IsVisible,
-                    "A failed identification leaked a key or silently copied instead.");
+                    "A failed identification omitted the bold bright-red ERROR prefix, leaked a key, or silently copied instead.");
                 dialog.ClipboardChoice.IsChecked = true;
+                Check(dialog.CopyStatusErrorPrefix.Text == ""
+                    && dialog.IdentifyTitle.Text == "Identify Marine Life in new still.mp4",
+                    "Switching to clipboard mode retained the ERROR prefix or LLM model in the title.");
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.IdentificationTask;
                 Check(calls == 2 && copies.Count == 1 && copies[0].GetDataPresent(DataFormats.Bitmap),
@@ -578,9 +603,13 @@ internal static partial class Program
                 dialog.Height = dialog.MinHeight;
                 dialog.UpdateLayout();
                 Check(dialog.StillPreview.ActualHeight > 0 && dialog.IdentifiedItems.Items.Count == 3
-                    && dialog.CopyImageButton.TranslatePoint(new Point(dialog.CopyImageButton.ActualWidth, dialog.CopyImageButton.ActualHeight), dialog).X <= dialog.ActualWidth,
-                    "The provider controls and organism list crowded out the image or copy controls in a small dialog.");
+                    && !dialog.CopyAllButton.IsVisible && !dialog.CopyTextButton.IsVisible && !dialog.CopyImageButton.IsVisible,
+                    "The provider controls and organism list crowded out the image or left copy controls visible in LLM mode.");
                 dialog.ClipboardChoice.IsChecked = true;
+                dialog.UpdateLayout();
+                Check(dialog.CopyAllButton.IsVisible && dialog.CopyTextButton.IsVisible && dialog.CopyImageButton.IsVisible
+                    && dialog.CopyImageButton.TranslatePoint(new Point(dialog.CopyImageButton.ActualWidth, dialog.CopyImageButton.ActualHeight), dialog).X <= dialog.ActualWidth,
+                    "Clipboard mode hid or clipped the copy controls in a small dialog.");
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.IdentificationTask;
                 Check(called.Count == 1 && copies.Count == 1 && copies[0].GetDataPresent(DataFormats.Html)
@@ -598,6 +627,7 @@ internal static partial class Program
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.IdentificationTask;
                 Check(called.SequenceEqual(new[] { LlmProvider.Claude, LlmProvider.OpenAI, LlmProvider.xAI })
+                    && dialog.IdentifyTitle.Text == $"Identify Marine Life in {Path.GetFileName(photoPath)} using grok-4-fast"
                     && dialog.CopyStatus.Text.Contains("xAI (grok-4-fast)", StringComparison.Ordinal),
                     "Marine Life did not route to the newly selected xAI default or report its model.");
                 store.Save(settings with { XAI = settings.XAI with { AccessKey = "" } });

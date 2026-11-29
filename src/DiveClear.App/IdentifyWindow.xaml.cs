@@ -99,10 +99,16 @@ public partial class IdentifyWindow : Window
     private void UpdateMode()
     {
         bool use = connection is not null && UseLlmChoice.IsChecked == true;
+        if (Still is not null)
+            IdentifyTitle.Text = use
+                ? $"Identify Marine Life in {Still.FileName} using {connection!.Profile(connection.SelectedProvider).Model}"
+                : $"Identify Marine Life in {Still.FileName}";
         BuildButton.Content = use ? "Identify marine life" : "Build prompt";
         BuildButton.ToolTip = use ? "Send the full Marine Life prompt and displayed image to the selected LLM (Enter)"
             : "Fill MarineLifePrompt.md and copy the prompt and image to the clipboard (Enter)";
         ResponseLabel.Visibility = ResponsePanel.Visibility = use ? Visibility.Visible : Visibility.Collapsed;
+        var copyVisibility = use ? Visibility.Collapsed : Visibility.Visible;
+        CopyAllButton.Visibility = CopyTextButton.Visibility = CopyImageButton.Visibility = copyVisibility;
         ResponseRow.Height = use ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         PromptRow.Height = use ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
         PromptDetails.IsExpanded = !use;
@@ -114,9 +120,15 @@ public partial class IdentifyWindow : Window
                 + "API charges may apply. Change the default provider or model in Configure LLM. Edit MarineLifePrompt.md beside SeaClear.exe to change the wording."
             : "Paste the prompt and image into an image-capable AI chat. If the image doesn't appear, use Copy Prompt (Text only) and Copy Prompt (Image) separately. "
                 + "Edit MarineLifePrompt.md beside SeaClear.exe to change the wording.";
-        CopyStatus.Text = connectionWarning + (use
+        SetStatus(connectionWarning + (use
             ? "Enter the location, then click Identify marine life or press Enter. Nothing is sent until you click."
-            : "Clipboard mode. Enter the location, then click Build prompt. No API request is made.");
+            : "Clipboard mode. Enter the location, then click Build prompt. No API request is made."));
+    }
+
+    private void SetStatus(string message, bool isHttpError = false)
+    {
+        CopyStatusErrorPrefix.Text = isHttpError ? "ERROR " : "";
+        CopyStatus.Text = message;
     }
 
     private bool BuildPrompt()
@@ -133,7 +145,7 @@ public partial class IdentifyWindow : Window
             Prompt = null;
             PromptText.Text = "";
             SetCopyEnabled(false);
-            CopyStatus.Text = $"Could not build the prompt: {ex.Message}";
+            SetStatus($"Could not build the prompt: {ex.Message}");
             PromptFailed?.Invoke(ex.Message);
             return false;
         }
@@ -165,7 +177,7 @@ public partial class IdentifyWindow : Window
         using var cancellation = new CancellationTokenSource();
         identifying = cancellation;
         SetRequestPending(true);
-        CopyStatus.Text = $"Waiting for {model} to identify Marine Life...";
+        SetStatus($"Waiting for {model} to identify Marine Life...");
         IdentificationStatus?.Invoke(CopyStatus.Text);
         try
         {
@@ -185,14 +197,14 @@ public partial class IdentifyWindow : Window
             UpdateResponseView();
             ResponseView.ScrollToHome();
             ResponseText.ScrollToHome();
-            CopyStatus.Text = $"Marine Life identification received from {model}. Positions are approximate; check them against the image. Analysis time: {elapsed.TotalSeconds:F1} s.";
+            SetStatus($"Marine Life identification received from {model}. Positions are approximate; check them against the image. Analysis time: {elapsed.TotalSeconds:F1} s.");
             IdentificationStatus?.Invoke(CopyStatus.Text);
         }
         catch (OperationCanceledException)
         {
             if (ReferenceEquals(identifying, cancellation))
             {
-                CopyStatus.Text = "Marine Life identification canceled.";
+                SetStatus("Marine Life identification canceled.");
                 IdentificationStatus?.Invoke(CopyStatus.Text);
             }
         }
@@ -201,10 +213,11 @@ public partial class IdentifyWindow : Window
         {
             if (ReferenceEquals(identifying, cancellation))
             {
-                CopyStatus.Text = ex is HttpRequestException ? "Could not reach the API. Check the URI, network, and TLS certificate."
+                string message = ex is HttpRequestException ? "Could not reach the API. Check the URI, network, and TLS certificate."
                     : ex is JsonException ? "The API returned invalid JSON. Check the endpoint."
                     : ex.Message;
-                IdentificationStatus?.Invoke($"Marine Life identification failed: {CopyStatus.Text}");
+                SetStatus(message, ex is InvalidOperationException && message.StartsWith("HTTP ", StringComparison.Ordinal));
+                IdentificationStatus?.Invoke($"Marine Life identification failed: {message}");
             }
         }
         finally
@@ -334,9 +347,9 @@ public partial class IdentifyWindow : Window
             LlmPromptParts.Image => "Image",
             _ => "Prompt text, formatted prompt, and image"
         };
-        CopyStatus.Text = error is null
+        SetStatus(error is null
             ? $"{copied} copied to the clipboard at {DateTime.Now:T}."
-            : $"Could not copy to the clipboard: {error} Try again, or select the text and press Ctrl+C.";
+            : $"Could not copy to the clipboard: {error} Try again, or select the text and press Ctrl+C.");
     }
 
     private async void Build_Click(object sender, RoutedEventArgs e)

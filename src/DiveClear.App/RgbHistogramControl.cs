@@ -24,6 +24,11 @@ public sealed class RgbHistogramControl : FrameworkElement
     private static readonly Pen RedPen = MakePen(255, 255, 106, 117, 1.25);
     private static readonly Pen GreenPen = MakePen(255, 85, 221, 152, 1.25);
     private static readonly Pen BluePen = MakePen(255, 97, 168, 255, 1.25);
+    private RgbHistogram? cachedHistogram;
+    private bool cachedLog, cachedSmooth;
+    private double cachedWidth, cachedHeight;
+    private RectangleGeometry? cachedClip;
+    private StreamGeometry? cachedBlue, cachedGreen, cachedRed;
 
     public RgbHistogram? Histogram
     {
@@ -57,11 +62,30 @@ public sealed class RgbHistogramControl : FrameworkElement
         }
         if (Histogram is not { PeakCount: > 0 } histogram)
             return;
-        drawingContext.PushClip(new RectangleGeometry(new Rect(0, 0, width, height)));
-        double scale = UseLogarithmicScale ? Math.Log(1.0 + histogram.PeakCount) : histogram.PeakCount;
-        DrawChannel(drawingContext, histogram.Blue, scale, UseLogarithmicScale, UseSmoothing, BlueFill, BluePen, width, height);
-        DrawChannel(drawingContext, histogram.Green, scale, UseLogarithmicScale, UseSmoothing, GreenFill, GreenPen, width, height);
-        DrawChannel(drawingContext, histogram.Red, scale, UseLogarithmicScale, UseSmoothing, RedFill, RedPen, width, height);
+        bool log = UseLogarithmicScale, smooth = UseSmoothing;
+        if (cachedClip is null || cachedWidth != width || cachedHeight != height)
+        {
+            var clip = new RectangleGeometry(new Rect(0, 0, width, height));
+            clip.Freeze();
+            cachedClip = clip;
+        }
+        if (!ReferenceEquals(cachedHistogram, histogram) || cachedLog != log || cachedSmooth != smooth
+            || cachedWidth != width || cachedHeight != height)
+        {
+            double scale = log ? Math.Log(1.0 + histogram.PeakCount) : histogram.PeakCount;
+            cachedBlue = BuildChannel(histogram.BlueSpan, scale, log, smooth, width, height);
+            cachedGreen = BuildChannel(histogram.GreenSpan, scale, log, smooth, width, height);
+            cachedRed = BuildChannel(histogram.RedSpan, scale, log, smooth, width, height);
+            cachedHistogram = histogram;
+            cachedLog = log;
+            cachedSmooth = smooth;
+            cachedWidth = width;
+            cachedHeight = height;
+        }
+        drawingContext.PushClip(cachedClip);
+        drawingContext.DrawGeometry(BlueFill, BluePen, cachedBlue!);
+        drawingContext.DrawGeometry(GreenFill, GreenPen, cachedGreen!);
+        drawingContext.DrawGeometry(RedFill, RedPen, cachedRed!);
         drawingContext.Pop();
     }
 
@@ -85,14 +109,33 @@ public sealed class RgbHistogramControl : FrameworkElement
         return total / weight;
     }
 
-    private static void DrawChannel(DrawingContext context, IReadOnlyList<int> bins, double scale, bool logarithmic, bool smoothing,
-        Brush fill, Pen pen, double width, double height)
+    private static double GetDisplayCount(ReadOnlySpan<int> bins, int index, bool smoothing)
+    {
+        if (!smoothing || index == 0 || index == bins.Length - 1)
+            return bins[index];
+        ReadOnlySpan<int> weights = [1, 4, 6, 4, 1];
+        double total = 0;
+        int weight = 0;
+        for (int offset = -2; offset <= 2; offset++)
+        {
+            int neighbor = index + offset;
+            if ((uint)neighbor >= (uint)bins.Length)
+                continue;
+            int contribution = weights[offset + 2];
+            total += (double)bins[neighbor] * contribution;
+            weight += contribution;
+        }
+        return total / weight;
+    }
+
+    private static StreamGeometry BuildChannel(ReadOnlySpan<int> bins, double scale, bool logarithmic, bool smoothing,
+        double width, double height)
     {
         var geometry = new StreamGeometry();
         using (var path = geometry.Open())
         {
             path.BeginFigure(new Point(0, height), isFilled: true, isClosed: true);
-            for (int i = 0; i < bins.Count; i++)
+            for (int i = 0; i < bins.Length; i++)
             {
                 double count = GetDisplayCount(bins, i, smoothing);
                 if (logarithmic)
@@ -103,7 +146,7 @@ public sealed class RgbHistogramControl : FrameworkElement
             path.LineTo(new Point(width, height), isStroked: true, isSmoothJoin: false);
         }
         geometry.Freeze();
-        context.DrawGeometry(fill, pen, geometry);
+        return geometry;
     }
 
     private static Brush MakeBrush(byte alpha, byte red, byte green, byte blue)

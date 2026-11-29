@@ -155,6 +155,8 @@ internal static class LlmPromptService
         string Status(int done) => $"Gathering AI prompt: {done} of {total} frames read. Esc cancels.";
         progress?.Report(Status(0));
         var details = VideoService.ProbeCaptureDetailsAsync(source.Path, token);
+        int measuredBytes = checked(measured.Width * measured.Height * 4);
+        var buffers = new System.Collections.Concurrent.ConcurrentBag<byte[]>();
         // Index -1 reads image A at preview size; the others measure statistics. Each is an independent FFmpeg seek.
         var reads = Parallel.ForEachAsync(Enumerable.Range(-1, total), new ParallelOptions
         {
@@ -166,8 +168,16 @@ internal static class LlmPromptService
                 image = await VideoService.ReadFrameAsync(source, imageSeconds, preview: true, readToken).ConfigureAwait(false);
             else
             {
-                var frame = await VideoService.ReadFrameAsync(measured, times[i], preview: false, readToken).ConfigureAwait(false);
-                statistics[i] = ImageStatistics.Calculate(frame.Pixels, frame.Width, frame.Height, readToken);
+                byte[] pixels = buffers.TryTake(out var reused) ? reused : GC.AllocateUninitializedArray<byte>(measuredBytes);
+                try
+                {
+                    var frame = await VideoService.ReadFrameIntoAsync(measured, times[i], preview: false, pixels, readToken).ConfigureAwait(false);
+                    statistics[i] = ImageStatistics.Calculate(frame.Pixels, frame.Width, frame.Height, readToken);
+                }
+                finally
+                {
+                    buffers.Add(pixels);
+                }
             }
             progress?.Report(Status(Interlocked.Increment(ref completed)));
         });

@@ -45,6 +45,7 @@ public sealed class RgbParadeControl : FrameworkElement
     // Warn above the protected rendering of linear white, without mistaking Auto RGB's normal target for overexposure.
     private static readonly int ProtectedClippingLevel = Math.Min(255,
         ColorProcessor.Process([255, 255, 255, 255], 1, 1, CorrectionSettings.Neutral with { ProtectHighlights = true })[0] + 1);
+    private static readonly double[] SmallLogs = Enumerable.Range(0, 257).Select(i => Math.Log(1.0 + i)).ToArray();
     private readonly DispatcherTimer clippingTimer;
     private readonly long[] clippingSince = new long[3];
     private readonly bool[] clippingLatched = new bool[3];
@@ -59,6 +60,11 @@ public sealed class RgbParadeControl : FrameworkElement
     private short[]? ghostEnvelope;
     private short[]? displayedGhostEnvelope;
     private short[]? traceEnvelope;
+    private short[]? cachedGhostEnvelope;
+    private double cachedGhostWidth, cachedGhostHeight;
+    private StreamGeometry[]? cachedGhostGeometries;
+    private double cachedClipWidth, cachedClipHeight;
+    private RectangleGeometry? cachedClip;
     private readonly Dictionary<string, FormattedText> labels = new();
     private double labelDpi;
     private Rect warningInkBounds;
@@ -165,6 +171,8 @@ public sealed class RgbParadeControl : FrameworkElement
         if (args.NewValue is null)
         {
             control.displayedGhostEnvelope = null;
+            control.cachedGhostEnvelope = null;
+            control.cachedGhostGeometries = null;
             control.RenderedGhostSource = null;
             control.GhostDrawn = false;
             control.InvalidateVisual();
@@ -179,6 +187,8 @@ public sealed class RgbParadeControl : FrameworkElement
         trace = null;
         Parade = null;
         displayedGhostEnvelope = null;
+        cachedGhostEnvelope = null;
+        cachedGhostGeometries = null;
         RenderedGhostSource = null;
         GhostDrawn = false;
         RenderedSource = null;
@@ -258,6 +268,8 @@ public sealed class RgbParadeControl : FrameworkElement
                     (displayedGhostEnvelope, ghostEnvelope) = (envelope, displayedGhostEnvelope);
                 else
                     displayedGhostEnvelope = null;
+                cachedGhostEnvelope = null;
+                cachedGhostGeometries = null;
                 RenderedGhostSource = ghost;
                 GhostDrawn = ghostDiffers;
                 const int rasterWidth = RgbParade.Columns * 3;
@@ -303,7 +315,8 @@ public sealed class RgbParadeControl : FrameworkElement
                     int count = parade[channel, column, level];
                     if (count == 0)
                         continue;
-                    double intensity = 0.2 + 0.8 * Math.Log(1.0 + count) / scale;
+                    double log = (uint)count < (uint)SmallLogs.Length ? SmallLogs[count] : Math.Log(1.0 + count);
+                    double intensity = 0.2 + 0.8 * log / scale;
                     int offset = ((255 - level) * RasterWidth + channel * RgbParade.Columns + column) * 4;
                     raster[offset] = (byte)((channel == 2 ? 255 : 65) * intensity);
                     raster[offset + 1] = (byte)((channel == 1 ? 255 : 65) * intensity);
@@ -344,44 +357,55 @@ public sealed class RgbParadeControl : FrameworkElement
 
     private void DrawGhost(DrawingContext context, Rect plot, short[] envelope)
     {
-        double columnWidth = plot.Width / RasterWidth, levelHeight = plot.Height / 256;
-        double Top(int level) => plot.Top + (255 - level) * levelHeight;
-        double Bottom(int level) => plot.Top + (256 - level) * levelHeight;
-        for (int channel = 0; channel < 3; channel++)
+        if (cachedGhostGeometries is null || !ReferenceEquals(cachedGhostEnvelope, envelope)
+            || cachedGhostWidth != plot.Width || cachedGhostHeight != plot.Height)
         {
-            var geometry = new StreamGeometry();
-            using (var figures = geometry.Open())
+            double columnWidth = plot.Width / RasterWidth, levelHeight = plot.Height / 256;
+            double Top(int level) => plot.Top + (255 - level) * levelHeight;
+            double Bottom(int level) => plot.Top + (256 - level) * levelHeight;
+            var built = new StreamGeometry[3];
+            for (int channel = 0; channel < 3; channel++)
             {
-                int column = 0;
-                while (column < RgbParade.Columns)
+                var geometry = new StreamGeometry();
+                using (var figures = geometry.Open())
                 {
-                    int first = (channel * RgbParade.Columns + column) * 2;
-                    if (envelope[first] < 0)
+                    int column = 0;
+                    while (column < RgbParade.Columns)
                     {
-                        column++;
-                        continue;
+                        int first = (channel * RgbParade.Columns + column) * 2;
+                        if (envelope[first] < 0)
+                        {
+                            column++;
+                            continue;
+                        }
+                        int start = column;
+                        while (column < RgbParade.Columns && envelope[(channel * RgbParade.Columns + column) * 2] >= 0)
+                            column++;
+                        // Trace the upper edge left to right, then the lower edge back, through column centers.
+                        double X(int c) => plot.Left + (channel * RgbParade.Columns + c + 0.5) * columnWidth;
+                        double left = plot.Left + (channel * RgbParade.Columns + start) * columnWidth;
+                        double right = plot.Left + (channel * RgbParade.Columns + column) * columnWidth;
+                        int Index(int c) => (channel * RgbParade.Columns + c) * 2;
+                        figures.BeginFigure(new Point(left, Top(envelope[Index(start) + 1])), false, true);
+                        for (int c = start; c < column; c++)
+                            figures.LineTo(new Point(X(c), Top(envelope[Index(c) + 1])), true, true);
+                        figures.LineTo(new Point(right, Top(envelope[Index(column - 1) + 1])), true, true);
+                        figures.LineTo(new Point(right, Bottom(envelope[Index(column - 1)])), true, true);
+                        for (int c = column - 1; c >= start; c--)
+                            figures.LineTo(new Point(X(c), Bottom(envelope[Index(c)])), true, true);
+                        figures.LineTo(new Point(left, Bottom(envelope[Index(start)])), true, true);
                     }
-                    int start = column;
-                    while (column < RgbParade.Columns && envelope[(channel * RgbParade.Columns + column) * 2] >= 0)
-                        column++;
-                    // Trace the upper edge left to right, then the lower edge back, through column centers.
-                    double X(int c) => plot.Left + (channel * RgbParade.Columns + c + 0.5) * columnWidth;
-                    double left = plot.Left + (channel * RgbParade.Columns + start) * columnWidth;
-                    double right = plot.Left + (channel * RgbParade.Columns + column) * columnWidth;
-                    int Index(int c) => (channel * RgbParade.Columns + c) * 2;
-                    figures.BeginFigure(new Point(left, Top(envelope[Index(start) + 1])), false, true);
-                    for (int c = start; c < column; c++)
-                        figures.LineTo(new Point(X(c), Top(envelope[Index(c) + 1])), true, true);
-                    figures.LineTo(new Point(right, Top(envelope[Index(column - 1) + 1])), true, true);
-                    figures.LineTo(new Point(right, Bottom(envelope[Index(column - 1)])), true, true);
-                    for (int c = column - 1; c >= start; c--)
-                        figures.LineTo(new Point(X(c), Bottom(envelope[Index(c)])), true, true);
-                    figures.LineTo(new Point(left, Bottom(envelope[Index(start)])), true, true);
                 }
+                geometry.Freeze();
+                built[channel] = geometry;
             }
-            geometry.Freeze();
-            context.DrawGeometry(null, GhostPens[channel], geometry);
+            cachedGhostGeometries = built;
+            cachedGhostEnvelope = envelope;
+            cachedGhostWidth = plot.Width;
+            cachedGhostHeight = plot.Height;
         }
+        for (int channel = 0; channel < 3; channel++)
+            context.DrawGeometry(null, GhostPens[channel], cachedGhostGeometries[channel]);
     }
 
     internal double ClippingWarningOpacity(int channel) => (double)GetValue(ClippingOpacityProperties[channel]);
@@ -462,7 +486,15 @@ public sealed class RgbParadeControl : FrameworkElement
             context.DrawImage(trace, plot);
         if (GhostDrawn && displayedGhostEnvelope is { } envelope)
         {
-            context.PushClip(new RectangleGeometry(plot));
+            if (cachedClip is null || cachedClipWidth != plot.Width || cachedClipHeight != plot.Height)
+            {
+                var clip = new RectangleGeometry(plot);
+                clip.Freeze();
+                cachedClip = clip;
+                cachedClipWidth = plot.Width;
+                cachedClipHeight = plot.Height;
+            }
+            context.PushClip(cachedClip);
             DrawGhost(context, plot, envelope);
             context.Pop();
         }

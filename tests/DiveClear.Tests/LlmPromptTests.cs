@@ -34,7 +34,7 @@ internal static partial class Program
 
     private static async Task RunLlmPromptTests()
     {
-        foreach (var defaultProvider in new[] { LlmProvider.Claude, LlmProvider.xAI })
+        foreach (var defaultProvider in new[] { LlmProvider.Claude, LlmProvider.xAI, LlmProvider.Gemini })
             await TestAsync($"Restoration uses the saved {defaultProvider} default, sends complete text and both images, and supports clipboard and cancellation", async () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, $"restoration choices {defaultProvider}", "config.json"));
@@ -43,7 +43,8 @@ internal static partial class Program
                 SelectedProvider = defaultProvider,
                 OpenAI = new("https://openai.example.test/responses", "openai-test", "demo-openai-key", true),
                 Claude = new("https://claude.example.test/messages", "claude-test", "demo-claude-key"),
-                XAI = new("https://xai.example.test/responses", "grok-4-fast", "demo-xai-key")
+                XAI = new("https://xai.example.test/responses", "grok-4-fast", "demo-xai-key"),
+                Gemini = new("https://gemini.example.test/interactions", "gemini-4-argon", "demo-gemini-key")
             };
             store.Save(settings);
             var calls = new List<LlmProvider>();
@@ -52,15 +53,32 @@ internal static partial class Program
             using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
             {
                 var provider = request.RequestUri!.Host == "xai.example.test" ? LlmProvider.xAI
+                    : request.RequestUri.Host == "gemini.example.test" ? LlmProvider.Gemini
                     : request.Headers.Authorization is null ? LlmProvider.Claude : LlmProvider.OpenAI;
                 calls.Add(provider);
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 var root = body.RootElement;
-                var content = provider == LlmProvider.Claude ? root.GetProperty("messages")[0].GetProperty("content")
-                    : root.GetProperty("input")[0].GetProperty("content");
-                string text = (provider == LlmProvider.Claude ? content[1] : content[0]).GetProperty("text").GetString()!;
-                string image = provider == LlmProvider.Claude ? content[0].GetProperty("source").GetProperty("data").GetString()!
-                    : content[1].GetProperty("image_url").GetString()!.Split(',')[1];
+                string text, image;
+                if (provider == LlmProvider.Claude)
+                {
+                    var content = root.GetProperty("messages")[0].GetProperty("content");
+                    text = content[1].GetProperty("text").GetString()!;
+                    image = content[0].GetProperty("source").GetProperty("data").GetString()!;
+                }
+                else if (provider == LlmProvider.Gemini)
+                {
+                    var step = root.GetProperty("input")[0];
+                    Check(step.GetProperty("type").GetString() == "user_input", "Gemini restoration input did not use a user_input step.");
+                    var content = step.GetProperty("content");
+                    text = content[0].GetProperty("text").GetString()!;
+                    image = content[1].GetProperty("data").GetString()!;
+                }
+                else
+                {
+                    var content = root.GetProperty("input")[0].GetProperty("content");
+                    text = content[0].GetProperty("text").GetString()!;
+                    image = content[1].GetProperty("image_url").GetString()!.Split(',')[1];
+                }
                 var attached = Decode(Convert.FromBase64String(image));
                 Check(text == sentPrompt!.Markdown && attached.PixelWidth == sentPrompt.Composite.PixelWidth
                     && attached.PixelHeight == sentPrompt.Composite.PixelHeight
@@ -89,14 +107,20 @@ internal static partial class Program
                 Check(dialog.WindowState == WindowState.Maximized && dialog.UseLlmChoice.IsChecked == true
                     && dialog.UseLlmChoice.IsEnabled && dialog.RequestButton.IsDefault && calls.Count == 0
                     && copies.Count == 0 && dialog.Prompt is null && !window.Editor.IsBusy && !dialog.CopyAllButton.IsEnabled
+                    && dialog.CopyAllButton.Visibility == Visibility.Collapsed
+                    && dialog.CopyTextButton.Visibility == Visibility.Collapsed
+                    && dialog.CopyImageButton.Visibility == Visibility.Collapsed
                     && Equals(dialog.RequestButton.Content, "Get Restoration Advice")
                     && dialog.FindName("ProviderChoice") is null
                     && dialog.PromptAdvice.Text.Contains(settings.Profile(defaultProvider).Model, StringComparison.Ordinal),
-                    "Opening restoration sent data, retained a model selector, or did not default to the saved configured LLM.");
+                    "Opening restoration sent data, retained a model selector, showed copy buttons in LLM mode, or did not default to the saved configured LLM.");
                 dialog.ClipboardChoice.IsChecked = true;
                 Check(Equals(dialog.RequestButton.Content, "Build prompt") && dialog.FindName("BuildOnlyButton") is null
-                    && !dialog.PromptDetails.IsExpanded,
-                    "Clipboard mode did not use the single primary action.");
+                    && !dialog.PromptDetails.IsExpanded
+                    && dialog.CopyAllButton.Visibility == Visibility.Visible
+                    && dialog.CopyTextButton.Visibility == Visibility.Visible
+                    && dialog.CopyImageButton.Visibility == Visibility.Visible,
+                    "Clipboard mode did not use the single primary action or show the copy buttons.");
                 const string details = "Kona, HI. Preserve blue water. <keep> & {{literal}}";
                 dialog.DetailsText.Text = details;
                 dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -126,10 +150,18 @@ internal static partial class Program
                         >= dialog.DetailsText.TranslatePoint(new Point(dialog.DetailsText.ActualWidth, 0), dialog).X,
                     "The Restoration request card did not match the single-button Marine Life layout.");
                 Check(dialog.ResponseView.ActualHeight > 40 && !dialog.PromptText.IsVisible
-                    && dialog.CopyImageButton.TranslatePoint(new Point(dialog.CopyImageButton.ActualWidth, dialog.CopyImageButton.ActualHeight), dialog).X <= dialog.ActualWidth,
-                    $"Provider controls crowded out the reply or copy controls at the minimum dialog size: "
+                    && !dialog.CopyAllButton.IsVisible && !dialog.CopyTextButton.IsVisible && !dialog.CopyImageButton.IsVisible,
+                    $"Provider controls crowded out the reply or left copy controls visible in LLM mode at the minimum dialog size: "
                     + $"response height {dialog.ResponseView.ActualHeight}, prompt visible {dialog.PromptText.IsVisible}, "
+                    + $"copy visible {dialog.CopyAllButton.IsVisible}.");
+                dialog.ClipboardChoice.IsChecked = true;
+                dialog.UpdateLayout();
+                Check(dialog.CopyAllButton.IsVisible && dialog.CopyTextButton.IsVisible && dialog.CopyImageButton.IsVisible
+                    && dialog.CopyImageButton.TranslatePoint(new Point(dialog.CopyImageButton.ActualWidth, dialog.CopyImageButton.ActualHeight), dialog).X <= dialog.ActualWidth,
+                    $"Clipboard copy controls were hidden or clipped at the minimum dialog size: "
                     + $"copy right {dialog.CopyImageButton.TranslatePoint(new Point(dialog.CopyImageButton.ActualWidth, 0), dialog).X}, width {dialog.ActualWidth}.");
+                dialog.UseLlmChoice.IsChecked = true;
+                dialog.UpdateLayout();
                 dialog.PromptDetails.IsExpanded = true;
                 dialog.ClipboardChoice.IsChecked = true;
                 dialog.UseLlmChoice.IsChecked = true;
@@ -145,7 +177,8 @@ internal static partial class Program
                 completion.SetResult(LlmReply(JsonSerializer.Serialize(new
                 {
                     content = new[] { new { type = "text", text = reply } },
-                    output = new[] { new { content = new[] { new { type = "output_text", text = reply } } } }
+                    output = new[] { new { content = new[] { new { type = "output_text", text = reply } } } },
+                    steps = new[] { new { type = "model_output", content = new[] { new { type = "text", text = reply } } } }
                 })));
                 await dialog.RequestTask;
                 Check(calls.SequenceEqual(new[] { defaultProvider }) && copies.Count == 2

@@ -10,15 +10,13 @@ internal static class SrgbEncoding
 
     internal static byte Encode(double value)
     {
-        if (value <= 0)
-            return 0;
-        if (value >= 1)
-            return 255;
-        if (double.IsNaN(value))
-            return EncodeScalar(value);
-        // A power-of-two bucket is narrower than one byte transition; correct its single possible boundary.
-        int result = Table[(int)(value * TableSize)];
-        return (byte)(result < 255 && value >= Thresholds[result] ? result + 1 : result);
+        if (value > 0 && value < 1)
+        {
+            // A power-of-two bucket is narrower than one byte transition; correct its single possible boundary.
+            int result = Table[(int)(value * TableSize)];
+            return (byte)(result < 255 && value >= Thresholds[result] ? result + 1 : result);
+        }
+        return value >= 1 ? (byte)255 : value <= 0 ? (byte)0 : EncodeScalar(value);
     }
 
     private static double[] CreateThresholds()

@@ -28,26 +28,31 @@ internal static partial class Program
             var defaults = store.Load();
             var settings = defaults with
             {
-                SelectedProvider = LlmProvider.xAI,
+                SelectedProvider = LlmProvider.Gemini,
                 OpenAI = new("https://openai.example.test/responses", "openai-test-model", "demo-openai-access-key", true),
                 Claude = new("https://claude.example.test/messages", "claude-test-model", "demo-claude-access-key", false),
-                XAI = new("https://xai.example.test/responses", "grok-4-fast", "demo-xai-access-key", true)
+                XAI = new("https://xai.example.test/responses", "grok-4-fast", "demo-xai-access-key", true),
+                Gemini = new("https://gemini.example.test/interactions", "gemini-4-argon", "demo-gemini-access-key", true)
             };
             store.Save(settings);
             string json = File.ReadAllText(store.FilePath);
             Check(store.Load() == settings && !json.Contains(settings.OpenAI.AccessKey, StringComparison.Ordinal)
                 && !json.Contains(settings.Claude.AccessKey, StringComparison.Ordinal)
                 && !json.Contains(settings.XAI.AccessKey, StringComparison.Ordinal)
+                && !json.Contains(settings.Gemini.AccessKey, StringComparison.Ordinal)
                 && json.Contains("EncryptedAccessKey", StringComparison.Ordinal),
                 "Config did not round-trip all profiles and selection without plaintext keys.");
             Throws<ArgumentException>(() => store.Save(settings with { Claude = settings.Claude with { Uri = "http://insecure.example.test" } }));
             Check(File.ReadAllText(store.FilePath) == json, "Invalid settings replaced the saved config.");
             Throws<ArgumentException>(() => store.Save(settings with { XAI = settings.XAI with { Model = "" } }));
             Check(File.ReadAllText(store.FilePath) == json, "An invalid xAI profile replaced the saved config.");
+            Throws<ArgumentException>(() => store.Save(settings with { Gemini = settings.Gemini with { Model = "" } }));
+            Check(File.ReadAllText(store.FilePath) == json, "An invalid Gemini profile replaced the saved config.");
             var legacy = System.Text.Json.Nodes.JsonNode.Parse(json)!;
             ((System.Text.Json.Nodes.JsonObject)legacy["OpenAI"]!).Remove("ConnectionVerified");
             ((System.Text.Json.Nodes.JsonObject)legacy["Claude"]!).Remove("ConnectionVerified");
             ((System.Text.Json.Nodes.JsonObject)legacy).Remove("XAI");
+            ((System.Text.Json.Nodes.JsonObject)legacy).Remove("Gemini");
             legacy["SelectedProvider"] = "Claude";
             File.WriteAllText(store.FilePath, legacy.ToJsonString());
             var loadedLegacy = store.Load();
@@ -55,10 +60,10 @@ internal static partial class Program
                 && loadedLegacy.RequestProviders().SequenceEqual(new[] { LlmProvider.Claude })
                 && loadedLegacy.OpenAI == (settings.OpenAI with { ConnectionVerified = null })
                 && loadedLegacy.Claude == (settings.Claude with { ConnectionVerified = null })
-                && loadedLegacy.XAI == defaults.XAI,
+                && loadedLegacy.XAI == defaults.XAI && loadedLegacy.Gemini == defaults.Gemini,
                 "Older config files did not retain their selected usable connection.");
             store.Save(loadedLegacy);
-            Check(store.Load() == loadedLegacy, "Adding the default xAI profile did not preserve older profiles.");
+            Check(store.Load() == loadedLegacy, "Adding default xAI and Gemini profiles did not preserve older profiles.");
             store.Save(defaults);
             Check(store.Load() == defaults, "An empty access key did not round-trip.");
             File.WriteAllText(store.FilePath, "{broken");
@@ -89,7 +94,7 @@ internal static partial class Program
                 "An older selected connection stopped working, or a known failed connection was retained.");
         });
 
-        await TestAsync("OpenAI, Claude, and xAI connection tests use their own endpoint, auth and payload, and extract text responses", async () =>
+        await TestAsync("OpenAI, Claude, xAI, and Gemini connection tests use their own endpoint, auth and payload, and extract text responses", async () =>
         {
             int calls = 0;
             using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
@@ -118,6 +123,18 @@ internal static partial class Program
                         "xAI did not use its own edited endpoint, model, bearer key, or Responses payload.");
                     return LlmReply("""{"output":[{"type":"reasoning","summary":[]},{"type":"message","content":[{"type":"output_text","text":"Hello from Grok"}]}]}""");
                 }
+                if (calls == 4)
+                {
+                    Check(request.RequestUri == new Uri("https://gemini.example.test/interactions")
+                        && request.Headers.Authorization is null
+                        && request.Headers.GetValues("x-goog-api-key").Single() == "demo-gemini-access-key"
+                        && root.GetProperty("model").GetString() == "gemini-4-argon"
+                        && root.GetProperty("input").GetString() == "Say hello."
+                        && root.GetProperty("generation_config").GetProperty("max_output_tokens").GetInt32() > 0
+                        && !root.GetProperty("store").GetBoolean(),
+                        "Gemini did not use its own endpoint, model, x-goog-api-key header, or Interactions payload.");
+                    return LlmReply("""{"steps":[{"type":"thought","content":[{"type":"thought","summary":"ignored"}]},{"type":"model_output","content":[{"type":"text","text":"Hello from Gemini"}]}]}""");
+                }
                 Check(request.RequestUri == new Uri("https://claude.example.test/messages")
                     && request.Headers.Authorization is null && request.Headers.GetValues("x-api-key").Single() == "demo-claude-access-key"
                     && request.Headers.GetValues("anthropic-version").Single() == "2026-10-21"
@@ -134,7 +151,10 @@ internal static partial class Program
                 new("https://claude.example.test/messages", "claude-test-model", "demo-claude-access-key"), "Say hello.", default);
             string xai = await service.TestAsync(LlmProvider.xAI,
                 new("https://xai.example.test/responses", "custom-grok", "demo-xai-access-key"), "Say hello.", default);
-            Check(openai == $"Hello{Environment.NewLine}SeaClear" && claude == "Hello from Claude" && xai == "Hello from Grok" && calls == 3,
+            string gemini = await service.TestAsync(LlmProvider.Gemini,
+                new("https://gemini.example.test/interactions", "gemini-4-argon", "demo-gemini-access-key"), "Say hello.", default);
+            Check(openai == $"Hello{Environment.NewLine}SeaClear" && claude == "Hello from Claude"
+                && xai == "Hello from Grok" && gemini == "Hello from Gemini" && calls == 4,
                 "Provider text was missing, or the connection test sent extra requests.");
         });
 
@@ -201,6 +221,8 @@ internal static partial class Program
             try
             {
                 dialog.Show();
+                Check(dialog.UseImageChoice.IsChecked == true && Equals(dialog.UseImageChoice.Content, "Use Image"),
+                    "Use Image was not enabled and checked by default.");
                 Check(dialog.ModelText.IsEditable && dialog.ModelText.Text == "gpt-6-luna"
                     && dialog.ModelText.Items.Count == 6
                     && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().All(choice => choice.Value.Length > 0),
@@ -228,9 +250,13 @@ internal static partial class Program
                 dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.TestTask;
                 Check(dialog.ResponseText.Text == "SeaClear connection successful." && !File.Exists(store.FilePath)
+                    && dialog.ConnectionStatus.Text.StartsWith("Claude responded successfully in ", StringComparison.Ordinal)
+                    && dialog.ConnectionStatus.Text.EndsWith(" s. Save settings to keep this connection.", StringComparison.Ordinal)
                     && dialog.TestButton.IsEnabled && !dialog.CancelTestButton.IsEnabled,
-                    "Testing did not show a response, saved implicitly, or left controls disabled.");
+                    "Testing did not show a response with elapsed time, saved implicitly, or left controls disabled.");
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.ConnectionStatus.Text == "Saved all profiles.",
+                    "Save status included redundant default LLM details.");
                 var saved = store.Load();
                 Check(saved.SelectedProvider == LlmProvider.OpenAI && saved.OpenAI.AccessKey == "demo-openai-key"
                     && saved.Claude.Model == "claude-test-model" && saved.Claude.AccessKey == "demo-claude-key"
@@ -271,7 +297,7 @@ internal static partial class Program
             finally { pending.Close(); }
         });
 
-        Test("Make Default saves and closes without a request, invalid defaults stay open, and ordinary saves preserve the default", () =>
+        Test("Make Default sets and saves the default without closing or making a request, and ordinary saves preserve the default", () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "explicit llm default", "config.json"));
             store.Save(new()
@@ -304,14 +330,19 @@ internal static partial class Program
                 dialog.ModelText.Text = "claude-sonnet-5-5";
                 dialog.Width = dialog.MinWidth;
                 dialog.UpdateLayout();
-                Check(dialog.MakeDefaultButton.TranslatePoint(new Point(dialog.MakeDefaultButton.ActualWidth, 0), dialog).X <= dialog.ActualWidth,
-                    "Make Default was clipped at the minimum dialog width.");
+                Check(dialog.MakeDefaultButton.TranslatePoint(new Point(dialog.MakeDefaultButton.ActualWidth, 0), dialog).X <= dialog.ActualWidth
+                    && Math.Abs(dialog.TestButton.TranslatePoint(new Point(), dialog).X
+                        - dialog.UseImageChoice.TranslatePoint(new Point(), dialog).X) < 1
+                    && Math.Abs(dialog.TestButton.TranslatePoint(new Point(), dialog).X
+                        - dialog.ResponseText.TranslatePoint(new Point(), dialog).X) < 1,
+                    "Make Default was clipped or the test buttons did not align with Use Image and Response.");
                 dialog.MakeDefaultButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var saved = store.Load();
                 Check(saved.SelectedProvider == LlmProvider.Claude && saved.Claude.Model == "claude-sonnet-5-5"
                     && saved.OpenAI.Model == "openai-test" && saved.Claude.AccessKey == "demo-claude-key"
-                    && !dialog.IsVisible && calls == 0,
-                    "Make Default did not persist and close, altered the other profile, or sent data.");
+                    && dialog.DefaultConnectionText.Text == "Default: Claude - claude-sonnet-5-5"
+                    && dialog.IsVisible && calls == 0,
+                    "Make Default did not persist while keeping the dialog open, altered the other profile, or sent data.");
             }
             finally { dialog.Close(); }
             var reopened = new LlmConnectionWindow(store, service);
@@ -376,8 +407,148 @@ internal static partial class Program
                 var saved = store.Load();
                 Check(saved.SelectedProvider == LlmProvider.xAI && saved.XAI.Model == "grok-4-fast"
                     && saved.XAI.AccessKey == "demo-xai-key" && saved.XAI.ConnectionVerified == true
-                    && saved.OpenAI == original.OpenAI && saved.Claude == original.Claude && !dialog.IsVisible && calls == 1,
-                    "Making xAI default did not preserve all profiles and test status, close, or keep requests explicit.");
+                    && saved.OpenAI == original.OpenAI && saved.Claude == original.Claude
+                    && dialog.DefaultConnectionText.Text == "Default: xAI - grok-4-fast"
+                    && dialog.IsVisible && calls == 1,
+                    "Making xAI default did not preserve all profiles and test status, stay open, or keep requests explicit.");
+            }
+            finally { dialog.Close(); }
+        });
+
+        await TestAsync("Gemini configuration keeps model overrides, tests its profile, and makes it default without changing other providers", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "gemini dialog", "config.json"));
+            var original = new LlmConnectionSettings
+            {
+                OpenAI = new("https://openai.example.test/responses", "openai-test", "demo-openai-key"),
+                Claude = new("https://claude.example.test/messages", "claude-test", "demo-claude-key"),
+                XAI = new("https://xai.example.test/responses", "grok-4-fast", "demo-xai-key")
+            };
+            store.Save(original);
+            int calls = 0;
+            using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
+            {
+                calls++;
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                Check(request.RequestUri == new Uri("https://gemini.example.test/interactions")
+                    && request.Headers.GetValues("x-goog-api-key").Single() == "demo-gemini-key"
+                    && body.RootElement.GetProperty("model").GetString() == "gemini-4-argon",
+                    "The Gemini connection test did not use the displayed profile.");
+                return LlmReply("""{"steps":[{"type":"model_output","content":[{"type":"text","text":"Gemini connected."}]}]}""");
+            }));
+            var dialog = new LlmConnectionWindow(store, new LlmConnectionService(client));
+            try
+            {
+                dialog.Show();
+                dialog.ProviderChoice.SelectedItem = LlmProvider.Gemini;
+                Check(dialog.UriText.Text == "https://generativelanguage.googleapis.com/v1/interactions"
+                    && dialog.ModelText.Text == "gemini-4-argon"
+                    && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().Select(choice => choice.Key)
+                        .SequenceEqual(new[] { "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.5-flash-lite" }),
+                    "The Gemini endpoint, default, or ordered model suggestions were incorrect.");
+                dialog.ModelText.SelectedValue = "gemini-3.5-flash-lite";
+                Check(dialog.ModelText.Text == "gemini-3.5-flash-lite", "Selecting a Gemini suggestion did not fill only its model ID.");
+                dialog.UriText.Text = "https://gemini.example.test/interactions";
+                dialog.ModelText.Text = "custom-gemini";
+                dialog.AccessKeyBox.Password = "demo-gemini-key";
+                dialog.ProviderChoice.SelectedItem = LlmProvider.OpenAI;
+                dialog.ProviderChoice.SelectedItem = LlmProvider.Gemini;
+                Check(dialog.ModelText.Text == "custom-gemini" && dialog.AccessKeyBox.Password == "demo-gemini-key" && calls == 0,
+                    "Switching providers lost the Gemini override or sent an unexpected request.");
+                dialog.ModelText.SelectedValue = "gemini-4-argon";
+                dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.TestTask;
+                Check(dialog.ResponseText.Text == "Gemini connected." && store.Load() == original,
+                    "The Gemini test did not show its response or saved changes implicitly.");
+                dialog.MakeDefaultButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var saved = store.Load();
+                Check(saved.SelectedProvider == LlmProvider.Gemini && saved.Gemini.Model == "gemini-4-argon"
+                    && saved.Gemini.AccessKey == "demo-gemini-key" && saved.Gemini.ConnectionVerified == true
+                    && saved.OpenAI == original.OpenAI && saved.Claude == original.Claude && saved.XAI == original.XAI
+                    && dialog.DefaultConnectionText.Text == "Default: Gemini - gemini-4-argon"
+                    && dialog.IsVisible && calls == 1,
+                    "Making Gemini default did not preserve all profiles and test status, stay open, or keep requests explicit.");
+            }
+            finally { dialog.Close(); }
+        });
+
+        await TestAsync("Connection test Use Image sends a synthesized JPEG by default and supports text-only when unchecked", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm use image", "config.json"));
+            store.Save(new()
+            {
+                SelectedProvider = LlmProvider.Gemini,
+                OpenAI = new("https://openai.example.test/responses", "gpt-6-luna", "demo-openai-key"),
+                Claude = new("https://claude.example.test/messages", "claude-opus-5-5", "demo-claude-key"),
+                XAI = new("https://xai.example.test/responses", "grok-4-fast", "demo-xai-key"),
+                Gemini = new("https://gemini.example.test/interactions", "gemini-4-argon", "demo-gemini-key")
+            });
+            var receivedImages = new List<(string Host, bool HasImage, int Width, int Height)>();
+            using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
+            {
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                var root = body.RootElement;
+                string? imageBase64 = null;
+                if (request.RequestUri!.Host == "claude.example.test")
+                {
+                    var content = root.GetProperty("messages")[0].GetProperty("content");
+                    if (content.ValueKind == JsonValueKind.Array)
+                        imageBase64 = content[0].GetProperty("source").GetProperty("data").GetString();
+                }
+                else if (request.RequestUri.Host == "gemini.example.test")
+                {
+                    var input = root.GetProperty("input");
+                    if (input.ValueKind == JsonValueKind.Array)
+                    {
+                        Check(input[0].GetProperty("type").GetString() == "user_input", "Gemini test image did not use a user_input step.");
+                        imageBase64 = input[0].GetProperty("content")[1].GetProperty("data").GetString();
+                    }
+                }
+                else
+                {
+                    var input = root.GetProperty("input");
+                    if (input.ValueKind == JsonValueKind.Array)
+                        imageBase64 = input[0].GetProperty("content")[1].GetProperty("image_url").GetString()!.Split(',')[1];
+                }
+                if (imageBase64 is not null)
+                {
+                    var decoded = Decode(Convert.FromBase64String(imageBase64));
+                    receivedImages.Add((request.RequestUri.Host, true, decoded.PixelWidth, decoded.PixelHeight));
+                }
+                else
+                    receivedImages.Add((request.RequestUri.Host, false, 0, 0));
+                return LlmReply("""{"content":[{"type":"text","text":"ok"}],"output":[{"content":[{"type":"output_text","text":"ok"}]}],"steps":[{"type":"model_output","content":[{"type":"text","text":"ok"}]}]}""");
+            }));
+            var dialog = new LlmConnectionWindow(store, new LlmConnectionService(client));
+            try
+            {
+                dialog.Show();
+                Check(dialog.UseImageChoice.IsChecked == true
+                    && dialog.TestMessage.Text == LlmConnectionService.ImageTestPrompt,
+                    "Use Image was not checked by default or did not ask about the image.");
+                foreach (var provider in Enum.GetValues<LlmProvider>())
+                {
+                    dialog.ProviderChoice.SelectedItem = provider;
+                    dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await dialog.TestTask;
+                }
+                Check(receivedImages.Count == 4 && receivedImages.All(item => item.HasImage && item.Width == 64 && item.Height == 64),
+                    "Use Image did not send a valid 64x64 synthesized JPEG to every provider.");
+                dialog.UseImageChoice.IsChecked = false;
+                Check(dialog.TestMessage.Text == LlmConnectionService.TestPrompt,
+                    "Unchecking Use Image did not restore the text-only default prompt.");
+                dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.TestTask;
+                Check(receivedImages.Count == 5 && !receivedImages[^1].HasImage,
+                    "Unchecking Use Image still sent an image.");
+                dialog.UseImageChoice.IsChecked = true;
+                Check(dialog.TestMessage.Text == LlmConnectionService.ImageTestPrompt,
+                    "Re-enabling Use Image did not update the prompt to ask about the image.");
+                dialog.TestMessage.Text = "Custom image question.";
+                dialog.UseImageChoice.IsChecked = false;
+                dialog.UseImageChoice.IsChecked = true;
+                Check(dialog.TestMessage.Text == "Custom image question.",
+                    "Toggling Use Image overwrote a custom test message.");
             }
             finally { dialog.Close(); }
         });
@@ -398,7 +569,11 @@ internal static partial class Program
                 dialog.Show();
                 dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.TestTask;
-                Check(store.Load().OpenAI.ConnectionVerified == true, "Testing saved changes without consent.");
+                Check(dialog.ResponseText.Text.Contains("HTTP 401", StringComparison.Ordinal)
+                    && dialog.ResponseText.Text.Contains("Unauthorized", StringComparison.Ordinal)
+                    && dialog.ConnectionStatus.Text == "OpenAI connection test failed."
+                    && store.Load().OpenAI.ConnectionVerified == true,
+                    "A failed HTTP test did not write its HTTP warning to Response or saved changes without consent.");
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(store.Load().OpenAI.ConnectionVerified == false && store.Load().RequestProviders()
                     .SequenceEqual(new[] { LlmProvider.Claude }), "The failed provider remained available, or a working alternative was lost.");

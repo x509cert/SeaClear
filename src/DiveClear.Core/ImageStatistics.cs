@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Runtime.InteropServices;
 
@@ -93,8 +94,12 @@ public sealed class ImageStatistics
             (y, _, partial) => partial.AddRow(pixels, width, height, y, allVisible),
             partial =>
             {
-                lock (gate)
-                    total.Merge(partial);
+                try
+                {
+                    lock (gate)
+                        total.Merge(partial);
+                }
+                finally { partial.Return(); }
             });
         token.ThrowIfCancellationRequested();
         var levels = total.Levels;
@@ -178,10 +183,26 @@ public sealed class ImageStatistics
 
     private sealed class Partial
     {
-        internal readonly int[] Levels = new int[4 * 256];
-        internal readonly int[] Residuals = new int[3 * ResidualBins];
+        private const int LevelCount = 4 * 256;
+        private const int ResidualCount = 3 * ResidualBins;
+        internal readonly int[] Levels;
+        internal readonly int[] Residuals;
         internal long RedGreen, RedBlue, GreenBlue;
         internal int RedDominant;
+
+        internal Partial()
+        {
+            Levels = ArrayPool<int>.Shared.Rent(LevelCount);
+            Levels.AsSpan(0, LevelCount).Clear();
+            Residuals = ArrayPool<int>.Shared.Rent(ResidualCount);
+            Residuals.AsSpan(0, ResidualCount).Clear();
+        }
+
+        internal void Return()
+        {
+            ArrayPool<int>.Shared.Return(Levels);
+            ArrayPool<int>.Shared.Return(Residuals);
+        }
 
         internal Partial AddRow(byte[] pixels, int width, int height, int y, bool allVisible)
         {
@@ -190,20 +211,39 @@ public sealed class ImageStatistics
             var levels = Levels;
             long redGreen = 0, redBlue = 0, greenBlue = 0;
             int dominant = 0;
-            for (int i = 0; i < row.Length; i += 4)
+            if (allVisible)
             {
-                if (row[i + 3] == 0)
-                    continue;
-                int b = row[i], g = row[i + 1], r = row[i + 2];
-                levels[r]++;
-                levels[256 + g]++;
-                levels[512 + b]++;
-                levels[768 + (2126 * r + 7152 * g + 722 * b + 5000) / 10000]++;
-                redGreen += r * g;
-                redBlue += r * b;
-                greenBlue += g * b;
-                if (r > g + 16 && r > b + 16)
-                    dominant++;
+                for (int i = 0; i < row.Length; i += 4)
+                {
+                    int b = row[i], g = row[i + 1], r = row[i + 2];
+                    levels[r]++;
+                    levels[256 + g]++;
+                    levels[512 + b]++;
+                    levels[768 + (2126 * r + 7152 * g + 722 * b + 5000) / 10000]++;
+                    redGreen += r * g;
+                    redBlue += r * b;
+                    greenBlue += g * b;
+                    if (r > g + 16 && r > b + 16)
+                        dominant++;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < row.Length; i += 4)
+                {
+                    if (row[i + 3] == 0)
+                        continue;
+                    int b = row[i], g = row[i + 1], r = row[i + 2];
+                    levels[r]++;
+                    levels[256 + g]++;
+                    levels[512 + b]++;
+                    levels[768 + (2126 * r + 7152 * g + 722 * b + 5000) / 10000]++;
+                    redGreen += r * g;
+                    redBlue += r * b;
+                    greenBlue += g * b;
+                    if (r > g + 16 && r > b + 16)
+                        dominant++;
+                }
             }
             RedGreen += redGreen;
             RedBlue += redBlue;
@@ -214,20 +254,38 @@ public sealed class ImageStatistics
             ReadOnlySpan<byte> above = pixels.AsSpan((y - 1) * stride, stride);
             ReadOnlySpan<byte> below = pixels.AsSpan((y + 1) * stride, stride);
             var residuals = Residuals;
-            for (int x = 4; x < stride - 4; x += 4)
+            if (allVisible)
             {
-                if (!allVisible && !(above[x - 1] != 0 && above[x + 3] != 0 && above[x + 7] != 0
-                    && row[x - 1] != 0 && row[x + 3] != 0 && row[x + 7] != 0
-                    && below[x - 1] != 0 && below[x + 3] != 0 && below[x + 7] != 0))
-                    continue;
-                for (int channel = 0; channel < 3; channel++)
+                for (int x = 4; x < stride - 4; x += 4)
                 {
-                    int i = x + channel;
-                    int residual = above[i - 4] - 2 * above[i] + above[i + 4]
-                        - 2 * row[i - 4] + 4 * row[i] - 2 * row[i + 4]
-                        + below[i - 4] - 2 * below[i] + below[i + 4];
-                    // BGRA byte order: channel 0 is blue, stored last.
-                    residuals[(2 - channel) * ResidualBins + Math.Abs(residual)]++;
+                    for (int channel = 0; channel < 3; channel++)
+                    {
+                        int i = x + channel;
+                        int residual = above[i - 4] - 2 * above[i] + above[i + 4]
+                            - 2 * row[i - 4] + 4 * row[i] - 2 * row[i + 4]
+                            + below[i - 4] - 2 * below[i] + below[i + 4];
+                        // BGRA byte order: channel 0 is blue, stored last.
+                        residuals[(2 - channel) * ResidualBins + Math.Abs(residual)]++;
+                    }
+                }
+            }
+            else
+            {
+                for (int x = 4; x < stride - 4; x += 4)
+                {
+                    if (!(above[x - 1] != 0 && above[x + 3] != 0 && above[x + 7] != 0
+                        && row[x - 1] != 0 && row[x + 3] != 0 && row[x + 7] != 0
+                        && below[x - 1] != 0 && below[x + 3] != 0 && below[x + 7] != 0))
+                        continue;
+                    for (int channel = 0; channel < 3; channel++)
+                    {
+                        int i = x + channel;
+                        int residual = above[i - 4] - 2 * above[i] + above[i + 4]
+                            - 2 * row[i - 4] + 4 * row[i] - 2 * row[i + 4]
+                            + below[i - 4] - 2 * below[i] + below[i + 4];
+                        // BGRA byte order: channel 0 is blue, stored last.
+                        residuals[(2 - channel) * ResidualBins + Math.Abs(residual)]++;
+                    }
                 }
             }
             return this;

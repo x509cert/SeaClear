@@ -152,6 +152,8 @@ public partial class LlmPromptWindow : Window
         RequestButton.ToolTip = use ? "Send the complete restoration prompt and image/parade to this model (Enter)"
             : "Build and copy the complete prompt and images with your details, without calling an LLM (Enter)";
         ResponseLabel.Visibility = ResponsePanel.Visibility = use ? Visibility.Visible : Visibility.Collapsed;
+        var copyVisibility = use ? Visibility.Collapsed : Visibility.Visible;
+        CopyAllButton.Visibility = CopyTextButton.Visibility = CopyImageButton.Visibility = copyVisibility;
         ResponseRow.Height = use ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         PromptRow.Height = use ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
         PromptText.Height = use ? 130 : double.NaN;

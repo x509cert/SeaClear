@@ -13,7 +13,7 @@ namespace DiveClear.App;
 internal sealed record PixelReading(string Label, byte Red, byte Green, byte Blue, int X, int Y, int Samples)
 {
     public byte Luminosity => (byte)Math.Round(0.2126 * Red + 0.7152 * Green + 0.0722 * Blue);
-    public Brush Swatch => new SolidColorBrush(Color.FromRgb(Red, Green, Blue));
+    public Color SwatchColor => Color.FromRgb(Red, Green, Blue);
     public string Coordinates => $"{X}, {Y}";
 }
 

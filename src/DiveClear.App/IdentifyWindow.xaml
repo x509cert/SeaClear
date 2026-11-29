@@ -16,8 +16,9 @@
             <TextBlock x:Name="IdentifyTitle" Text="Identify Marine Life" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="StillDescription" Foreground="#B8CAD5" Margin="0,6,0,0" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="IdentifyStillDescription"/>
-            <TextBlock x:Name="CopyStatus" Foreground="#9EB2BE" Margin="0,6,0,0" TextWrapping="Wrap"
-                       AutomationProperties.AutomationId="IdentifyCopyStatus"/>
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" AutomationProperties.AutomationId="IdentifyCopyStatus">
+                <Run x:Name="CopyStatusErrorPrefix" FontWeight="Bold" Foreground="#FF4040"/><Run x:Name="CopyStatus" Foreground="#9EB2BE"/>
+            </TextBlock>
             <ProgressBar x:Name="WaitingProgress" Height="4" Margin="0,8,0,0" Visibility="Collapsed"
                          Foreground="#4DDCC3" Background="#293C48" IsIndeterminate="False"
                          AutomationProperties.Name="Waiting for Marine Life identification"

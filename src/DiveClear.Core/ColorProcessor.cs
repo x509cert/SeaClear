@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
 namespace DiveClear.Core;
@@ -43,9 +45,11 @@ public static class ColorProcessor
     {
         Validate(source, width, height, settings, cancellationToken);
         var transform = new Transform(settings);
+        bool allVisible = BitConverter.IsLittleEndian
+            && MemoryMarshal.Cast<byte, uint>(source.AsSpan()).IndexOfAnyInRange(0u, 0x00FF_FFFFu) < 0;
         var graded = GradedRange.Empty;
         ScanRows(source, width, height, () => GradedRange.Empty,
-            (pixels, local) => local.Include(transform, pixels, cancellationToken),
+            (pixels, local) => local.Include(transform, pixels, allVisible, cancellationToken),
             local => graded = graded.Merge(local), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (graded.Visible == 0)
@@ -54,18 +58,50 @@ public static class ColorProcessor
         double redMinimum = graded.RedMinimum, greenMinimum = graded.GreenMinimum, blueMinimum = graded.BlueMinimum;
         int visible = graded.Visible;
         const int binCount = 2048;
-        var counts = new int[binCount * 3];
-        ScanRows(source, width, height, () => new int[binCount * 3],
-            (pixels, local) => CountBins(transform, pixels, local, redPeak, greenPeak, bluePeak, cancellationToken),
-            local =>
+        const int totalBins = binCount * 3;
+        int[] counts = ArrayPool<int>.Shared.Rent(totalBins);
+        counts.AsSpan(0, totalBins).Clear();
+        double redHighlight, greenHighlight, blueHighlight;
+        try
+        {
+            if (source.Length < ParallelThresholdBytes)
             {
-                for (int i = 0; i < counts.Length; i++)
-                    counts[i] += local[i];
-            }, cancellationToken);
-        ReadOnlySpan<int> bins = counts;
-        double redHighlight = Highlight(Percentile(bins[..binCount], redPeak, visible), redPeak);
-        double greenHighlight = Highlight(Percentile(bins.Slice(binCount, binCount), greenPeak, visible), greenPeak);
-        double blueHighlight = Highlight(Percentile(bins[(binCount * 2)..], bluePeak, visible), bluePeak);
+                CountBins(transform, source, counts, redPeak, greenPeak, bluePeak, allVisible, cancellationToken);
+            }
+            else
+            {
+                var gate = new Lock();
+                Parallel.For(0, height, new ParallelOptions { CancellationToken = cancellationToken },
+                    static () =>
+                    {
+                        int[] local = ArrayPool<int>.Shared.Rent(totalBins);
+                        local.AsSpan(0, totalBins).Clear();
+                        return local;
+                    },
+                    (y, _, local) => CountBins(transform, source.AsSpan(y * width * 4, width * 4), local,
+                        redPeak, greenPeak, bluePeak, allVisible, cancellationToken),
+                    local =>
+                    {
+                        try
+                        {
+                            lock (gate)
+                            {
+                                for (int i = 0; i < totalBins; i++)
+                                    counts[i] += local[i];
+                            }
+                        }
+                        finally { ArrayPool<int>.Shared.Return(local); }
+                    });
+            }
+            ReadOnlySpan<int> bins = counts.AsSpan(0, totalBins);
+            redHighlight = Highlight(Percentile(bins[..binCount], redPeak, visible), redPeak);
+            greenHighlight = Highlight(Percentile(bins.Slice(binCount, binCount), greenPeak, visible), greenPeak);
+            blueHighlight = Highlight(Percentile(bins[(binCount * 2)..], bluePeak, visible), bluePeak);
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(counts);
+        }
         // Invert the shoulder so the populated highlights land near 95% after protection.
         double range = HighlightLimit - HighlightKnee;
         double target = HighlightKnee + range * (Linear[242] - HighlightKnee) / (HighlightLimit - Linear[242]);
@@ -120,18 +156,34 @@ public static class ColorProcessor
         static double Highlight(double percentile, double maximum) => percentile > 0 ? percentile : maximum;
 
         static int[] CountBins(in Transform transform, ReadOnlySpan<byte> pixels, int[] bins,
-            double redPeak, double greenPeak, double bluePeak, CancellationToken token)
+            double redPeak, double greenPeak, double bluePeak, bool allVisible, CancellationToken token)
         {
-            for (int i = 0; i < pixels.Length; i += 4)
+            ReadOnlySpan<double> linear = Linear;
+            if (allVisible)
             {
-                if ((i & 4095) == 0)
-                    token.ThrowIfCancellationRequested();
-                if (pixels[i + 3] == 0)
-                    continue;
-                transform.GetGradedPixel(pixels.Slice(i, 4), out double r, out double g, out double b);
-                bins[Bin(r, redPeak)]++;
-                bins[binCount + Bin(g, greenPeak)]++;
-                bins[binCount * 2 + Bin(b, bluePeak)]++;
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    if ((i & 4095) == 0)
+                        token.ThrowIfCancellationRequested();
+                    transform.GetGradedPixel(pixels.Slice(i, 4), linear, out double r, out double g, out double b);
+                    bins[Bin(r, redPeak)]++;
+                    bins[binCount + Bin(g, greenPeak)]++;
+                    bins[binCount * 2 + Bin(b, bluePeak)]++;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    if ((i & 4095) == 0)
+                        token.ThrowIfCancellationRequested();
+                    if (pixels[i + 3] == 0)
+                        continue;
+                    transform.GetGradedPixel(pixels.Slice(i, 4), linear, out double r, out double g, out double b);
+                    bins[Bin(r, redPeak)]++;
+                    bins[binCount + Bin(g, greenPeak)]++;
+                    bins[binCount * 2 + Bin(b, bluePeak)]++;
+                }
             }
             return bins;
         }
@@ -257,25 +309,45 @@ public static class ColorProcessor
     {
         internal static GradedRange Empty => new(0, double.PositiveInfinity, 0, double.PositiveInfinity, 0, double.PositiveInfinity, 0);
 
-        internal GradedRange Include(in Transform transform, ReadOnlySpan<byte> pixels, CancellationToken token)
+        internal GradedRange Include(in Transform transform, ReadOnlySpan<byte> pixels, bool allVisible, CancellationToken token)
         {
             int visible = Visible;
             double redMinimum = RedMinimum, greenMinimum = GreenMinimum, blueMinimum = BlueMinimum;
             double redPeak = RedPeak, greenPeak = GreenPeak, bluePeak = BluePeak;
-            for (int i = 0; i < pixels.Length; i += 4)
+            ReadOnlySpan<double> linear = Linear;
+            if (allVisible)
             {
-                if ((i & 4095) == 0)
-                    token.ThrowIfCancellationRequested();
-                if (pixels[i + 3] == 0)
-                    continue;
-                visible++;
-                transform.GetGradedPixel(pixels.Slice(i, 4), out double r, out double g, out double b);
-                redPeak = Math.Max(redPeak, r);
-                greenPeak = Math.Max(greenPeak, g);
-                bluePeak = Math.Max(bluePeak, b);
-                redMinimum = Math.Min(redMinimum, r);
-                greenMinimum = Math.Min(greenMinimum, g);
-                blueMinimum = Math.Min(blueMinimum, b);
+                visible += pixels.Length >> 2;
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    if ((i & 4095) == 0)
+                        token.ThrowIfCancellationRequested();
+                    transform.GetGradedPixel(pixels.Slice(i, 4), linear, out double r, out double g, out double b);
+                    redPeak = Math.Max(redPeak, r);
+                    greenPeak = Math.Max(greenPeak, g);
+                    bluePeak = Math.Max(bluePeak, b);
+                    redMinimum = Math.Min(redMinimum, r);
+                    greenMinimum = Math.Min(greenMinimum, g);
+                    blueMinimum = Math.Min(blueMinimum, b);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    if ((i & 4095) == 0)
+                        token.ThrowIfCancellationRequested();
+                    if (pixels[i + 3] == 0)
+                        continue;
+                    visible++;
+                    transform.GetGradedPixel(pixels.Slice(i, 4), linear, out double r, out double g, out double b);
+                    redPeak = Math.Max(redPeak, r);
+                    greenPeak = Math.Max(greenPeak, g);
+                    bluePeak = Math.Max(bluePeak, b);
+                    redMinimum = Math.Min(redMinimum, r);
+                    greenMinimum = Math.Min(greenMinimum, g);
+                    blueMinimum = Math.Min(blueMinimum, b);
+                }
             }
             return new(visible, redMinimum, redPeak, greenMinimum, greenPeak, blueMinimum, bluePeak);
         }
@@ -394,44 +466,50 @@ public static class ColorProcessor
         internal void ProcessRow(ReadOnlySpan<byte> source, Span<byte> result, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            ReadOnlySpan<double> linear = Linear;
             if (Vector128.IsHardwareAccelerated)
             {
                 // Small rows are faster without SIMD setup.
                 if (source.Length < 128)
                 {
-                    ProcessScalarRow(source, result, token);
+                    ProcessScalarRow(source, result, linear, token);
                     return;
                 }
-                var input = source;
-                var output = result;
-                while (input.Length >= Vector128<double>.Count * 4)
+                int offset = 0;
+                while (offset < source.Length)
                 {
-                    if ((input.Length & 4095) < Vector128<double>.Count * 4)
-                        token.ThrowIfCancellationRequested();
-                    ProcessPair(input, output);
-                    input = input[(Vector128<double>.Count * 4)..];
-                    output = output[(Vector128<double>.Count * 4)..];
+                    token.ThrowIfCancellationRequested();
+                    int chunkEnd = Math.Min(source.Length, offset + 4096);
+                    var input = source[offset..chunkEnd];
+                    var output = result[offset..chunkEnd];
+                    while (input.Length >= Vector128<double>.Count * 4)
+                    {
+                        ProcessPair(input, output, linear);
+                        input = input[(Vector128<double>.Count * 4)..];
+                        output = output[(Vector128<double>.Count * 4)..];
+                    }
+                    if (!input.IsEmpty)
+                        ProcessPair(source[(chunkEnd - Vector128<double>.Count * 4)..], result[(chunkEnd - Vector128<double>.Count * 4)..], linear);
+                    offset = chunkEnd;
                 }
-                if (!input.IsEmpty)
-                    ProcessPair(source[^(Vector128<double>.Count * 4)..], result[^(Vector128<double>.Count * 4)..]);
                 return;
             }
-            ProcessScalarRow(source, result, token);
+            ProcessScalarRow(source, result, linear, token);
         }
 
-        private void ProcessScalarRow(ReadOnlySpan<byte> source, Span<byte> result, CancellationToken token)
+        private void ProcessScalarRow(ReadOnlySpan<byte> source, Span<byte> result, ReadOnlySpan<double> linear, CancellationToken token)
         {
             for (int i = 0; i < source.Length; i += 4)
             {
                 if ((i & 4095) == 0)
                     token.ThrowIfCancellationRequested();
-                ProcessPixel(source[i..], result[i..]);
+                ProcessPixel(source[i..], result[i..], linear);
             }
         }
 
-        private void ProcessPixel(ReadOnlySpan<byte> source, Span<byte> result)
+        private void ProcessPixel(ReadOnlySpan<byte> source, Span<byte> result, ReadOnlySpan<double> linear)
         {
-            GetGradedPixel(source, out double r, out double g, out double b);
+            GetGradedPixel(source, linear, out double r, out double g, out double b);
             result[2] = SrgbEncoding.Encode(Finish(r * redChannel + redLuminosity));
             result[1] = SrgbEncoding.Encode(Finish(g * greenChannel + greenLuminosity));
             result[0] = SrgbEncoding.Encode(Finish(b * blueChannel + blueLuminosity));
@@ -439,10 +517,13 @@ public static class ColorProcessor
         }
 
         internal void GetGradedPixel(ReadOnlySpan<byte> source, out double r, out double g, out double b)
+            => GetGradedPixel(source, Linear, out r, out g, out b);
+
+        internal void GetGradedPixel(ReadOnlySpan<byte> source, ReadOnlySpan<double> linear, out double r, out double g, out double b)
         {
-            r = Linear[source[2]];
-            g = Linear[source[1]];
-            b = Linear[source[0]];
+            r = linear[source[2]];
+            g = linear[source[1]];
+            b = linear[source[0]];
             if (redReconstruction > 0)
             {
                 double estimate = g * reconstructionGreenWeight + b * (1 - reconstructionGreenWeight);
@@ -469,11 +550,12 @@ public static class ColorProcessor
             b = Grade(b, exposure, contrast);
         }
 
-        private void ProcessPair(ReadOnlySpan<byte> source, Span<byte> result)
+        internal void GetGradedPair(ReadOnlySpan<byte> source, ReadOnlySpan<double> linear,
+            out Vector128<double> r, out Vector128<double> g, out Vector128<double> b)
         {
-            var r = Vector128.Create(Linear[source[2]], Linear[source[6]]);
-            var g = Vector128.Create(Linear[source[1]], Linear[source[5]]);
-            var b = Vector128.Create(Linear[source[0]], Linear[source[4]]);
+            r = Vector128.Create(linear[source[2]], linear[source[6]]);
+            g = Vector128.Create(linear[source[1]], linear[source[5]]);
+            b = Vector128.Create(linear[source[0]], linear[source[4]]);
             if (redReconstruction > 0)
             {
                 var estimate = g * Vector128.Create(reconstructionGreenWeight)
@@ -496,9 +578,17 @@ public static class ColorProcessor
             b = Vector128.Max(Vector128<double>.Zero, (b - Vector128.Create(haze * 0.22)) / divisor);
             var luma = LumaVector(r, g, b);
             var saturationVector = Vector128.Create(saturation);
-            r = GradeVector(luma + (r - luma) * saturationVector) * Vector128.Create(redChannel) + Vector128.Create(redLuminosity);
-            g = GradeVector(luma + (g - luma) * saturationVector) * Vector128.Create(greenChannel) + Vector128.Create(greenLuminosity);
-            b = GradeVector(luma + (b - luma) * saturationVector) * Vector128.Create(blueChannel) + Vector128.Create(blueLuminosity);
+            r = GradeVector(luma + (r - luma) * saturationVector);
+            g = GradeVector(luma + (g - luma) * saturationVector);
+            b = GradeVector(luma + (b - luma) * saturationVector);
+        }
+
+        private void ProcessPair(ReadOnlySpan<byte> source, Span<byte> result, ReadOnlySpan<double> linear)
+        {
+            GetGradedPair(source, linear, out var r, out var g, out var b);
+            r = r * Vector128.Create(redChannel) + Vector128.Create(redLuminosity);
+            g = g * Vector128.Create(greenChannel) + Vector128.Create(greenLuminosity);
+            b = b * Vector128.Create(blueChannel) + Vector128.Create(blueLuminosity);
             if (protectHighlights)
             {
                 r = ProtectVector(r);

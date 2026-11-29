@@ -52,8 +52,12 @@
                         </DockPanel>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                        <Border Width="56" Height="56" Background="{Binding Swatch}" BorderBrush="#9EB2BE" BorderThickness="1"
-                                AutomationProperties.Name="Pixel color sample"/>
+                        <Border Width="56" Height="56" BorderBrush="#9EB2BE" BorderThickness="1"
+                                AutomationProperties.Name="Pixel color sample">
+                            <Border.Background>
+                                <SolidColorBrush Color="{Binding SwatchColor, Mode=OneWay}"/>
+                            </Border.Background>
+                        </Border>
                         <TextBlock Text="{Binding Coordinates}" HorizontalAlignment="Center" FontSize="9" Foreground="#9EB2BE" Margin="0,3,0,0"/>
                     </StackPanel>
                 </Grid>

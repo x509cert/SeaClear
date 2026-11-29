@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Runtime.InteropServices;
+
 namespace DiveClear.Core;
 
 /// <summary>Spatial sRGB waveform density: channels R/G/B, image columns, then levels 0-255.</summary>
@@ -12,7 +15,11 @@ public sealed class RgbParade
     {
         this.bins = bins;
         SampleCount = sampleCount;
-        PeakCount = bins.Max();
+        int peak = 0;
+        foreach (int value in bins)
+            if (value > peak)
+                peak = value;
+        PeakCount = peak;
     }
 
     public int this[int channel, int column, int level]
@@ -43,27 +50,88 @@ public sealed class RgbParade
         token.ThrowIfCancellationRequested();
         Array.Clear(bins);
         int count = 0;
-        int orientedWidth = rotationDegrees % 180 == 0 ? width : height;
-        for (int y = 0; y < height; y++)
+        const int greenBase = Columns * 256;
+        const int blueBase = 2 * Columns * 256;
+        bool allVisible = BitConverter.IsLittleEndian
+            && MemoryMarshal.Cast<byte, uint>(pixels).IndexOfAnyInRange(0u, 0x00FF_FFFFu) < 0;
+        if (rotationDegrees is 0 or 180)
         {
-            token.ThrowIfCancellationRequested();
-            for (int x = 0; x < width; x++)
+            int[] rented = ArrayPool<int>.Shared.Rent(width);
+            try
             {
-                int pixel = (y * width + x) * 4;
-                if (pixels[pixel + 3] == 0)
-                    continue;
-                int orientedX = rotationDegrees switch
+                Span<int> colOffsets = rented.AsSpan(0, width);
+                if (rotationDegrees == 0)
+                    for (int x = 0; x < width; x++)
+                        colOffsets[x] = (int)((long)x * Columns / width) * 256;
+                else
+                    for (int x = 0; x < width; x++)
+                        colOffsets[x] = (int)((long)(width - 1 - x) * Columns / width) * 256;
+                int stride = width * 4;
+                for (int y = 0; y < height; y++)
                 {
-                    90 => height - 1 - y,
-                    180 => width - 1 - x,
-                    270 => y,
-                    _ => x
-                };
-                int column = (int)((long)orientedX * Columns / orientedWidth);
-                bins[column * 256 + pixels[pixel + 2]]++;
-                bins[(Columns + column) * 256 + pixels[pixel + 1]]++;
-                bins[(2 * Columns + column) * 256 + pixels[pixel]]++;
-                count++;
+                    token.ThrowIfCancellationRequested();
+                    ReadOnlySpan<byte> row = pixels.Slice(y * stride, stride);
+                    if (allVisible)
+                    {
+                        for (int x = 0; x < width; x++)
+                        {
+                            int pixel = x * 4;
+                            int colOffset = colOffsets[x];
+                            bins[colOffset + row[pixel + 2]]++;
+                            bins[greenBase + colOffset + row[pixel + 1]]++;
+                            bins[blueBase + colOffset + row[pixel]]++;
+                        }
+                        count += width;
+                    }
+                    else
+                    {
+                        for (int x = 0; x < width; x++)
+                        {
+                            int pixel = x * 4;
+                            if (row[pixel + 3] == 0)
+                                continue;
+                            int colOffset = colOffsets[x];
+                            bins[colOffset + row[pixel + 2]]++;
+                            bins[greenBase + colOffset + row[pixel + 1]]++;
+                            bins[blueBase + colOffset + row[pixel]]++;
+                            count++;
+                        }
+                    }
+                }
+            }
+            finally { ArrayPool<int>.Shared.Return(rented); }
+        }
+        else
+        {
+            int stride = width * 4;
+            for (int y = 0; y < height; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                int orientedX = rotationDegrees == 90 ? height - 1 - y : y;
+                int colOffset = (int)((long)orientedX * Columns / height) * 256;
+                ReadOnlySpan<byte> row = pixels.Slice(y * stride, stride);
+                if (allVisible)
+                {
+                    for (int pixel = 0; pixel < stride; pixel += 4)
+                    {
+                        bins[colOffset + row[pixel + 2]]++;
+                        bins[greenBase + colOffset + row[pixel + 1]]++;
+                        bins[blueBase + colOffset + row[pixel]]++;
+                    }
+                    count += width;
+                }
+                else
+                {
+                    for (int pixel = 0; pixel < stride; pixel += 4)
+                    {
+                        if (row[pixel + 3] == 0)
+                            continue;
+                        bins[colOffset + row[pixel + 2]]++;
+                        bins[greenBase + colOffset + row[pixel + 1]]++;
+                        bins[blueBase + colOffset + row[pixel]]++;
+                        count++;
+                    }
+                }
             }
         }
         return new(bins, count);

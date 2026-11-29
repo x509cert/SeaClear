@@ -79,7 +79,7 @@
                     <TextBlock Text="Restoration prompt" FontSize="14" FontWeight="SemiBold"/>
                     <ScrollViewer MaxHeight="48" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <TextBlock x:Name="PromptAdvice" Margin="0,4,0,0" TextWrapping="Wrap"
-                                   Text="Paste into Claude (Opus or Sonnet), ChatGPT, Copilot, or xAI Grok for correction advice. If the images don't appear, use Copy Prompt (Text only) and Copy Prompt (Image) separately."
+                                   Text="Paste into Claude (Opus or Sonnet), ChatGPT, Copilot, Gemini, or xAI Grok for correction advice. If the images don't appear, use Copy Prompt (Text only) and Copy Prompt (Image) separately."
                                    AutomationProperties.AutomationId="LlmPromptAdvice"/>
                     </ScrollViewer>
                 </StackPanel>

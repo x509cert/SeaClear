@@ -1104,6 +1104,17 @@ internal static partial class Program
             var fitted = ColorProcessor.AutoFitRgb(pixels, 256, 256, settings);
             Check(fitted.ProtectHighlights && fitted == ColorProcessor.AutoFitRgb(pixels, pixels.Length / 4, 1, settings),
                 "Splitting Auto RGB statistics across rows changed the fitted correction.");
+
+            byte[] opaque = new byte[1025 * 3 * 4];
+            new Random(1911).NextBytes(opaque);
+            for (int i = 3; i < opaque.Length; i += 4)
+            {
+                if (opaque[i] == 0) opaque[i] = 1;
+                opaque[i - 1] = 0;
+            }
+            var opaqueFitted = ColorProcessor.AutoFitRgb(opaque, 1025, 3, settings);
+            Check(opaqueFitted == ColorProcessor.AutoFitRgb(opaque, 1025 * 3, 1, settings),
+                "Opaque odd-width Auto RGB differed between multi-row and single-row scans.");
         });
         Test("All slider extremes produce valid pixels", () =>
         {
@@ -1592,6 +1603,48 @@ internal static partial class Program
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
             Throws<OperationCanceledException>(() => RgbParade.CalculateInto(pixels, 640, 360, bins, token: cancellation.Token));
+        });
+        Test("RGB image change calculation matches scalar across SIMD boundaries, semi-transparency, and cancellation", () =>
+        {
+            var random = new Random(1729);
+            foreach (int pixelCount in new[] { 0, 1, 3, 4, 5, 17, 511, 512, 513, 4097 })
+                foreach (bool includeTransparent in new[] { false, true })
+                {
+                    byte[] original = new byte[pixelCount * 4];
+                    byte[] edited = new byte[pixelCount * 4];
+                    random.NextBytes(original);
+                    random.NextBytes(edited);
+                    for (int i = 3; i < original.Length; i += 4)
+                    {
+                        if (!includeTransparent && original[i] == 0)
+                            original[i] = 1;
+                        else if (includeTransparent && i % 28 == 3)
+                            original[i] = 0;
+                    }
+                    long sr = 0, sg = 0, sb = 0, er = 0, eg = 0, eb = 0, n = 0;
+                    for (int i = 0; i < original.Length; i += 4)
+                    {
+                        if (original[i + 3] == 0)
+                            continue;
+                        sb += original[i]; sg += original[i + 1]; sr += original[i + 2];
+                        eb += edited[i]; eg += edited[i + 1]; er += edited[i + 2];
+                        n++;
+                    }
+                    var actual = RgbImageChange.Calculate(original, edited, CancellationToken.None);
+                    if (n == 0)
+                        Check(actual == RgbImageChange.Empty, "Empty/transparent RgbImageChange was not Empty.");
+                    else
+                        Check(Math.Abs(actual.Red.Original - sr / (double)n) < 1e-12
+                            && Math.Abs(actual.Green.Original - sg / (double)n) < 1e-12
+                            && Math.Abs(actual.Blue.Original - sb / (double)n) < 1e-12
+                            && Math.Abs(actual.Red.Edited - er / (double)n) < 1e-12
+                            && Math.Abs(actual.Green.Edited - eg / (double)n) < 1e-12
+                            && Math.Abs(actual.Blue.Edited - eb / (double)n) < 1e-12,
+                            $"RgbImageChange mismatch at {pixelCount} pixels (transparent={includeTransparent}).");
+                }
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            Throws<OperationCanceledException>(() => RgbImageChange.Calculate(new byte[16], new byte[16], canceled.Token));
         });
     }
 

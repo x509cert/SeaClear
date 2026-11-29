@@ -54,12 +54,58 @@ if (-not (Get-Command dotnet -CommandType Application -ErrorAction SilentlyConti
     throw 'The .NET SDK was not found. Install the .NET 10 SDK with Windows desktop support.'
 }
 
+function Stop-RunningExecutable {
+    param([Parameter(Mandatory)][string]$ExecutablePath)
+
+    $fullPath = [System.IO.Path]::GetFullPath($ExecutablePath)
+    $processName = [System.IO.Path]::GetFileNameWithoutExtension($fullPath)
+    foreach ($proc in @(Get-Process -Name $processName -ErrorAction SilentlyContinue)) {
+        $procPath = $null
+        try {
+            $procPath = $proc.Path
+        }
+        catch {
+            continue
+        }
+        if ([string]::IsNullOrEmpty($procPath)) {
+            continue
+        }
+        if ([System.StringComparer]::OrdinalIgnoreCase.Equals([System.IO.Path]::GetFullPath($procPath), $fullPath)) {
+            Write-Host "Stopping running $($proc.ProcessName) (PID $($proc.Id)) at $fullPath before build..."
+            try {
+                Stop-Process -Id $proc.Id -Force -ErrorAction Stop
+            }
+            catch {
+                try {
+                    if ($proc.HasExited) {
+                        continue
+                    }
+                }
+                catch {
+                    continue
+                }
+                throw
+            }
+            if (-not $proc.WaitForExit(5000)) {
+                throw "Timed out waiting for $($proc.ProcessName) (PID $($proc.Id)) to exit before building."
+            }
+        }
+    }
+}
+
 $project = Join-Path $PSScriptRoot 'tests\DiveClear.Tests\DiveClear.Tests.csproj'
 if ($Setup) {
     & (Join-Path $PSScriptRoot 'setup-video.ps1')
 }
 foreach ($target in $architectures) {
     $runtime = "win-$target"
+    foreach ($executable in @(
+        (Join-Path $PSScriptRoot "src\DiveClear.App\bin\Release\net10.0-windows\$runtime\SeaClear.exe"),
+        (Join-Path $PSScriptRoot "tests\DiveClear.Tests\bin\Release\net10.0-windows\$runtime\SeaClear.exe"),
+        (Join-Path $PSScriptRoot "tests\DiveClear.Tests\bin\Release\net10.0-windows\$runtime\DiveClear.Tests.exe")
+    )) {
+        Stop-RunningExecutable -ExecutablePath $executable
+    }
     # Old self-contained publishes can leave hosts that override installed runtime discovery.
     foreach ($output in @('src\DiveClear.App', 'tests\DiveClear.Tests')) {
         $outputDirectory = Join-Path $PSScriptRoot "$output\bin\Release\net10.0-windows\$runtime"
