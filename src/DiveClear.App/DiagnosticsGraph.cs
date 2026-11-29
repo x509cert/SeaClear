@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace DiveClear.App;
 
-public enum DiagnosticsGraphKind { Memory, Allocations, Collections, GpuMemory, GpuUtilization, GpuEngines }
+public enum DiagnosticsGraphKind { CpuUtilization, Memory, Allocations, Collections, GpuMemory, GpuUtilization, GpuEngines }
 
 public sealed class DiagnosticsGraph : FrameworkElement
 {
@@ -40,13 +40,13 @@ public sealed class DiagnosticsGraph : FrameworkElement
         var plot = new Rect(64, 8, Math.Max(0, width - 76), Math.Max(0, height - 30));
         if (plot.Width <= 0 || plot.Height <= 0 || History is not { Count: > 0 } history)
             return;
-        bool percentage = Kind is DiagnosticsGraphKind.GpuUtilization or DiagnosticsGraphKind.GpuEngines;
+        bool percentage = Kind is DiagnosticsGraphKind.CpuUtilization or DiagnosticsGraphKind.GpuUtilization or DiagnosticsGraphKind.GpuEngines;
         double peak = percentage ? 100 : 1;
         int seriesCount = Kind switch
         {
             DiagnosticsGraphKind.Memory or DiagnosticsGraphKind.GpuEngines => 6,
             DiagnosticsGraphKind.GpuMemory => 4,
-            DiagnosticsGraphKind.GpuUtilization => 2,
+            DiagnosticsGraphKind.CpuUtilization or DiagnosticsGraphKind.GpuUtilization => 2,
             DiagnosticsGraphKind.Allocations => 1,
             _ => 3
         };
@@ -74,7 +74,9 @@ public sealed class DiagnosticsGraph : FrameworkElement
         Label(context, "-5 min", new Point(plot.Left, plot.Bottom + 2));
         Label(context, "-2.5 min", new Point(plot.Left + plot.Width / 2 - 22, plot.Bottom + 2));
         Label(context, "now", new Point(plot.Right - 24, plot.Bottom + 2));
-        if (!hasData && Kind is DiagnosticsGraphKind.GpuMemory or DiagnosticsGraphKind.GpuUtilization or DiagnosticsGraphKind.GpuEngines)
+        if (!hasData && Kind == DiagnosticsGraphKind.CpuUtilization)
+            Label(context, "Collecting CPU baseline", new Point(plot.Left + 4, plot.Top + 8));
+        else if (!hasData && Kind is DiagnosticsGraphKind.GpuMemory or DiagnosticsGraphKind.GpuUtilization or DiagnosticsGraphKind.GpuEngines)
             Label(context, "GPU data unavailable / collecting baseline", new Point(plot.Left + 4, plot.Top + 8));
         if (Kind == DiagnosticsGraphKind.Collections)
         {
@@ -128,6 +130,7 @@ public sealed class DiagnosticsGraph : FrameworkElement
 
     private double? Value(RuntimeSample sample, int series) => Kind switch
     {
+        DiagnosticsGraphKind.CpuUtilization => series == 0 ? sample.ProcessCpuPercent : sample.SystemCpuPercent,
         DiagnosticsGraphKind.Allocations => sample.AllocationMiBPerSecond,
         DiagnosticsGraphKind.GpuMemory => (series switch
         {

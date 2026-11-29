@@ -21,7 +21,10 @@
             <TextBlock Text="Runtime diagnostics" FontSize="20" FontWeight="SemiBold"/>
             <TextBlock Text="Live five-minute history, sampled once a second. Alt+D or Escape closes this window."
                        Foreground="#9EB2BE" Margin="0,6,0,0" TextWrapping="Wrap"/>
-            <TextBlock x:Name="GpuSummary" Foreground="#4DDCC3" Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap"
+            <TextBlock x:Name="CpuSummary" Foreground="#61A8FF" Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap"
+                       AutomationProperties.Name="CPU utilization and thread summary"
+                       ToolTip="SeaClear process CPU utilization (all logical cores) and total system CPU utilization (including FFmpeg)."/>
+            <TextBlock x:Name="GpuSummary" Foreground="#4DDCC3" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap"
                        AutomationProperties.Name="GPU memory and utilization"
                        ToolTip="Memory and busiest-engine utilization across all GPUs. Detailed engine activity is in the selectable text below. GPU thread counts are not exposed by Windows."/>
         </StackPanel>
@@ -37,11 +40,27 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="155"/>
                         <RowDefinition Height="190"/>
-                        <RowDefinition Height="150"/>
                         <RowDefinition Height="180"/>
+                        <RowDefinition Height="150"/>
                     </Grid.RowDefinitions>
                     <Grid Margin="0,0,10,10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="CPU utilization (%)" FontWeight="SemiBold"/>
+                            <WrapPanel Margin="0,4,0,4">
+                                <TextBlock Text="SeaClear" Foreground="#61A8FF" Margin="0,0,12,0"/>
+                                <TextBlock Text="System (includes FFmpeg)" Foreground="#B697FF"/>
+                            </WrapPanel>
+                        </StackPanel>
+                        <local:DiagnosticsGraph x:Name="CpuUtilizationGraph" Grid.Row="1" Kind="CpuUtilization"
+                                                AutomationProperties.Name="Five-minute SeaClear and system CPU utilization history"/>
+                    </Grid>
+                    <Grid Grid.Row="1" Margin="0,0,10,10">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
@@ -60,15 +79,6 @@
                         <local:DiagnosticsGraph x:Name="MemoryGraph" Grid.Row="1" Kind="Memory"
                                                 AutomationProperties.Name="Five-minute memory usage history"/>
                     </Grid>
-                    <Grid Grid.Row="1" Margin="0,0,10,10">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <TextBlock Text="Allocation rate (MiB/s)" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <local:DiagnosticsGraph x:Name="AllocationGraph" Grid.Row="1" Kind="Allocations"
-                                                AutomationProperties.Name="Five-minute allocation rate history"/>
-                    </Grid>
                     <Grid Grid.Row="2" Margin="0,0,10,10">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -79,7 +89,31 @@
                         <local:DiagnosticsGraph x:Name="CollectionGraph" Grid.Row="1" Kind="Collections"
                                                 AutomationProperties.Name="Five-minute garbage collection history by generation"/>
                     </Grid>
+                    <Grid Grid.Row="3" Grid.ColumnSpan="2" Margin="0,0,0,10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Allocation rate (MiB/s)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <local:DiagnosticsGraph x:Name="AllocationGraph" Grid.Row="1" Kind="Allocations"
+                                                AutomationProperties.Name="Five-minute allocation rate history"/>
+                    </Grid>
                     <Grid Grid.Column="1" Margin="0,0,0,10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="GPU utilization (%, busiest engine)" FontWeight="SemiBold"/>
+                            <WrapPanel Margin="0,4,0,4">
+                                <TextBlock Text="SeaClear" Foreground="#61A8FF" Margin="0,0,12,0"/>
+                                <TextBlock Text="System (includes FFmpeg)" Foreground="#B697FF"/>
+                            </WrapPanel>
+                        </StackPanel>
+                        <local:DiagnosticsGraph x:Name="GpuUtilizationGraph" Grid.Row="1" Kind="GpuUtilization"
+                                                AutomationProperties.Name="Five-minute SeaClear and system GPU utilization history"/>
+                    </Grid>
+                    <Grid Grid.Row="1" Grid.Column="1" Margin="0,0,0,10">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
@@ -95,21 +129,6 @@
                         </StackPanel>
                         <local:DiagnosticsGraph x:Name="GpuMemoryGraph" Grid.Row="1" Kind="GpuMemory"
                                                 AutomationProperties.Name="Five-minute GPU dedicated and shared memory history"/>
-                    </Grid>
-                    <Grid Grid.Row="1" Grid.Column="1" Margin="0,0,0,10">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <StackPanel>
-                            <TextBlock Text="GPU utilization (%, busiest engine)" FontWeight="SemiBold"/>
-                            <WrapPanel Margin="0,4,0,4">
-                                <TextBlock Text="SeaClear" Foreground="#61A8FF" Margin="0,0,12,0"/>
-                                <TextBlock Text="System (includes FFmpeg)" Foreground="#B697FF"/>
-                            </WrapPanel>
-                        </StackPanel>
-                        <local:DiagnosticsGraph x:Name="GpuUtilizationGraph" Grid.Row="1" Kind="GpuUtilization"
-                                                AutomationProperties.Name="Five-minute SeaClear and system GPU utilization history"/>
                     </Grid>
                     <Grid Grid.Row="2" Grid.Column="1" Margin="0,0,0,10">
                         <Grid.RowDefinitions>
@@ -141,7 +160,7 @@
         </Grid>
         <DockPanel Grid.Row="2" Margin="0,12,0,0">
             <Button DockPanel.Dock="Right" Content="Close" Click="Close_Click" Margin="12,0,0,0"/>
-            <TextBlock Text="Process counters exclude FFmpeg; system GPU totals include it. GPU counters need driver support. GC heap values describe the last completed GC. Generation counters are inclusive; sampling never forces a collection."
+            <TextBlock Text="Process counters exclude FFmpeg; system CPU and GPU totals include it. GPU counters need driver support. GC heap values describe the last completed GC. Generation counters are inclusive; sampling never forces a collection."
                        Foreground="#9EB2BE" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center"/>
         </DockPanel>
     </Grid>

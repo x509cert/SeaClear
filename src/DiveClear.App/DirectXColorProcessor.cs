@@ -129,6 +129,12 @@ internal sealed class DirectXColorProcessor : IExportGpuProcessor
 
     private void RequireDoublePrecision()
     {
+        if (!TryCheckDoublePrecision(device, out string? reason))
+            throw new NotSupportedException(reason);
+    }
+
+    internal static bool TryCheckDoublePrecision(nint device, out string? unsupportedReason)
+    {
         nint data = Marshal.AllocHGlobal(56);
         try
         {
@@ -137,10 +143,18 @@ internal sealed class DirectXColorProcessor : IExportGpuProcessor
             var check = Method<CheckFeature>(device, 33);
             Marshal.ThrowExceptionForHR(check(device, 1, data, 4));
             if (Marshal.ReadInt32(data) == 0)
-                throw new NotSupportedException("The GPU does not support FP64 shader arithmetic.");
+            {
+                unsupportedReason = "The GPU does not support FP64 shader arithmetic.";
+                return false;
+            }
             Marshal.ThrowExceptionForHR(check(device, 5, data, 56));
             if (Marshal.ReadInt32(data, 48) == 0)
-                throw new NotSupportedException("The GPU does not support strict FP64 division.");
+            {
+                unsupportedReason = "The GPU does not support strict FP64 division.";
+                return false;
+            }
+            unsupportedReason = null;
+            return true;
         }
         finally { Marshal.FreeHGlobal(data); }
     }

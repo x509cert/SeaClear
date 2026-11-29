@@ -50,6 +50,8 @@ public partial class MainWindow : Window
     internal LlmPromptWindow? PromptWindow => promptWindow;
     /// <summary>The last LLM prompt gathering started from this window.</summary>
     internal Task LlmPromptTask { get; private set; } = Task.CompletedTask;
+    /// <summary>Completes once the startup hardware summary box has been populated.</summary>
+    internal Task HardwareDetectionTask { get; private set; } = Task.CompletedTask;
 
     public MainWindow() : this(new EditorViewModel()) { }
 
@@ -93,6 +95,7 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => UpdateFullscreenCoverage();
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         BindRestoreCorrection(this);
+        HardwareDetectionTask = PopulateStartupHardwareAsync();
         Closing += Window_Closing;
         Closed += (_, _) =>
         {
@@ -110,6 +113,39 @@ public partial class MainWindow : Window
         WindowState = WindowState.Maximized;
         foreach (var section in new[] { RgbGainToggle, RgbLuminosityToggle, ColorCorrectionToggle, VideoExportToggle })
             section.IsChecked = section == RgbGainToggle;
+    }
+
+    private static readonly SolidColorBrush FullGpuBrush = CreateFrozenBrush(Color.FromRgb(0x4D, 0xDC, 0xC3));
+    private static readonly SolidColorBrush VideoGpuBrush = CreateFrozenBrush(Color.FromRgb(0x7F, 0xD4, 0xFF));
+    private static readonly SolidColorBrush CpuOnlyBrush = CreateFrozenBrush(Color.FromRgb(0xF6, 0xC7, 0x61));
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private async Task PopulateStartupHardwareAsync()
+    {
+        var detectTask = HardwareCapabilities.DetectAsync();
+        HardwareSummary summary = detectTask.IsCompletedSuccessfully
+            ? detectTask.Result
+            : await detectTask;
+        if (!isClosing)
+            ApplyHardwareSummary(summary);
+    }
+
+    internal void ApplyHardwareSummary(HardwareSummary summary)
+    {
+        StartupHardwareTitle.Text = summary.Title;
+        StartupHardwareDetails.Text = summary.Details;
+        StartupHardwareTitle.Foreground = summary.Mode switch
+        {
+            HardwareAccelerationMode.GpuFullFp64 => FullGpuBrush,
+            HardwareAccelerationMode.GpuVideoOnly => VideoGpuBrush,
+            _ => CpuOnlyBrush
+        };
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs e)

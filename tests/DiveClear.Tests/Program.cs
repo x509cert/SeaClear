@@ -436,30 +436,97 @@ internal static partial class Program
             history.Add(new RuntimeSample { Timestamp = resumed });
             Check(history.Count == 1 && history[0].Timestamp == resumed, "Delayed sampling kept values outside the five-minute window.");
         });
-        Test("Diagnostics samples GC collection deltas without treating the first sample as an event", () =>
+        Test("Startup hardware summary explains FP64 GPU, video-only GPU, and CPU-only core counts", () =>
+        {
+            var fullGpu = HardwareCapabilities.Describe(new HardwareProbeResult(
+                "NVIDIA GeForce RTX 4080", 16UL * 1024 * 1024 * 1024, true, 16));
+            Check(fullGpu.Mode == HardwareAccelerationMode.GpuFullFp64
+                && fullGpu.Title == "GPU: NVIDIA GeForce RTX 4080 (16 GB VRAM)"
+                && fullGpu.Details.Contains("DirectX 11 FP64") && fullGpu.Details.Contains("D3D11VA")
+                && fullGpu.Details.Contains("NVENC") && fullGpu.Details.Contains("CPU (16 cores)"),
+                $"Unexpected full-GPU summary: {fullGpu.Title} | {fullGpu.Details}");
+
+            var videoOnlyGpu = HardwareCapabilities.Describe(new HardwareProbeResult(
+                "Qualcomm(R) Adreno(TM) X1-85 GPU", 128UL * 1024 * 1024, false, 12));
+            Check(videoOnlyGpu.Mode == HardwareAccelerationMode.GpuVideoOnly
+                && videoOnlyGpu.Title == "GPU: Qualcomm(R) Adreno(TM) X1-85 GPU"
+                && !videoOnlyGpu.Title.Contains("VRAM")
+                && videoOnlyGpu.Details.Contains("D3D11VA") && videoOnlyGpu.Details.Contains("lacks FP64")
+                && videoOnlyGpu.Details.Contains("CPU (12 cores)"),
+                $"Unexpected video-only GPU summary: {videoOnlyGpu.Title} | {videoOnlyGpu.Details}");
+
+            var cpuOnly = HardwareCapabilities.Describe(new HardwareProbeResult(null, 0, false, 8));
+            Check(cpuOnly.Mode == HardwareAccelerationMode.CpuOnly
+                && cpuOnly.Title == "CPU only (8 logical cores)"
+                && cpuOnly.Details.Contains("No compatible hardware GPU") && cpuOnly.Details.Contains("CPU (8 cores)"),
+                $"Unexpected CPU-only summary: {cpuOnly.Title} | {cpuOnly.Details}");
+
+            var singleCore = HardwareCapabilities.Describe(new HardwareProbeResult(null, 0, false, 1));
+            Check(singleCore.Title == "CPU only (1 logical core)" && singleCore.Details.Contains("CPU (1 core)."),
+                $"Unexpected singular core wording: {singleCore.Title} | {singleCore.Details}");
+
+            var live = HardwareCapabilities.Detect();
+            Check(!string.IsNullOrWhiteSpace(live.Title) && !string.IsNullOrWhiteSpace(live.Details)
+                && live.Probe.LogicalCores == Environment.ProcessorCount,
+                $"Live hardware probe returned incomplete data: {live.Title} | {live.Details}");
+            Console.WriteLine($"Live hardware probe: {live.Title} | {live.Details}");
+        });
+        Test("Diagnostics CPU calculations handle process core scaling, system idle subtraction, and edge cases", () =>
+        {
+            var (percent, cores) = RuntimeDiagnostics.ComputeProcessCpu(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(12), 1.0, 8);
+            Check(Math.Abs(percent - 25.0) < 0.001 && Math.Abs(cores - 2.0) < 0.001,
+                $"Unexpected process CPU calculation: {percent:F2}% / {cores:F2} cores.");
+            var (clampedPercent, clampedCores) = RuntimeDiagnostics.ComputeProcessCpu(TimeSpan.Zero, TimeSpan.FromSeconds(20), 1.0, 4);
+            Check(Math.Abs(clampedPercent - 100.0) < 0.001 && Math.Abs(clampedCores - 4.0) < 0.001,
+                "Process CPU was not clamped to logical core count.");
+            Check(RuntimeDiagnostics.ComputeProcessCpu(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(4), 1.0, 4) == (0, 0)
+                && RuntimeDiagnostics.ComputeProcessCpu(TimeSpan.Zero, TimeSpan.FromSeconds(1), 0, 4) == (0, 0),
+                "Negative delta or zero elapsed time did not clamp to zero.");
+
+            // Kernel time from Win32 GetSystemTimes includes idle time: total = deltaKernel (700) + deltaUser (300) = 1000, busy = 1000 - 400 = 600 => 60%.
+            double? systemPercent = RuntimeDiagnostics.ComputeSystemCpuPercent(1000, 2000, 500, 1400, 2700, 800);
+            Check(systemPercent is double sys && Math.Abs(sys - 60.0) < 0.001,
+                $"Unexpected system CPU calculation: {systemPercent}.");
+            Check(RuntimeDiagnostics.ComputeSystemCpuPercent(100, 100, 100, 100, 100, 100) == 0,
+                "Zero total system time did not produce 0%.");
+            Check(RuntimeDiagnostics.ComputeSystemCpuPercent(200, 200, 200, 100, 200, 200) is null,
+                "Regressing system time counters did not return null.");
+        });
+        Test("Diagnostics samples GC collection and CPU deltas without treating the first sample as an event", () =>
         {
             using var diagnostics = new RuntimeDiagnostics();
-            diagnostics.Sample();
+            string firstText = diagnostics.Sample();
             var first = diagnostics.Latest;
             Check(first.AllocationMiBPerSecond is null && first.PauseMilliseconds is null
-                && first.Gen0Collections == 0 && first.Gen1Collections == 0 && first.Gen2Collections == 0,
-                "The first graph sample invented rates or historical GC events.");
+                && first.ProcessCpuPercent is null && first.ProcessActiveCores is null && first.SystemCpuPercent is null
+                && first.Gen0Collections == 0 && first.Gen1Collections == 0 && first.Gen2Collections == 0
+                && firstText.Contains("SeaClear CPU:         Collecting baseline")
+                && diagnostics.CpuSummary.Contains("collecting baseline"),
+                "The first graph sample invented rates, CPU percentages, or historical GC events.");
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
-            diagnostics.Sample();
+            Thread.Sleep(25);
+            string secondText = diagnostics.Sample();
             var second = diagnostics.Latest;
             Check(second.Timestamp > first.Timestamp && second.Gen2Collections >= 1
                 && second.Gen0Collections >= second.Gen2Collections
                 && second.AllocationMiBPerSecond >= 0 && second.PauseMilliseconds >= 0
+                && second.ProcessCpuPercent is >= 0 and <= 100
+                && second.ProcessActiveCores is >= 0
+                && second.SystemCpuPercent is >= 0 and <= 100
+                && secondText.Contains("Logical processors:") && secondText.Contains("Total CPU time:")
+                && secondText.Contains("System CPU:") && !secondText.Contains("Collecting baseline")
                 && second.CommittedBytes > 0 && second.LargeObjectBytes is not null && second.PinnedObjectBytes is not null,
-                "The graph did not capture collection events, interval rates, or available GC heap counters.");
+                "The graph did not capture collection events, CPU percentages, interval rates, or available GC heap counters.");
         });
-        Test("Diagnostics graphs render runtime and GPU memory, utilization, engine activity and GC events", () =>
+        Test("Diagnostics graphs render CPU, runtime and GPU memory, utilization, engine activity and GC events", () =>
         {
             var history = new DiagnosticsHistory();
             for (int i = 0; i < 2; i++)
                 history.Add(new RuntimeSample
                 {
                     Timestamp = i * Stopwatch.Frequency,
+                    ProcessCpuPercent = 20,
+                    SystemCpuPercent = 80,
                     WorkingSetBytes = 100 * 1048576,
                     PrivateBytes = 80 * 1048576,
                     ManagedBytes = 60 * 1048576,
@@ -506,7 +573,7 @@ internal static partial class Program
                 {
                     DiagnosticsGraphKind.Memory or DiagnosticsGraphKind.GpuEngines => 6,
                     DiagnosticsGraphKind.GpuMemory => 4,
-                    DiagnosticsGraphKind.GpuUtilization => 2,
+                    DiagnosticsGraphKind.CpuUtilization or DiagnosticsGraphKind.GpuUtilization => 2,
                     _ => 0
                 };
                 foreach (string color in new[] { "#61A8FF", "#B697FF", "#55DD98", "#F6C761", "#FF6A75", "#4DDCC3" }.Take(expectedSeries))
@@ -517,9 +584,9 @@ internal static partial class Program
                         found |= pixels[i] == expected.B && pixels[i + 1] == expected.G && pixels[i + 2] == expected.R;
                     Check(found, $"{kind} graph omitted the {color} series.");
                 }
-                if (kind is DiagnosticsGraphKind.GpuUtilization or DiagnosticsGraphKind.GpuEngines)
+                if (kind is DiagnosticsGraphKind.CpuUtilization or DiagnosticsGraphKind.GpuUtilization or DiagnosticsGraphKind.GpuEngines)
                 {
-                    int y = kind == DiagnosticsGraphKind.GpuUtilization ? 30 : 85;
+                    int y = kind is DiagnosticsGraphKind.CpuUtilization or DiagnosticsGraphKind.GpuUtilization ? 30 : 85;
                     var expected = (Color)ColorConverter.ConvertFromString("#B697FF");
                     var points = Enumerable.Range(0, pixels.Length / 4).Where(pixel =>
                     {
@@ -527,19 +594,21 @@ internal static partial class Program
                         return pixels[offset] == expected.B && pixels[offset + 1] == expected.G && pixels[offset + 2] == expected.R;
                     }).Select(pixel => (X: pixel % 400, Y: pixel / 400)).ToArray();
                     Check(points.Any(point => point.X >= 385 && Math.Abs(point.Y - y) <= 2),
-                        $"{kind} did not use a fixed 0-100% scale or the busiest compute engine: {string.Join(", ", points.Take(8))}.");
+                        $"{kind} did not use a fixed 0-100% scale or the expected series value: {string.Join(", ", points.Take(8))}.");
                 }
             }
         });
-        Test("GPU graphs leave missing samples as gaps instead of connecting them or drawing zero usage", () =>
+        Test("CPU and GPU graphs leave missing samples as gaps instead of connecting them or drawing zero usage", () =>
         {
-            foreach (var kind in new[] { DiagnosticsGraphKind.GpuMemory, DiagnosticsGraphKind.GpuUtilization, DiagnosticsGraphKind.GpuEngines })
+            foreach (var kind in new[] { DiagnosticsGraphKind.CpuUtilization, DiagnosticsGraphKind.GpuMemory, DiagnosticsGraphKind.GpuUtilization, DiagnosticsGraphKind.GpuEngines })
             {
                 var history = new DiagnosticsHistory();
                 for (int i = 0; i < 5; i++)
                     history.Add(new RuntimeSample
                     {
                         Timestamp = i * 60 * Stopwatch.Frequency,
+                        ProcessCpuPercent = i == 2 ? null : 20,
+                        SystemCpuPercent = i == 2 ? null : 80,
                         Gpu = i == 2 ? null : new GpuSnapshot
                         {
                             ProcessDedicatedBytes = 20 * 1048576,
@@ -563,12 +632,12 @@ internal static partial class Program
                 });
                 var rendered = Render(history);
                 Check(Colored(rendered, 160) && !Colored(rendered, 258) && Colored(rendered, 350),
-                    $"{kind} bridged a missing GPU sample or failed to resume after it.");
+                    $"{kind} bridged a missing sample or failed to resume after it.");
                 var unavailable = new DiagnosticsHistory();
                 unavailable.Add(new RuntimeSample { Timestamp = Stopwatch.Frequency });
                 rendered = Render(unavailable);
                 Check(!Enumerable.Range(64, 325).Any(x => Colored(rendered, x)),
-                    $"{kind} drew unavailable GPU counters as a zero-usage line.");
+                    $"{kind} drew unavailable counters as a zero-usage line.");
             }
         });
         await TestAsync("Alt+D diagnostics routes from editing controls, refreshes, and stops when closed", async () =>
@@ -591,32 +660,42 @@ internal static partial class Program
                 Check(diagnostics.Owner == window && window.IsEnabled && diagnostics.IsSampling,
                     "Diagnostics is not a live modeless owned window.");
                 var text = (TextBox)diagnostics.FindName("DiagnosticsText");
+                var cpuGraph = (DiagnosticsGraph)diagnostics.FindName("CpuUtilizationGraph");
                 var memoryGraph = (DiagnosticsGraph)diagnostics.FindName("MemoryGraph");
                 var allocationGraph = (DiagnosticsGraph)diagnostics.FindName("AllocationGraph");
                 var collectionGraph = (DiagnosticsGraph)diagnostics.FindName("CollectionGraph");
                 var gpuGraphs = new[] { "GpuMemoryGraph", "GpuUtilizationGraph", "GpuEnginesGraph" }
                     .Select(name => (DiagnosticsGraph)diagnostics.FindName(name)).ToArray();
-                Check(ReferenceEquals(memoryGraph.History, diagnostics.History)
+                Check(ReferenceEquals(cpuGraph.History, diagnostics.History)
+                    && ReferenceEquals(memoryGraph.History, diagnostics.History)
                     && ReferenceEquals(allocationGraph.History, diagnostics.History)
                     && ReferenceEquals(collectionGraph.History, diagnostics.History)
                     && gpuGraphs.All(graph => ReferenceEquals(graph.History, diagnostics.History)) && diagnostics.History.Count == 1,
                     "Diagnostics graphs are not sharing the initial sample.");
-                Check(text.IsReadOnly && !text.IsUndoEnabled && text.Text.Contains("PROCESS MEMORY")
+                var cpuSummary = (TextBlock)diagnostics.FindName("CpuSummary");
+                Check(text.IsReadOnly && !text.IsUndoEnabled && text.Text.Contains("CPU")
+                    && text.Text.Contains("Logical processors:") && text.Text.Contains("SeaClear CPU:")
+                    && text.Text.Contains("System CPU:") && text.Text.Contains("Total CPU time:")
+                    && text.Text.Contains("PROCESS MEMORY")
                     && text.Text.Contains("Managed heap estimate") && text.Text.Contains("MEMORY PRESSURE")
                     && text.Text.Contains("Collections Gen 0/1/2") && text.Text.Contains("Total GC pause")
                     && text.Text.Contains("PLAYBACK STAGE TIMINGS") && text.Text.Contains("GPU (ALL ADAPTERS)")
                     && text.Text.Contains("GPU threads:") && text.Text.Contains("Process threads:")
+                    && cpuSummary.Text.Contains("CPU | SeaClear:")
                     && ((TextBlock)diagnostics.FindName("GpuSummary")).Text.Contains("SeaClear:"),
-                    "The diagnostics panel is missing memory, pressure, GC or GPU counters.");
+                    "The diagnostics panel is missing CPU, memory, pressure, GC or GPU counters.");
                 string first = text.Text;
                 text.Select(0, 7);
                 var timer = Stopwatch.StartNew();
                 while (text.Text == first && timer.Elapsed < TimeSpan.FromSeconds(5))
                     await Task.Delay(30);
-                Check(text.Text != first && text.Text.Contains("MiB/s") && text.SelectionStart == 0 && text.SelectionLength == 7,
-                    "Diagnostics did not refresh its rates or preserve text selection.");
-                Check(diagnostics.History.Count >= 2 && ((TextBlock)diagnostics.FindName("CollectionSummary")).Text.Contains("Gen 2"),
-                    "The live graphs did not advance alongside the text counters.");
+                Check(text.Text != first && text.Text.Contains("MiB/s") && !text.Text.Contains("Collecting baseline")
+                    && cpuSummary.Text.Contains("%") && text.SelectionStart == 0 && text.SelectionLength == 7,
+                    "Diagnostics did not refresh its CPU/allocation rates or preserve text selection.");
+                Check(diagnostics.History.Count >= 2 && diagnostics.History[diagnostics.History.Count - 1].ProcessCpuPercent is >= 0 and <= 100
+                    && diagnostics.History[diagnostics.History.Count - 1].SystemCpuPercent is >= 0 and <= 100
+                    && ((TextBlock)diagnostics.FindName("CollectionSummary")).Text.Contains("Gen 2"),
+                    "The live graphs did not advance CPU and GC samples alongside the text counters.");
                 await WaitUntil(() => Enumerable.Range(0, diagnostics.History.Count).Any(index => diagnostics.History[index].Gpu is not null),
                     "GPU samples were not included in the live history.");
                 diagnostics.Width = diagnostics.MinWidth;
@@ -2473,6 +2552,25 @@ internal static partial class Program
                 Check(emptyIcon.IsVisible && emptyIcon.ActualWidth > appIcon.ActualWidth * 3
                     && emptyIcon.Source is BitmapSource logo && ReadPixels(logo).SequenceEqual(ReadPixels((BitmapSource)appIcon.Source)),
                     "The empty state did not display a large version of the application icon.");
+                await window.HardwareDetectionTask.WaitAsync(TimeSpan.FromSeconds(5));
+                var hardwareToggle = (System.Windows.Controls.Primitives.ToggleButton)window.FindName("StartupHardwareToggle");
+                var hardwareBox = (Border)window.FindName("StartupHardwareBox");
+                var hardwareTitle = (TextBlock)window.FindName("StartupHardwareTitle");
+                var hardwareDetails = (TextBlock)window.FindName("StartupHardwareDetails");
+                Check(hardwareToggle.IsVisible && hardwareToggle.IsChecked == false
+                    && string.Equals(hardwareToggle.Content?.ToString(), "Technical rendering details...", StringComparison.Ordinal)
+                    && !hardwareBox.IsVisible,
+                    "Startup hardware box should start collapsed with its 'Technical rendering details...' toggle visible.");
+                hardwareToggle.IsChecked = true;
+                window.UpdateLayout();
+                Check(hardwareBox.IsVisible
+                    && !string.IsNullOrWhiteSpace(hardwareTitle.Text)
+                    && !hardwareTitle.Text.Contains("Detecting", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(hardwareDetails.Text)
+                    && (hardwareTitle.Text.StartsWith("GPU:", StringComparison.Ordinal)
+                        || hardwareTitle.Text.StartsWith("CPU only", StringComparison.Ordinal)),
+                    $"Startup hardware box was not populated when expanded: '{hardwareTitle.Text}' / '{hardwareDetails.Text}'.");
+                Console.WriteLine($"Startup hardware: {hardwareTitle.Text} | {hardwareDetails.Text}");
                 double height = window.Height;
                 try
                 {
@@ -2493,9 +2591,11 @@ internal static partial class Program
                 }
                 finally
                 {
+                    hardwareToggle.IsChecked = false;
                     window.Height = height;
                     window.UpdateLayout();
                 }
+                Check(!hardwareBox.IsVisible, "Startup hardware box did not collapse when toggled off.");
                 Check(!FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "PhotoFileIcon").IsVisible
                     && !FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>

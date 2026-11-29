@@ -538,18 +538,18 @@
                                 </Grid>
                             </Border>
                         </Grid>
-                        <Viewbox VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="390" Margin="16"
+                        <Viewbox VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="480" Margin="16"
                                  Grid.ColumnSpan="2" StretchDirection="DownOnly" Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
-                            <StackPanel Width="390">
-                                <Image Source="Assets/SeaClear.png" Width="200" Height="200" Margin="0,0,0,24"
+                            <StackPanel Width="480">
+                                <Image Source="Assets/SeaClear.png" Width="200" Height="200" Margin="0,0,0,20"
                                        RenderOptions.BitmapScalingMode="HighQuality"
                                        AutomationProperties.Name="SeaClear" AutomationProperties.AutomationId="EmptyStateIcon"/>
                                 <TextBlock Text="Open a folder and let's get this done" FontSize="25" FontWeight="SemiBold"
                                            TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center"/>
-                                <Button Content="Choose a folder" Click="OpenFolder_Click" HorizontalAlignment="Center" Margin="0,23,0,0"
+                                <Button Content="Choose a folder" Click="OpenFolder_Click" HorizontalAlignment="Center" Margin="0,20,0,0"
                                         IsEnabled="{Binding CanOpen}" Background="#4DDCC3" Foreground="#10252B"/>
-                                <TextBlock Text="Photos + MP4, MOV, MKV, AVI and more" Foreground="#6F8998" HorizontalAlignment="Center" Margin="0,16,0,0" FontSize="12"/>
-                                <Button x:Name="HelpButton" Click="Help_Click" HorizontalAlignment="Center" Margin="0,18,0,0" Padding="12,6"
+                                <TextBlock Text="Photos + MP4, MOV, MKV, AVI and more" Foreground="#6F8998" HorizontalAlignment="Center" Margin="0,14,0,0" FontSize="12"/>
+                                <Button x:Name="HelpButton" Click="Help_Click" HorizontalAlignment="Center" Margin="0,16,0,0" Padding="12,6"
                                         Background="Transparent" BorderBrush="#2F4654" Foreground="#7FD4FF" FontSize="13"
                                         ToolTip="A quick tour of the SeaClear workflow for new users (F1)"
                                         AutomationProperties.Name="How SeaClear works" AutomationProperties.AutomationId="HowItWorks">
@@ -562,6 +562,29 @@
                                         <TextBlock Text="New to SeaClear? See how it works" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
+                                <ToggleButton x:Name="StartupHardwareToggle" Style="{StaticResource SectionToggle}"
+                                              IsChecked="False" HorizontalAlignment="Center" Margin="0,16,0,0"
+                                              Foreground="#9EB2BE" FontSize="12" FontWeight="Normal"
+                                              Content="Technical rendering details..."
+                                              ToolTip="Show or hide GPU and CPU rendering details"
+                                              AutomationProperties.Name="Technical rendering details"
+                                              AutomationProperties.AutomationId="StartupHardwareToggle"/>
+                                <Border x:Name="StartupHardwareBox" Margin="0,10,0,0" Padding="14,10"
+                                        Background="#13222C" BorderBrush="#263B48" BorderThickness="1" CornerRadius="6"
+                                        Visibility="{Binding IsChecked, ElementName=StartupHardwareToggle, Converter={StaticResource BoolVisibility}}"
+                                        AutomationProperties.Name="Processing hardware"
+                                        AutomationProperties.AutomationId="StartupHardwareBox">
+                                    <StackPanel>
+                                        <TextBlock x:Name="StartupHardwareTitle" Text="Detecting graphics and CPU..."
+                                                   FontSize="12" FontWeight="SemiBold" Foreground="#4DDCC3"
+                                                   TextAlignment="Left" TextWrapping="Wrap"
+                                                   AutomationProperties.AutomationId="StartupHardwareTitle"/>
+                                        <TextBlock x:Name="StartupHardwareDetails" FontSize="11" LineHeight="16"
+                                                   Foreground="#9EB2BE" TextAlignment="Left" TextWrapping="Wrap"
+                                                   Margin="0,5,0,0"
+                                                   AutomationProperties.AutomationId="StartupHardwareDetails"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </Viewbox>
                         <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="23" Padding="10,6"

@@ -21,7 +21,7 @@ public partial class DiagnosticsWindow : Window
     {
         this.editor = editor;
         InitializeComponent();
-        MemoryGraph.History = AllocationGraph.History = CollectionGraph.History
+        CpuUtilizationGraph.History = MemoryGraph.History = AllocationGraph.History = CollectionGraph.History
             = GpuMemoryGraph.History = GpuUtilizationGraph.History = GpuEnginesGraph.History = History;
         CommandBindings.Add(new CommandBinding(MainWindow.DiagnosticsCommand, (_, _) => Close()));
         timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
@@ -56,6 +56,7 @@ public partial class DiagnosticsWindow : Window
         GpuSummary.Text = gpuSample.Summary;
         DiagnosticsText.Text = diagnostics.Sample() + Environment.NewLine + gpuSample.Describe()
             + (editor is null ? "" : Environment.NewLine + editor.PlaybackDiagnostics.Describe());
+        CpuSummary.Text = diagnostics.CpuSummary;
         var sample = diagnostics.Latest with
         {
             Gpu = gpuSample.Timestamp != 0 && Stopwatch.GetElapsedTime(gpuSample.Timestamp).TotalSeconds <= 3 ? gpuSample : null
@@ -63,6 +64,7 @@ public partial class DiagnosticsWindow : Window
         History.Add(sample);
         CollectionSummary.Text = $"GC collections since last sample: Gen 0 +{sample.Gen0Collections} / Gen 1 +{sample.Gen1Collections} / Gen 2 +{sample.Gen2Collections}"
             + (sample.PauseMilliseconds is double pause ? $" | pause {pause:F1} ms" : " | collecting baseline");
+        CpuUtilizationGraph.InvalidateVisual();
         MemoryGraph.InvalidateVisual();
         AllocationGraph.InvalidateVisual();
         CollectionGraph.InvalidateVisual();
