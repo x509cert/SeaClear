@@ -10,7 +10,7 @@ using DiveClear.Core;
 
 namespace DiveClear.App;
 
-/// <summary>Shows the last gathered LLM prompt and copies all of it, or only its text or images, again.</summary>
+/// <summary>Builds restoration prompts on request, with optional details and LLM or clipboard output.</summary>
 public partial class LlmPromptWindow : Window
 {
     private readonly LlmConnectionStore store;
@@ -19,6 +19,7 @@ public partial class LlmPromptWindow : Window
     private CancellationTokenSource? requesting;
     private bool loadingConnection;
     private string connectionWarning = "";
+    private Func<string, CancellationToken, Task<LlmPromptResult>>? buildPrompt;
 
     public LlmPromptWindow() : this(new LlmConnectionStore(), new LlmConnectionService()) { }
 
@@ -34,15 +35,48 @@ public partial class LlmPromptWindow : Window
     internal LlmPrompt? Prompt { get; private set; }
     internal Task RequestTask { get; private set; } = Task.CompletedTask;
 
+    internal void ShowRequest(string fileName, System.Windows.Media.Imaging.BitmapSource? preview,
+        Func<string, CancellationToken, Task<LlmPromptResult>> builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        CancelRequest();
+        buildPrompt = null;
+        DetailsText.Text = "";
+        Prompt = null;
+        Title = $"SeaClear | Restoration | {fileName}";
+        PromptTitle.Text = $"Restoration for {fileName}";
+        PromptHeadline.Text = "Add any restoration details, then build the prompt or request advice.";
+        CompositePreview.Source = preview;
+        CompositePreview.ToolTip = "Current original preview. Building the prompt adds its RGB parade; videos use the middle of the retained range.";
+        RestorationOutlookLabel.Text = "Restoration outlook";
+        RestorationOutlookText.Text = "";
+        PromptText.Text = "";
+        ClearResponse();
+        buildPrompt = builder;
+        LoadConnection(resetMode: true);
+        SetCopyEnabled(false);
+        CopyStatus.Text = "Nothing has been gathered, copied, or sent. Enter optional details, then choose an action.";
+    }
+
     internal void ShowPrompt(LlmPromptResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
         CancelRequest();
-        Prompt = result.Prompt;
+        buildPrompt = null;
+        DisplayPrompt(result.Prompt);
+        ClearResponse();
+        LoadConnection(resetMode: true);
+        CopyStatus.Text = "Prompt ready. Copy it or request restoration advice.";
+    }
+
+    private void DisplayPrompt(LlmPrompt prompt)
+    {
+        Prompt = prompt;
         Title = $"SeaClear | Restoration | {Prompt.FileName}";
         PromptTitle.Text = $"Restoration for {Prompt.FileName}";
         PromptHeadline.Text = Prompt.Headline;
         CompositePreview.Source = Prompt.PreviewComposite ?? Prompt.Composite;
+        CompositePreview.ToolTip = "Original preview and RGB parade for this prompt.";
         string potential = Prompt.Outlook.Verdict switch
         {
             RestorationVerdict.Good => "Good",
@@ -61,36 +95,29 @@ public partial class LlmPromptWindow : Window
         RestorationOutlookText.ScrollToHome();
         PromptText.Text = Prompt.Markdown.ReplaceLineEndings(Environment.NewLine);
         PromptText.ScrollToHome();
-        ClearResponse();
-        LoadConnection();
-        ReportCopy(LlmPromptParts.All, result.CopyError);
+        SetCopyEnabled(true);
     }
 
-    private void LoadConnection()
+    private void LoadConnection(bool resetMode = false)
     {
-        var previous = ProviderChoice.SelectedValue;
         loadingConnection = true;
         connection = null;
         connectionWarning = "";
         try
         {
             var saved = store.Load();
-            var providers = saved.RequestProviders();
-            ProviderChoice.ItemsSource = providers.Select(provider =>
-                new KeyValuePair<LlmProvider, string>(provider, $"{provider} - {saved.Profile(provider).Model}")).ToArray();
-            ProviderChoice.SelectedValue = previous is LlmProvider provider && providers.Contains(provider) ? provider
-                : providers.Contains(saved.SelectedProvider) ? saved.SelectedProvider : providers.Cast<object>().FirstOrDefault();
-            if (providers.Length > 0)
+            if (saved.ConfiguredProviders().Contains(saved.SelectedProvider))
                 connection = saved;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
             or CryptographicException or FormatException or ArgumentException)
         {
-            ProviderChoice.ItemsSource = null;
             connectionWarning = "Saved LLM settings could not be loaded. ";
         }
         if (connection is null)
             ClipboardChoice.IsChecked = true;
+        else if (resetMode)
+            UseLlmChoice.IsChecked = true;
         loadingConnection = false;
         SetPending(false);
         UpdateMode();
@@ -100,17 +127,17 @@ public partial class LlmPromptWindow : Window
     {
         bool use = connection is not null && UseLlmChoice.IsChecked == true;
         PromptDetails.IsExpanded = !use;
-        ProviderPanel.Visibility = use && ProviderChoice.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        RequestButton.Content = use ? "Ask LLM" : "Copy prompt";
+        RequestButton.Content = use ? "Get Restoration Advice" : "Build prompt";
+        BuildOnlyButton.Visibility = use && buildPrompt is not null ? Visibility.Visible : Visibility.Collapsed;
         RequestButton.ToolTip = use ? "Send the complete restoration prompt and image/parade to this model (Enter)"
-            : "Copy the complete prompt and images without calling an LLM (Enter)";
+            : "Build and copy the complete prompt and images with your details, without calling an LLM (Enter)";
         ResponseLabel.Visibility = ResponsePanel.Visibility = use ? Visibility.Visible : Visibility.Collapsed;
         ResponseRow.Height = use ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         PromptRow.Height = use ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
         PromptText.Height = use ? 130 : double.NaN;
         PromptAdvice.Text = connectionWarning + (use
-            ? $"API charges may apply. Sends the full prompt, original image, and RGB parade to {ProviderChoice.SelectedValue}, model {connection!.Profile((LlmProvider)ProviderChoice.SelectedValue).Model}, "
-                + $"at {connection.Profile((LlmProvider)ProviderChoice.SelectedValue).Uri}. Click Ask LLM to send; advice is not applied automatically."
+            ? $"API charges may apply. Sends the full prompt, original image, and RGB parade to {connection!.SelectedProvider}, model {connection.Profile(connection.SelectedProvider).Model}, "
+                + $"at {connection.Profile(connection.SelectedProvider).Uri}. Click Get Restoration Advice to send; advice is not applied automatically. Change the provider or model in Configure LLM."
             : "Paste into Claude, ChatGPT, Copilot, or another image-capable AI chat. No API request is made. "
                 + "If the images do not appear, use Copy Prompt (Text only) and Copy Prompt (Image) separately.");
     }
@@ -118,7 +145,8 @@ public partial class LlmPromptWindow : Window
     private void SetPending(bool pending)
     {
         UseLlmChoice.IsEnabled = !pending && connection is not null;
-        ClipboardChoice.IsEnabled = ProviderChoice.IsEnabled = RequestButton.IsEnabled = !pending;
+        ClipboardChoice.IsEnabled = RequestButton.IsEnabled = BuildOnlyButton.IsEnabled = !pending;
+        DetailsText.IsEnabled = !pending && buildPrompt is not null;
         CancelRequestButton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
         WaitingProgress.IsIndeterminate = pending;
         WaitingProgress.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
@@ -126,30 +154,49 @@ public partial class LlmPromptWindow : Window
 
     private async void Request_Click(object sender, RoutedEventArgs e)
     {
-        RequestTask = RequestAsync();
+        RequestTask = RequestAsync(buildOnly: false);
         await RequestTask;
     }
 
-    private async Task RequestAsync()
+    private async void BuildOnly_Click(object sender, RoutedEventArgs e)
     {
-        if (requesting is not null || Prompt is null)
+        RequestTask = RequestAsync(buildOnly: true);
+        await RequestTask;
+    }
+
+    private async Task RequestAsync(bool buildOnly)
+    {
+        if (requesting is not null || (buildPrompt is null && Prompt is null))
             return;
         LoadConnection();
-        if (connection is null || UseLlmChoice.IsChecked != true)
-        {
-            Copy(LlmPromptParts.All);
-            return;
-        }
-        if (ProviderChoice.SelectedValue is not LlmProvider provider)
-            return;
+        bool send = !buildOnly && connection is not null && UseLlmChoice.IsChecked == true;
+        var selectedConnection = connection;
+        var builder = buildPrompt;
+        string details = DetailsText.Text.Trim();
         using var cancellation = new CancellationTokenSource();
         requesting = cancellation;
         SetPending(true);
         ClearResponse();
-        CopyStatus.Text = $"Waiting for {provider} to provide restoration advice...";
         try
         {
-            string response = await service.RestoreAsync(provider, connection.Profile(provider), Prompt, cancellation.Token);
+            if (builder is not null)
+            {
+                SetCopyEnabled(false);
+                CopyStatus.Text = "Building restoration prompt...";
+                var result = await builder(details, cancellation.Token);
+                if (!ReferenceEquals(requesting, cancellation))
+                    return;
+                cancellation.Token.ThrowIfCancellationRequested();
+                DisplayPrompt(result.Prompt);
+            }
+            if (!send)
+            {
+                Copy(LlmPromptParts.All);
+                return;
+            }
+            var provider = selectedConnection!.SelectedProvider;
+            CopyStatus.Text = $"Waiting for {provider} to provide restoration advice...";
+            string response = await service.RestoreAsync(provider, selectedConnection.Profile(provider), Prompt!, cancellation.Token);
             if (!ReferenceEquals(requesting, cancellation))
                 return;
             cancellation.Token.ThrowIfCancellationRequested();
@@ -178,6 +225,7 @@ public partial class LlmPromptWindow : Window
             {
                 requesting = null;
                 SetPending(false);
+                SetCopyEnabled(Prompt is not null);
             }
         }
     }
@@ -195,15 +243,21 @@ public partial class LlmPromptWindow : Window
         if (!loadingConnection)
             UpdateMode();
     }
-    private void Provider_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!loadingConnection)
-        {
-            ClearResponse();
-            UpdateMode();
-        }
-    }
     private void CancelRequest_Click(object sender, RoutedEventArgs e) => requesting?.Cancel();
+
+    private void Details_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (buildPrompt is null)
+            return;
+        Prompt = null;
+        PromptText.Text = "";
+        ClearResponse();
+        SetCopyEnabled(false);
+        CopyStatus.Text = "Details changed. Build the prompt again before copying or requesting advice.";
+    }
+
+    private void SetCopyEnabled(bool enabled) =>
+        CopyAllButton.IsEnabled = CopyTextButton.IsEnabled = CopyImageButton.IsEnabled = enabled;
 
     private void ClearResponse()
     {

@@ -5,14 +5,15 @@ using System.Text.Json;
 
 namespace DiveClear.App;
 
-internal enum LlmProvider { OpenAI, Claude }
+internal enum LlmProvider { OpenAI, Claude, xAI }
 
 internal sealed record LlmConnectionProfile(string Uri, string Model, string AccessKey, bool? ConnectionVerified = null)
 {
     internal static LlmConnectionProfile Default(LlmProvider provider) => provider switch
     {
-        LlmProvider.OpenAI => new("https://api.openai.com/v1/responses", "gpt-6.1-terra", ""),
-        LlmProvider.Claude => new("https://api.anthropic.com/v1/messages", "claude-haiku-5-5", ""),
+        LlmProvider.OpenAI => new("https://api.openai.com/v1/responses", "gpt-6-luna", ""),
+        LlmProvider.Claude => new("https://api.anthropic.com/v1/messages", "claude-open-5-5", ""),
+        LlmProvider.xAI => new("https://api.x.ai/v1/responses", "grok-4-fast", ""),
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
 
@@ -36,11 +37,13 @@ internal sealed record LlmConnectionSettings
     public LlmProvider SelectedProvider { get; init; } = LlmProvider.OpenAI;
     public LlmConnectionProfile OpenAI { get; init; } = LlmConnectionProfile.Default(LlmProvider.OpenAI);
     public LlmConnectionProfile Claude { get; init; } = LlmConnectionProfile.Default(LlmProvider.Claude);
+    public LlmConnectionProfile XAI { get; init; } = LlmConnectionProfile.Default(LlmProvider.xAI);
 
     internal LlmConnectionProfile Profile(LlmProvider provider) => provider switch
     {
         LlmProvider.OpenAI => OpenAI,
         LlmProvider.Claude => Claude,
+        LlmProvider.xAI => XAI,
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
 
@@ -48,6 +51,7 @@ internal sealed record LlmConnectionSettings
     {
         LlmProvider.OpenAI => this with { OpenAI = profile },
         LlmProvider.Claude => this with { Claude = profile },
+        LlmProvider.xAI => this with { XAI = profile },
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
 
@@ -78,7 +82,7 @@ internal sealed class LlmConnectionStore(string? path = null)
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SeaClear", "config.json");
 
     private sealed record StoredProfile(string Uri, string Model, string EncryptedAccessKey, bool? ConnectionVerified = null);
-    private sealed record StoredSettings(string SelectedProvider, StoredProfile OpenAI, StoredProfile Claude);
+    private sealed record StoredSettings(string SelectedProvider, StoredProfile OpenAI, StoredProfile Claude, StoredProfile? XAI = null);
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     internal LlmConnectionSettings Load()
@@ -88,7 +92,7 @@ internal sealed class LlmConnectionStore(string? path = null)
         var stored = JsonSerializer.Deserialize<StoredSettings>(File.ReadAllBytes(FilePath))
             ?? throw new InvalidDataException("The config file is empty.");
         if (!Enum.TryParse<LlmProvider>(stored.SelectedProvider, out var selected) || !Enum.IsDefined(selected)
-            || stored.OpenAI is null || stored.Claude is null)
+            || stored.OpenAI is null || stored.Claude is null || (selected == LlmProvider.xAI && stored.XAI is null))
             throw new InvalidDataException("The config file has invalid LLM profiles.");
         LlmConnectionProfile Read(StoredProfile profile)
         {
@@ -96,17 +100,24 @@ internal sealed class LlmConnectionStore(string? path = null)
             result.Validate(requireKey: false);
             return result;
         }
-        return new() { SelectedProvider = selected, OpenAI = Read(stored.OpenAI), Claude = Read(stored.Claude) };
+        return new()
+        {
+            SelectedProvider = selected,
+            OpenAI = Read(stored.OpenAI),
+            Claude = Read(stored.Claude),
+            XAI = stored.XAI is null ? LlmConnectionProfile.Default(LlmProvider.xAI) : Read(stored.XAI)
+        };
     }
 
     internal void Save(LlmConnectionSettings settings)
     {
         if (!Enum.IsDefined(settings.SelectedProvider))
-            throw new ArgumentException("Select OpenAI or Claude.");
+            throw new ArgumentException("Select OpenAI, Claude, or xAI.");
         settings.OpenAI.Validate(requireKey: false);
         settings.Claude.Validate(requireKey: false);
+        settings.XAI.Validate(requireKey: false);
         StoredProfile Write(LlmConnectionProfile profile) => new(profile.Uri.Trim(), profile.Model.Trim(), Protect(profile.AccessKey.Trim()), profile.ConnectionVerified);
-        var stored = new StoredSettings(settings.SelectedProvider.ToString(), Write(settings.OpenAI), Write(settings.Claude));
+        var stored = new StoredSettings(settings.SelectedProvider.ToString(), Write(settings.OpenAI), Write(settings.Claude), Write(settings.XAI));
         string directory = Path.GetDirectoryName(Path.GetFullPath(FilePath))!;
         Directory.CreateDirectory(directory);
         string temporary = Path.Combine(directory, $"config-{Guid.NewGuid():N}.tmp");

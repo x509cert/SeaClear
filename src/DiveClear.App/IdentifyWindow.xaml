@@ -51,17 +51,9 @@
                           Content="Use configured LLM (send prompt and image)" Foreground="#E8F0F5"
                           Checked="UseLlm_Changed" Unchecked="UseLlm_Changed"
                           AutomationProperties.AutomationId="IdentifyUseLlm"/>
-                <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0">
-                    <RadioButton x:Name="ClipboardChoice" GroupName="RequestMode" Content="Copy/paste details instead (no LLM call)"
-                                 Foreground="#E8F0F5" Checked="UseLlm_Changed"
-                                 AutomationProperties.AutomationId="IdentifyClipboardMode"/>
-                    <StackPanel x:Name="ProviderPanel" Orientation="Horizontal" Margin="0,8,0,0" Visibility="Collapsed">
-                        <Label Content="_Model:" Target="{Binding ElementName=ProviderChoice}" Foreground="#E8F0F5" VerticalAlignment="Center"/>
-                        <ComboBox x:Name="ProviderChoice" MinWidth="240" MaxWidth="480" SelectionChanged="Provider_Changed"
-                                  DisplayMemberPath="Value" SelectedValuePath="Key"
-                                  AutomationProperties.Name="LLM model to identify marine life" AutomationProperties.AutomationId="IdentifyProvider"/>
-                    </StackPanel>
-                </StackPanel>
+                <RadioButton x:Name="ClipboardChoice" GroupName="RequestMode" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0"
+                             Content="Copy/paste details instead (no LLM call)" Foreground="#E8F0F5" Checked="UseLlm_Changed"
+                             AutomationProperties.AutomationId="IdentifyClipboardMode"/>
             </Grid>
         </Border>
         <Grid Grid.Row="2">

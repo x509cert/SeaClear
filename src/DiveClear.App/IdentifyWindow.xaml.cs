@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -74,26 +75,19 @@ public partial class IdentifyWindow : Window
     private void LoadConnection(bool resetChoice)
     {
         bool use = resetChoice || UseLlmChoice.IsChecked == true;
-        var previous = resetChoice ? null : ProviderChoice.SelectedValue;
         loadingConnection = true;
         connection = null;
         connectionWarning = "";
         try
         {
             var saved = store.Load();
-            var providers = saved.ConfiguredProviders();
-            ProviderChoice.ItemsSource = providers.Select(provider =>
-                new KeyValuePair<LlmProvider, string>(provider, $"{provider} - {saved.Profile(provider).Model}")).ToArray();
-            ProviderChoice.SelectedValue = previous is LlmProvider provider && providers.Contains(provider) ? provider
-                : providers.Contains(saved.SelectedProvider) ? saved.SelectedProvider : providers.Cast<object>().FirstOrDefault();
-            if (providers.Length > 0)
+            if (saved.ConfiguredProviders().Contains(saved.SelectedProvider))
                 connection = saved;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
             or CryptographicException or FormatException or ArgumentException)
         {
             connectionWarning = "Saved LLM settings could not be loaded. Check the LLM dialog. ";
-            ProviderChoice.ItemsSource = null;
         }
         loadingConnection = false;
         UseLlmChoice.IsEnabled = connection is not null;
@@ -105,7 +99,6 @@ public partial class IdentifyWindow : Window
     private void UpdateMode()
     {
         bool use = connection is not null && UseLlmChoice.IsChecked == true;
-        ProviderPanel.Visibility = use && ProviderChoice.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         BuildButton.Content = use ? "Identify marine life" : "Build prompt";
         BuildButton.ToolTip = use ? "Send the full Marine Life prompt and displayed image to the selected LLM (Enter)"
             : "Fill MarineLifePrompt.md and copy the prompt and image to the clipboard (Enter)";
@@ -116,9 +109,9 @@ public partial class IdentifyWindow : Window
         PromptText.Height = use ? 130 : double.NaN;
         UpdateHighlight();
         PromptAdvice.Text = use
-            ? $"Sends the full prompt and this edited image to {ProviderChoice.SelectedValue}, model {connection!.Profile((LlmProvider)ProviderChoice.SelectedValue).Model}, "
-                + $"at {connection.Profile((LlmProvider)ProviderChoice.SelectedValue).Uri}. The prompt includes the typed location, capture date, filename, and still time. "
-                + "API charges may apply. Edit MarineLifePrompt.md beside SeaClear.exe to change the wording."
+            ? $"Sends the full prompt and this edited image to {connection!.SelectedProvider}, model {connection.Profile(connection.SelectedProvider).Model}, "
+                + $"at {connection.Profile(connection.SelectedProvider).Uri}. The prompt includes the typed location, capture date, filename, and still time. "
+                + "API charges may apply. Change the default provider or model in Configure LLM. Edit MarineLifePrompt.md beside SeaClear.exe to change the wording."
             : "Paste the prompt and image into an image-capable AI chat. If the image doesn't appear, use Copy Prompt (Text only) and Copy Prompt (Image) separately. "
                 + "Edit MarineLifePrompt.md beside SeaClear.exe to change the wording.";
         CopyStatus.Text = connectionWarning + (use
@@ -166,15 +159,19 @@ public partial class IdentifyWindow : Window
             return;
         }
 
-        var selected = (LlmProvider)ProviderChoice.SelectedValue;
+        var selected = connection.SelectedProvider;
+        var profile = connection.Profile(selected);
+        string model = $"{selected} ({profile.Model})";
         using var cancellation = new CancellationTokenSource();
         identifying = cancellation;
         SetRequestPending(true);
-        CopyStatus.Text = $"Waiting for {selected} to identify Marine Life...";
+        CopyStatus.Text = $"Waiting for {model} to identify Marine Life...";
         IdentificationStatus?.Invoke(CopyStatus.Text);
         try
         {
-            string response = await service.IdentifyAsync(selected, connection.Profile(selected), Prompt!, cancellation.Token);
+            long started = Stopwatch.GetTimestamp();
+            string response = await service.IdentifyAsync(selected, profile, Prompt!, cancellation.Token);
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
             if (!ReferenceEquals(identifying, cancellation))
                 return;
             cancellation.Token.ThrowIfCancellationRequested();
@@ -188,7 +185,7 @@ public partial class IdentifyWindow : Window
             UpdateResponseView();
             ResponseView.ScrollToHome();
             ResponseText.ScrollToHome();
-            CopyStatus.Text = $"Marine Life identification received from {selected}. Positions are approximate; check them against the image.";
+            CopyStatus.Text = $"Marine Life identification received from {model}. Positions are approximate; check them against the image. Analysis time: {elapsed.TotalSeconds:F1} s.";
             IdentificationStatus?.Invoke(CopyStatus.Text);
         }
         catch (OperationCanceledException)
@@ -224,7 +221,7 @@ public partial class IdentifyWindow : Window
     {
         LocationText.IsEnabled = BuildButton.IsEnabled = !pending;
         UseLlmChoice.IsEnabled = !pending && connection is not null;
-        ClipboardChoice.IsEnabled = ProviderChoice.IsEnabled = !pending;
+        ClipboardChoice.IsEnabled = !pending;
         CancelRequestButton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
         CancelRequestButton.IsEnabled = pending;
         WaitingProgress.IsIndeterminate = pending;
@@ -351,14 +348,6 @@ public partial class IdentifyWindow : Window
     {
         if (!loadingConnection)
             UpdateMode();
-    }
-    private void Provider_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!loadingConnection)
-        {
-            ClearResponse();
-            UpdateMode();
-        }
     }
     private void CancelRequest_Click(object sender, RoutedEventArgs e) => identifying?.Cancel();
     private void CopyAll_Click(object sender, RoutedEventArgs e) => Copy(LlmPromptParts.All);

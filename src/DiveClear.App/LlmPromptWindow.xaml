@@ -37,20 +37,30 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <RadioButton x:Name="UseLlmChoice" GroupName="RequestMode" Content="Use configured LLM (send prompt and images)"
+                <Grid Margin="0,0,12,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Label Target="{Binding ElementName=DetailsText}" Foreground="#E8F0F5" Padding="0" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <AccessText Text="Optional restoration _details" TextWrapping="Wrap" MaxWidth="110"/>
+                    </Label>
+                    <TextBox x:Name="DetailsText" Grid.Column="1" Height="48" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                             Padding="6,4" Background="#14212A" Foreground="#E8F0F4" CaretBrush="#E8F0F4" BorderBrush="#3A5566"
+                             TextChanged="Details_Changed" ToolTip="Location, lighting, what looks wrong, or the result you want. Leave blank if not needed."
+                             AutomationProperties.Name="Optional restoration details" AutomationProperties.AutomationId="RestorationDetails"/>
+                </Grid>
+                <Button x:Name="RequestButton" Grid.Column="1" Content="Build prompt" IsDefault="True" Click="Request_Click" Padding="14,5" VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="RestorationRequest"/>
+                <Button x:Name="BuildOnlyButton" Grid.Row="1" Grid.Column="1" Content="Build prompt" Click="BuildOnly_Click" Padding="14,3" Margin="0,5,0,0" Visibility="Collapsed"
+                        ToolTip="Build and copy the full prompt and images without calling an LLM."
+                        AutomationProperties.AutomationId="RestorationBuild"/>
+                <RadioButton x:Name="UseLlmChoice" Grid.Row="1" Margin="0,8,12,0" GroupName="RequestMode" Content="Use configured LLM (send prompt and images)"
                              Foreground="#E8F0F5" Checked="Mode_Changed" Unchecked="Mode_Changed" VerticalAlignment="Center"
                              AutomationProperties.AutomationId="RestorationUseLlm"/>
-                <Button x:Name="RequestButton" Grid.Column="1" Content="Copy prompt" IsDefault="True" Click="Request_Click" Margin="10,0,0,0" Padding="14,5"
-                        AutomationProperties.AutomationId="RestorationRequest"/>
-                <RadioButton x:Name="ClipboardChoice" Grid.Row="1" GroupName="RequestMode" Content="Copy/paste details instead (no LLM call)"
+                <RadioButton x:Name="ClipboardChoice" Grid.Row="2" Grid.ColumnSpan="2" GroupName="RequestMode" Content="Copy/paste details instead (no LLM call)"
                              Foreground="#E8F0F5" Margin="0,8,0,0" Checked="Mode_Changed"
                              AutomationProperties.AutomationId="RestorationClipboardMode"/>
-                <StackPanel x:Name="ProviderPanel" Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,8,0,0" Visibility="Collapsed">
-                    <Label Content="_Model:" Target="{Binding ElementName=ProviderChoice}" Foreground="#E8F0F5" VerticalAlignment="Center"/>
-                    <ComboBox x:Name="ProviderChoice" MinWidth="240" MaxWidth="480" SelectionChanged="Provider_Changed"
-                              DisplayMemberPath="Value" SelectedValuePath="Key"
-                              AutomationProperties.Name="LLM model for restoration advice" AutomationProperties.AutomationId="RestorationProvider"/>
-                </StackPanel>
             </Grid>
         </Border>
         <Grid Grid.Row="2">

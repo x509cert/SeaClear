@@ -38,6 +38,7 @@ public partial class LlmConnectionWindow : Window
         ProviderChoice.ItemsSource = Enum.GetValues<LlmProvider>();
         ProviderChoice.SelectedItem = provider;
         ShowProfile();
+        ShowDefault();
         TestMessage.Text = LlmConnectionService.TestPrompt;
         ConfigPathText.Text = $"Config: {store.FilePath}";
         initializing = false;
@@ -49,6 +50,35 @@ public partial class LlmConnectionWindow : Window
     {
         var profile = settings.Profile(provider);
         UriText.Text = profile.Uri;
+        ModelText.ItemsSource = provider switch
+        {
+            LlmProvider.OpenAI => new KeyValuePair<string, string>[]
+            {
+                new("gpt-6.2-astra", "Highest-capability image understanding"),
+                new("gpt-6.2-sol", "Excellent balance of accuracy and cost"),
+                new("gpt-6.1-terra", "Fast visual reasoning"),
+                new("gpt-6-luna", "Cost-efficient, high-volume recognition"),
+                new("gpt-5.5", "Mature general-purpose vision"),
+                new("gpt-5.4-mini", "Lower-cost image recognition")
+            },
+            LlmProvider.Claude =>
+            [
+                new("claude-fable-5-2", "Highest-capability image understanding"),
+                new("claude-opus-5-5", "Excellent balance of accuracy and cost"),
+                new("claude-sonnet-5-5", "Fast visual reasoning"),
+                new("claude-haiku-5-5", "Cost-efficient, high-volume recognition")
+            ],
+            LlmProvider.xAI =>
+            [
+                new("grok-4", "Best species ID and fine visual detail"),
+                new("grok-4-fast", "Best default: strong ID, lower latency and cost"),
+                new("grok-2-vision-1212", "Solid dedicated vision model if grok-4 is unavailable"),
+                new("grok-3", "Fine for common fish and obvious animals"),
+                new("grok-3-mini", "High-volume, coarse labels only")
+            ],
+            _ => throw new ArgumentOutOfRangeException(nameof(provider))
+        };
+        ModelText.SelectedValue = profile.Model;
         ModelText.Text = profile.Model;
         AccessKeyBox.Password = profile.AccessKey;
     }
@@ -68,20 +98,35 @@ public partial class LlmConnectionWindow : Window
     {
         if (initializing || ProviderChoice.SelectedItem is not LlmProvider selected)
             return;
-        settings = settings.WithProfile(provider, ReadProfile()) with { SelectedProvider = selected };
+        settings = settings.WithProfile(provider, ReadProfile());
         provider = selected;
         ShowProfile();
         ResponseText.Text = "";
-        ConnectionStatus.Text = "Provider changed. Save settings to keep this selection.";
+        ConnectionStatus.Text = "Editing provider changed. Save settings to keep edits, or Make Default to use this provider and model.";
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
+    private void ShowDefault() =>
+        DefaultConnectionText.Text = $"Default: {settings.SelectedProvider} - {settings.Profile(settings.SelectedProvider).Model}";
+
+    private void Save_Click(object sender, RoutedEventArgs e) => SaveSettings(makeDefault: false);
+    private void MakeDefault_Click(object sender, RoutedEventArgs e) => SaveSettings(makeDefault: true);
+
+    private void SaveSettings(bool makeDefault)
     {
+        if (testing is not null)
+            return;
         try
         {
-            settings = settings.WithProfile(provider, ReadProfile()) with { SelectedProvider = provider };
-            store.Save(settings);
-            ConnectionStatus.Text = $"Saved both profiles. Selected LLM: {provider}.";
+            var saved = settings.WithProfile(provider, ReadProfile()) with
+            {
+                SelectedProvider = makeDefault ? provider : settings.SelectedProvider
+            };
+            store.Save(saved);
+            settings = saved;
+            ShowDefault();
+            ConnectionStatus.Text = $"Saved all profiles. Default LLM: {settings.SelectedProvider}, model {settings.Profile(settings.SelectedProvider).Model}.";
+            if (makeDefault)
+                Close();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or ArgumentException)
         {
@@ -101,7 +146,7 @@ public partial class LlmConnectionWindow : Window
             return;
         using var cancellation = new CancellationTokenSource();
         testing = cancellation;
-        ProfileFields.IsEnabled = SaveButton.IsEnabled = TestButton.IsEnabled = false;
+        ProfileFields.IsEnabled = SaveButton.IsEnabled = MakeDefaultButton.IsEnabled = TestButton.IsEnabled = false;
         CancelTestButton.IsEnabled = true;
         ResponseText.Text = "";
         ConnectionStatus.Text = $"Waiting for {provider}...";
@@ -129,7 +174,7 @@ public partial class LlmConnectionWindow : Window
         finally
         {
             testing = null;
-            ProfileFields.IsEnabled = SaveButton.IsEnabled = TestButton.IsEnabled = true;
+            ProfileFields.IsEnabled = SaveButton.IsEnabled = MakeDefaultButton.IsEnabled = TestButton.IsEnabled = true;
             CancelTestButton.IsEnabled = false;
         }
     }

@@ -18,7 +18,7 @@ internal enum LlmPromptParts { All, Text, Image }
 internal sealed record LlmPrompt(string FileName, string Headline, RestorationOutlook Outlook, string RestorationSummary, string Markdown, string ClipboardHtml,
     BitmapSource Composite, byte[] CompositePng, BitmapSource? PreviewComposite = null);
 
-/// <summary>A gathered prompt and, when the automatic copy failed, the reason.</summary>
+/// <summary>A gathered prompt and an optional clipboard error.</summary>
 internal sealed record LlmPromptResult(LlmPrompt Prompt, string? CopyError);
 
 /// <summary>The editor state an LLM prompt describes, captured when gathering starts.</summary>
@@ -72,7 +72,7 @@ internal static class LlmPromptService
     /// rendered there, and the decoding, statistics, and encoding run on the thread pool.
     /// </summary>
     public static async Task<LlmPrompt> GatherAsync(LlmPromptRequest request, IProgress<string>? progress = null,
-        CancellationToken token = default)
+        CancellationToken token = default, string additionalDetails = "")
     {
         ArgumentNullException.ThrowIfNull(request);
         if ((request.Photo is null) == (request.Video is null))
@@ -97,7 +97,7 @@ internal static class LlmPromptService
                 ["b"] = new("image/png", Encode(new PngBitmapEncoder(), parade), parade.PixelWidth, parade.PixelHeight)
             };
             token.ThrowIfCancellationRequested();
-            var document = LlmPromptBuilder.Build(input);
+            var document = LlmPromptBuilder.Build(input, additionalDetails: additionalDetails);
             return new LlmPrompt(input.FileName, LlmPromptBuilder.Headline(input), input.Frames[input.ImageFrame].Outlook,
                 LlmPromptBuilder.RestorationSummary(input), document.ToMarkdown(), PromptDocument.ToClipboardHtml(document.ToHtml(images)), composite,
                 Encode(new PngBitmapEncoder(), composite), preview);

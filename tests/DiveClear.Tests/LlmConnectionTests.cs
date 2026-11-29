@@ -22,32 +22,43 @@ internal static partial class Program
 
     private static async Task RunLlmConnectionTests()
     {
-        Test("LLM config keeps both profiles and selection, encrypts keys, and preserves saved data on validation failure", () =>
+        Test("LLM config keeps all profiles and selection, encrypts keys, and upgrades older provider configs", () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm config", "config.json"));
             var defaults = store.Load();
             var settings = defaults with
             {
-                SelectedProvider = LlmProvider.Claude,
+                SelectedProvider = LlmProvider.xAI,
                 OpenAI = new("https://openai.example.test/responses", "openai-test-model", "demo-openai-access-key", true),
-                Claude = new("https://claude.example.test/messages", "claude-test-model", "demo-claude-access-key", false)
+                Claude = new("https://claude.example.test/messages", "claude-test-model", "demo-claude-access-key", false),
+                XAI = new("https://xai.example.test/responses", "grok-4-fast", "demo-xai-access-key", true)
             };
             store.Save(settings);
             string json = File.ReadAllText(store.FilePath);
             Check(store.Load() == settings && !json.Contains(settings.OpenAI.AccessKey, StringComparison.Ordinal)
                 && !json.Contains(settings.Claude.AccessKey, StringComparison.Ordinal)
+                && !json.Contains(settings.XAI.AccessKey, StringComparison.Ordinal)
                 && json.Contains("EncryptedAccessKey", StringComparison.Ordinal),
-                "Config did not round-trip both profiles and selection without plaintext keys.");
+                "Config did not round-trip all profiles and selection without plaintext keys.");
             Throws<ArgumentException>(() => store.Save(settings with { Claude = settings.Claude with { Uri = "http://insecure.example.test" } }));
             Check(File.ReadAllText(store.FilePath) == json, "Invalid settings replaced the saved config.");
+            Throws<ArgumentException>(() => store.Save(settings with { XAI = settings.XAI with { Model = "" } }));
+            Check(File.ReadAllText(store.FilePath) == json, "An invalid xAI profile replaced the saved config.");
             var legacy = System.Text.Json.Nodes.JsonNode.Parse(json)!;
             ((System.Text.Json.Nodes.JsonObject)legacy["OpenAI"]!).Remove("ConnectionVerified");
             ((System.Text.Json.Nodes.JsonObject)legacy["Claude"]!).Remove("ConnectionVerified");
+            ((System.Text.Json.Nodes.JsonObject)legacy).Remove("XAI");
+            legacy["SelectedProvider"] = "Claude";
             File.WriteAllText(store.FilePath, legacy.ToJsonString());
             var loadedLegacy = store.Load();
             Check(loadedLegacy.OpenAI.ConnectionVerified is null && loadedLegacy.Claude.ConnectionVerified is null
-                && loadedLegacy.RequestProviders().SequenceEqual(new[] { LlmProvider.Claude }),
+                && loadedLegacy.RequestProviders().SequenceEqual(new[] { LlmProvider.Claude })
+                && loadedLegacy.OpenAI == (settings.OpenAI with { ConnectionVerified = null })
+                && loadedLegacy.Claude == (settings.Claude with { ConnectionVerified = null })
+                && loadedLegacy.XAI == defaults.XAI,
                 "Older config files did not retain their selected usable connection.");
+            store.Save(loadedLegacy);
+            Check(store.Load() == loadedLegacy, "Adding the default xAI profile did not preserve older profiles.");
             store.Save(defaults);
             Check(store.Load() == defaults, "An empty access key did not round-trip.");
             File.WriteAllText(store.FilePath, "{broken");
@@ -78,7 +89,7 @@ internal static partial class Program
                 "An older selected connection stopped working, or a known failed connection was retained.");
         });
 
-        await TestAsync("OpenAI and Claude connection tests use their own endpoint, auth and payload, and extract text responses", async () =>
+        await TestAsync("OpenAI, Claude, and xAI connection tests use their own endpoint, auth and payload, and extract text responses", async () =>
         {
             int calls = 0;
             using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
@@ -97,6 +108,16 @@ internal static partial class Program
                         "OpenAI did not use the edited URI/model, bearer key, or test message.");
                     return LlmReply("""{"output":[{"type":"reasoning","summary":[]},{"type":"message","content":[{"type":"output_text","text":"Hello"},{"type":"output_text","text":"SeaClear"}]}]}""");
                 }
+                if (calls == 3)
+                {
+                    Check(request.RequestUri == new Uri("https://xai.example.test/responses")
+                        && request.Headers.Authorization?.Scheme == "Bearer"
+                        && request.Headers.Authorization.Parameter == "demo-xai-access-key"
+                        && !request.Headers.Contains("x-api-key") && root.GetProperty("model").GetString() == "custom-grok"
+                        && root.GetProperty("input").GetString() == "Say hello." && !root.GetProperty("store").GetBoolean(),
+                        "xAI did not use its own edited endpoint, model, bearer key, or Responses payload.");
+                    return LlmReply("""{"output":[{"type":"reasoning","summary":[]},{"type":"message","content":[{"type":"output_text","text":"Hello from Grok"}]}]}""");
+                }
                 Check(request.RequestUri == new Uri("https://claude.example.test/messages")
                     && request.Headers.Authorization is null && request.Headers.GetValues("x-api-key").Single() == "demo-claude-access-key"
                     && request.Headers.GetValues("anthropic-version").Single() == "2026-10-21"
@@ -111,7 +132,9 @@ internal static partial class Program
                 new("https://openai.example.test/responses", "openai-test-model", "demo-openai-access-key"), "Say hello.", default);
             string claude = await service.TestAsync(LlmProvider.Claude,
                 new("https://claude.example.test/messages", "claude-test-model", "demo-claude-access-key"), "Say hello.", default);
-            Check(openai == $"Hello{Environment.NewLine}SeaClear" && claude == "Hello from Claude" && calls == 2,
+            string xai = await service.TestAsync(LlmProvider.xAI,
+                new("https://xai.example.test/responses", "custom-grok", "demo-xai-access-key"), "Say hello.", default);
+            Check(openai == $"Hello{Environment.NewLine}SeaClear" && claude == "Hello from Claude" && xai == "Hello from Grok" && calls == 3,
                 "Provider text was missing, or the connection test sent extra requests.");
         });
 
@@ -169,7 +192,7 @@ internal static partial class Program
             await ThrowsAsync<OperationCanceledException>(() => test);
         });
 
-        await TestAsync("LLM dialog keeps edits across providers, saves selection and keys, shows a response, and cancels on close", async () =>
+        await TestAsync("LLM dialog offers editable provider models, keeps edits, saves selection and keys, and cancels on close", async () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm dialog", "config.json"));
             using var client = new HttpClient(new LlmTestHandler((_, _) =>
@@ -178,10 +201,23 @@ internal static partial class Program
             try
             {
                 dialog.Show();
+                Check(dialog.ModelText.IsEditable && dialog.ModelText.Text == "gpt-6-luna"
+                    && dialog.ModelText.Items.Count == 6
+                    && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().All(choice => choice.Value.Length > 0),
+                    "OpenAI model suggestions, descriptions, or the new default were missing.");
+                dialog.ModelText.SelectedValue = "gpt-6.2-sol";
+                Check(dialog.ModelText.Text == "gpt-6.2-sol",
+                    "Choosing a suggested model put its description into the model ID.");
                 dialog.UriText.Text = "https://openai.example.test/responses";
                 dialog.ModelText.Text = "openai-test-model";
                 dialog.AccessKeyBox.Password = "demo-openai-key";
                 dialog.ProviderChoice.SelectedItem = LlmProvider.Claude;
+                Check(dialog.ModelText.Text == "claude-open-5-5" && dialog.ModelText.Items.Count == 4
+                    && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().All(choice => choice.Key.StartsWith("claude-", StringComparison.Ordinal)),
+                    "Claude did not offer its own suggestions or retain its unlisted default as an editable ID.");
+                dialog.ModelText.SelectedValue = "claude-opus-5-5";
+                Check(dialog.ModelText.Text == "claude-opus-5-5",
+                    "Choosing a Claude model did not fill its model ID.");
                 dialog.UriText.Text = "https://claude.example.test/messages";
                 dialog.ModelText.Text = "claude-test-model";
                 dialog.AccessKeyBox.Password = "demo-claude-key";
@@ -196,7 +232,7 @@ internal static partial class Program
                     "Testing did not show a response, saved implicitly, or left controls disabled.");
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var saved = store.Load();
-                Check(saved.SelectedProvider == LlmProvider.Claude && saved.OpenAI.AccessKey == "demo-openai-key"
+                Check(saved.SelectedProvider == LlmProvider.OpenAI && saved.OpenAI.AccessKey == "demo-openai-key"
                     && saved.Claude.Model == "claude-test-model" && saved.Claude.AccessKey == "demo-claude-key"
                     && saved.Claude.ConnectionVerified == true && saved.OpenAI.ConnectionVerified is null,
                     "The dialog did not save both profiles and the selection.");
@@ -205,10 +241,14 @@ internal static partial class Program
                 await dialog.TestTask;
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(store.Load().RequestProviders().Length == 2, "Successful tests did not persist both working connections.");
-                dialog.ModelText.Text = "different-model";
+                dialog.ModelText.ApplyTemplate();
+                var modelEditor = (TextBox)dialog.ModelText.Template.FindName("PART_EditableTextBox", dialog.ModelText);
+                modelEditor.Text = "different-model";
+                await Task.Yield();
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(store.Load().OpenAI.ConnectionVerified is null && store.Load().RequestProviders()
-                    .SequenceEqual(new[] { LlmProvider.Claude }), "Changing a tested model kept its obsolete verification.");
+                Check(store.Load().OpenAI.Model == "different-model" && store.Load().OpenAI.ConnectionVerified is null
+                    && store.Load().RequestProviders().SequenceEqual(new[] { LlmProvider.Claude }),
+                    "Typing a custom model ID was not saved or kept its obsolete verification.");
             }
             finally { dialog.Close(); }
             using var blocked = new HttpClient(new LlmTestHandler(async (_, token) =>
@@ -221,12 +261,125 @@ internal static partial class Program
             {
                 pending.Show();
                 pending.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(pending.CancelTestButton.IsEnabled && !pending.ProfileFields.IsEnabled, "Pending test did not enable cancel.");
+                Check(pending.CancelTestButton.IsEnabled && !pending.ProfileFields.IsEnabled && !pending.MakeDefaultButton.IsEnabled,
+                    "Pending test did not enable cancel or disabled default selection.");
                 pending.Close();
                 await pending.TestTask;
-                Check(pending.ConnectionStatus.Text == "Connection test canceled.", "Closing did not cancel the pending API request.");
+                Check(pending.ConnectionStatus.Text == "Connection test canceled." && pending.MakeDefaultButton.IsEnabled,
+                    "Closing did not cancel the pending API request or restore default selection.");
             }
             finally { pending.Close(); }
+        });
+
+        Test("Make Default saves and closes without a request, invalid defaults stay open, and ordinary saves preserve the default", () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "explicit llm default", "config.json"));
+            store.Save(new()
+            {
+                OpenAI = new("https://openai.example.test/responses", "openai-test", "demo-openai-key", true),
+                Claude = new("https://claude.example.test/messages", "claude-test", "demo-claude-key", true)
+            });
+            int calls = 0;
+            using var client = new HttpClient(new LlmTestHandler((_, _) =>
+            {
+                calls++;
+                return Task.FromResult(LlmReply("{}"));
+            }));
+            var service = new LlmConnectionService(client);
+            var dialog = new LlmConnectionWindow(store, service);
+            try
+            {
+                dialog.Show();
+                dialog.ProviderChoice.SelectedItem = LlmProvider.Claude;
+                dialog.ModelText.SelectedValue = "claude-sonnet-5-5";
+                dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(store.Load().SelectedProvider == LlmProvider.OpenAI && store.Load().Claude.Model == "claude-sonnet-5-5",
+                    "Saving an alternative profile replaced the default or lost the selected model.");
+                var previous = store.Load();
+                dialog.ModelText.Text = "";
+                dialog.MakeDefaultButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.IsVisible && store.Load() == previous
+                    && dialog.DefaultConnectionText.Text == "Default: OpenAI - openai-test",
+                    "An invalid default closed the dialog or changed saved settings.");
+                dialog.ModelText.Text = "claude-sonnet-5-5";
+                dialog.Width = dialog.MinWidth;
+                dialog.UpdateLayout();
+                Check(dialog.MakeDefaultButton.TranslatePoint(new Point(dialog.MakeDefaultButton.ActualWidth, 0), dialog).X <= dialog.ActualWidth,
+                    "Make Default was clipped at the minimum dialog width.");
+                dialog.MakeDefaultButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var saved = store.Load();
+                Check(saved.SelectedProvider == LlmProvider.Claude && saved.Claude.Model == "claude-sonnet-5-5"
+                    && saved.OpenAI.Model == "openai-test" && saved.Claude.AccessKey == "demo-claude-key"
+                    && !dialog.IsVisible && calls == 0,
+                    "Make Default did not persist and close, altered the other profile, or sent data.");
+            }
+            finally { dialog.Close(); }
+            var reopened = new LlmConnectionWindow(store, service);
+            try
+            {
+                reopened.Show();
+                Check(Equals(reopened.ProviderChoice.SelectedItem, LlmProvider.Claude)
+                    && reopened.ModelText.Text == "claude-sonnet-5-5" && calls == 0,
+                    "Reopening did not restore the explicit default provider and model, or sent a request.");
+                reopened.ProviderChoice.SelectedItem = LlmProvider.OpenAI;
+                reopened.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(reopened.IsVisible && store.Load().SelectedProvider == LlmProvider.Claude,
+                    "Ordinary saving closed the dialog or changed the explicit default.");
+            }
+            finally { reopened.Close(); }
+        });
+
+        await TestAsync("xAI configuration keeps model overrides, tests its profile, and makes it default without changing other providers", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "xai dialog", "config.json"));
+            var original = new LlmConnectionSettings
+            {
+                OpenAI = new("https://openai.example.test/responses", "openai-test", "demo-openai-key"),
+                Claude = new("https://claude.example.test/messages", "claude-test", "demo-claude-key")
+            };
+            store.Save(original);
+            int calls = 0;
+            using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
+            {
+                calls++;
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                Check(request.RequestUri == new Uri("https://xai.example.test/responses")
+                    && request.Headers.Authorization?.Parameter == "demo-xai-key"
+                    && body.RootElement.GetProperty("model").GetString() == "grok-4-fast",
+                    "The xAI connection test did not use the displayed profile.");
+                return LlmReply("""{"output":[{"content":[{"type":"output_text","text":"Grok connected."}]}]}""");
+            }));
+            var dialog = new LlmConnectionWindow(store, new LlmConnectionService(client));
+            try
+            {
+                dialog.Show();
+                dialog.ProviderChoice.SelectedItem = LlmProvider.xAI;
+                Check(dialog.UriText.Text == "https://api.x.ai/v1/responses" && dialog.ModelText.Text == "grok-4-fast"
+                    && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().Select(choice => choice.Key)
+                        .SequenceEqual(new[] { "grok-4", "grok-4-fast", "grok-2-vision-1212", "grok-3", "grok-3-mini" }),
+                    "The xAI endpoint, default, or ordered model suggestions were incorrect.");
+                dialog.ModelText.SelectedValue = "grok-2-vision-1212";
+                Check(dialog.ModelText.Text == "grok-2-vision-1212", "Selecting an xAI suggestion did not fill only its model ID.");
+                dialog.UriText.Text = "https://xai.example.test/responses";
+                dialog.ModelText.Text = "custom-grok";
+                dialog.AccessKeyBox.Password = "demo-xai-key";
+                dialog.ProviderChoice.SelectedItem = LlmProvider.OpenAI;
+                dialog.ProviderChoice.SelectedItem = LlmProvider.xAI;
+                Check(dialog.ModelText.Text == "custom-grok" && dialog.AccessKeyBox.Password == "demo-xai-key" && calls == 0,
+                    "Switching providers lost the xAI override or sent an unexpected request.");
+                dialog.ModelText.SelectedValue = "grok-4-fast";
+                dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.TestTask;
+                Check(dialog.ResponseText.Text == "Grok connected." && store.Load() == original,
+                    "The xAI test did not show its response or saved changes implicitly.");
+                dialog.MakeDefaultButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var saved = store.Load();
+                Check(saved.SelectedProvider == LlmProvider.xAI && saved.XAI.Model == "grok-4-fast"
+                    && saved.XAI.AccessKey == "demo-xai-key" && saved.XAI.ConnectionVerified == true
+                    && saved.OpenAI == original.OpenAI && saved.Claude == original.Claude && !dialog.IsVisible && calls == 1,
+                    "Making xAI default did not preserve all profiles and test status, close, or keep requests explicit.");
+            }
+            finally { dialog.Close(); }
         });
 
         await TestAsync("A failed saved connection test removes only that provider from request choices", async () =>

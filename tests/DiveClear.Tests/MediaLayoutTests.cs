@@ -15,6 +15,114 @@ internal static partial class Program
 {
     private static async Task RunMediaLayoutTests()
     {
+        await TestAsync("File navigation icons move by file, visible page, and filtered endpoints in docked and floating ribbons", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "navigation icons");
+            Directory.CreateDirectory(folder);
+            string photo = CreateFixture("navigation-photo.png", 40, 30);
+            for (int i = 0; i < 12; i++)
+                File.Copy(photo, Path.Combine(folder, $"{i:00}-photo.png"));
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=32x24:rate=5:duration=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", Path.Combine(folder, "12-video.mp4")]);
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                var ribbon = (ListBox)window.FindName("MediaRibbon");
+                var first = (Button)window.FindName("FirstMediaButton");
+                var previousPage = (Button)window.FindName("PreviousPageButton");
+                var previous = (Button)window.FindName("PreviousMediaButton");
+                var next = (Button)window.FindName("NextMediaButton");
+                var nextPage = (Button)window.FindName("NextPageButton");
+                var last = (Button)window.FindName("LastMediaButton");
+                var buttons = new[] { first, previousPage, previous, next, nextPage, last };
+                Check(buttons.All(button => !button.IsEnabled), "File navigation was enabled without a folder.");
+                await editor.OpenFolderAsync(folder);
+                await editor.ThumbnailsLoaded;
+                async Task Click(Button button)
+                {
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await window.MediaNavigationTask;
+                    await WaitForPreview(editor);
+                    window.UpdateLayout();
+                    window.FloatingMediaRibbonWindow?.UpdateLayout();
+                }
+                for (int floating = 0; floating < 2; floating++)
+                {
+                    if (floating == 1)
+                    {
+                        ((Button)window.FindName("FloatMediaRibbonButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        window.FloatingMediaRibbonWindow!.Width = window.FloatingMediaRibbonWindow.MinWidth;
+                    }
+                    foreach (int width in new[] { 460, 310 })
+                    {
+                        ribbon.Width = width;
+                        await Click(first);
+                        int page = width == 460 ? 3 : 2;
+                        Check(editor.SelectedMediaIndex == 0 && !first.IsEnabled && !previous.IsEnabled && !previousPage.IsEnabled,
+                            "Start navigation or its boundary controls were incorrect.");
+                        await Click(next);
+                        Check(editor.SelectedMediaIndex == 1, "The right icon did not move one file.");
+                        await Click(previous);
+                        Check(editor.SelectedMediaIndex == 0, "The left icon did not move one file.");
+                        await Click(nextPage);
+                        Check(editor.SelectedMediaIndex == page, $"A {width}-pixel ribbon did not advance {page} files.");
+                        await Click(nextPage);
+                        await Click(previousPage);
+                        Check(editor.SelectedMediaIndex == page, "The page-left icon did not reverse one page.");
+                        await Click(last);
+                        Check(editor.SelectedMediaIndex == 12 && editor.IsVideo && editor.IsPlaying
+                            && !last.IsEnabled && !next.IsEnabled && !nextPage.IsEnabled,
+                            "End navigation did not open the last video or disable forward controls.");
+                        editor.PausePlayback();
+                        await Click(nextPage);
+                        Check(editor.SelectedMediaIndex == 12, "Page navigation ran past the end.");
+                        await Click(previousPage);
+                        Check(editor.SelectedMediaIndex == 12 - page && !editor.IsVideo,
+                            "Page-left from the last video did not select the expected photo.");
+                        await Click(first);
+                        await editor.SelectMediaAsync(11);
+                        await Click(nextPage);
+                        Check(editor.SelectedMediaIndex == 12, "A partial last page did not clamp to the final item.");
+                        editor.PausePlayback();
+                        await editor.SelectMediaAsync(1);
+                        await Click(previousPage);
+                        Check(editor.SelectedMediaIndex == 0, "A partial first page did not clamp to the first item.");
+                        var owner = Window.GetWindow(ribbon);
+                        Check(buttons.All(button => button.IsVisible && button.Content is System.Windows.Shapes.Path
+                            && button.TranslatePoint(new Point(button.ActualWidth, button.ActualHeight), owner).X <= owner.ActualWidth),
+                            "Navigation icons disappeared or were clipped in the narrow ribbon window.");
+                    }
+                }
+                await Click(last);
+                editor.PausePlayback();
+                editor.ShowPhotos = false;
+                window.FloatingMediaRibbonWindow!.UpdateLayout();
+                Check(editor.MediaItems.Count == 1 && buttons.All(button => !button.IsEnabled),
+                    "A single filtered item retained active navigation controls.");
+                editor.ShowVideos = false;
+                Check(editor.MediaItems.Count == 0 && buttons.All(button => !button.IsEnabled),
+                    "An empty filtered list retained active navigation controls.");
+                editor.ShowPhotos = true;
+                Check(editor.SelectedMediaIndex == -1 && first.IsEnabled,
+                    "First-file navigation was unavailable when the current video was filtered out.");
+                await Click(first);
+                await Click(last);
+                Check(editor.SelectedMediaIndex == 11 && !editor.IsVideo, "Endpoints did not respect the photo-only filter.");
+                await Click(first);
+                ribbon.Width = 460;
+                var preview = editor.Preview;
+                File.Delete(Path.Combine(folder, "03-photo.png"));
+                await Click(nextPage);
+                Check(editor.SelectedMediaIndex == 0 && ReferenceEquals(editor.Preview, preview)
+                    && editor.Status.StartsWith("Could not open", StringComparison.Ordinal),
+                    "A failed page destination replaced the current file or preview.");
+            }
+            finally { window.Close(); }
+        });
+
         await TestAsync("How it works opens with screenshot placeholders and preserves descriptions when screenshots are added", async () =>
         {
             var window = new MainWindow();

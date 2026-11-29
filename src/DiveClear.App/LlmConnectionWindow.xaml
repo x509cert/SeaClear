@@ -30,7 +30,9 @@
         <StackPanel Margin="0,0,0,12">
             <TextBlock Text="LLM connection" FontSize="22" FontWeight="SemiBold"/>
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Foreground="#B8CAD5"
-                       Text="Choose the LLM to use. Each provider keeps its own URI, model, and access key. Save stores both profiles and your selection."/>
+                       Text="Each provider keeps its own URI, model, and access key. Save settings stores all profiles. Make Default saves the displayed provider and model as the default LLM."/>
+            <TextBlock x:Name="DefaultConnectionText" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="#4DDCC3"
+                       AutomationProperties.AutomationId="LlmDefaultConnection"/>
         </StackPanel>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
@@ -42,7 +44,18 @@
                     <TextBox x:Name="UriText" ToolTip="Complete HTTPS request endpoint; changing it sends the access key to that server when you test."
                              AutomationProperties.Name="LLM API URI" AutomationProperties.AutomationId="LlmUri"/>
                     <Label Content="_Model ID" Target="{Binding ElementName=ModelText}"/>
-                    <TextBox x:Name="ModelText" AutomationProperties.Name="LLM model" AutomationProperties.AutomationId="LlmModel"/>
+                    <ComboBox x:Name="ModelText" IsEditable="True" IsTextSearchEnabled="True" TextSearch.TextPath="Key" SelectedValuePath="Key"
+                              ToolTip="Choose a suggested model or type a model ID. Availability and image support depend on the model and your API account."
+                              AutomationProperties.Name="LLM model" AutomationProperties.AutomationId="LlmModel">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,2">
+                                    <TextBlock Text="{Binding Key}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding Value}" FontSize="12"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
                     <Label Content="_Access key" Target="{Binding ElementName=AccessKeyBox}"/>
                     <PasswordBox x:Name="AccessKeyBox" Padding="8,6" Background="#14212A" Foreground="#FFFFFF"
                                  CaretBrush="#FFFFFF" BorderBrush="#3A5566"
@@ -54,11 +67,14 @@
                              AutomationProperties.Name="LLM test message" AutomationProperties.AutomationId="LlmTestMessage"/>
                 </StackPanel>
                 <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="12"
-                           Text="Test sends only this message to the displayed URI and may incur API charges. Test and save each provider to offer it in the Marine Life and Restoration dialogs. Those dialogs can send their full prompt and images when you request it, or use copy/paste without calling an LLM."/>
+                           Text="Test sends only this message to the displayed URI and may incur API charges. Make Default saves the provider and model for Restoration and Marine Life, then closes this dialog without making an API call. Both dialogs send their full prompt and images only when you request it, or use copy/paste without calling an LLM."/>
                 <StackPanel Orientation="Horizontal" Margin="0,12,0,8">
                     <Button x:Name="TestButton" Content="Test connection" Click="Test_Click"
                             AutomationProperties.AutomationId="LlmTest"/>
                     <Button x:Name="CancelTestButton" Content="Cancel test" Click="CancelTest_Click" Margin="8,0,0,0" IsEnabled="False"/>
+                    <Button x:Name="MakeDefaultButton" Content="Make Default" Click="MakeDefault_Click" Margin="8,0,0,0"
+                            ToolTip="Save the displayed provider and model as the default LLM. No API request is made."
+                            AutomationProperties.AutomationId="LlmMakeDefault"/>
                 </StackPanel>
                 <TextBlock x:Name="ConnectionStatus" TextWrapping="Wrap" Foreground="#4DDCC3"
                            AutomationProperties.AutomationId="LlmConnectionStatus"/>

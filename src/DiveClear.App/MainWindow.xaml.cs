@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Microsoft.Win32;
 
@@ -513,8 +514,35 @@ public partial class MainWindow : Window
         HelpWindow.Show();
     }
 
-    private async void Previous_Click(object sender, RoutedEventArgs e) => await Editor.MoveMediaAsync(-1);
-    private async void Next_Click(object sender, RoutedEventArgs e) => await Editor.MoveMediaAsync(1);
+    internal Task MediaNavigationTask { get; private set; } = Task.CompletedTask;
+
+    private Task NavigateMediaAsync(int index) => MediaNavigationTask = Editor.SelectMediaAsync(index);
+
+    private async void Previous_Click(object sender, RoutedEventArgs e) => await NavigateMediaAsync(Editor.SelectedMediaIndex - 1);
+    private async void Next_Click(object sender, RoutedEventArgs e) => await NavigateMediaAsync(Editor.SelectedMediaIndex + 1);
+    private async void FirstMedia_Click(object sender, RoutedEventArgs e) => await NavigateMediaAsync(0);
+    private async void LastMedia_Click(object sender, RoutedEventArgs e) => await NavigateMediaAsync(Editor.MediaItems.Count - 1);
+    private async void PreviousPage_Click(object sender, RoutedEventArgs e) => await NavigateMediaPageAsync(-1);
+    private async void NextPage_Click(object sender, RoutedEventArgs e) => await NavigateMediaPageAsync(1);
+
+    private Task NavigateMediaPageAsync(int direction)
+    {
+        if (Editor.MediaItems.Count == 0)
+            return MediaNavigationTask = Task.CompletedTask;
+        MediaRibbon.UpdateLayout();
+        int pageSize = 1;
+        if (MediaRibbon.Template.FindName("PART_ScrollViewer", MediaRibbon) is ScrollViewer viewer
+            && viewer.Content is ItemsPresenter presenter && VisualTreeHelper.GetChildrenCount(presenter) > 0
+            && VisualTreeHelper.GetChild(presenter, 0) is VirtualizingStackPanel panel
+            && panel.Children.OfType<ListBoxItem>().FirstOrDefault() is { } tile)
+        {
+            double itemWidth = tile.ActualWidth + tile.Margin.Left + tile.Margin.Right;
+            if (itemWidth > 0 && double.IsFinite(viewer.ViewportWidth))
+                pageSize = Math.Max(1, (int)Math.Floor(viewer.ViewportWidth / itemWidth));
+        }
+        int target = Math.Clamp(Editor.SelectedMediaIndex + direction * pageSize, 0, Editor.MediaItems.Count - 1);
+        return NavigateMediaAsync(target);
+    }
 
     private async void MediaRibbon_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -733,20 +761,27 @@ public partial class MainWindow : Window
             Editor.CancelLlmPrompt();
             return Task.CompletedTask;
         }
-        return Editor.CanGatherLlmPrompt ? LlmPromptTask = GatherLlmPromptAsync() : Task.CompletedTask;
+        if (Editor.CanGatherLlmPrompt)
+            ShowRestoration();
+        return Task.CompletedTask;
     }
 
-    private async Task GatherLlmPromptAsync()
+    private void ShowRestoration()
     {
-        var result = await Editor.GatherLlmPromptAsync();
-        if (result is null || isClosing)
+        if (isClosing || Editor.SourcePath is not { } path)
             return;
         if (promptWindow is null)
         {
             promptWindow = new LlmPromptWindow(ConnectionStore, IdentificationService) { Owner = this };
             promptWindow.Closed += (_, _) => promptWindow = null;
         }
-        promptWindow.ShowPrompt(result);
+        promptWindow.ShowRequest(Editor.FileName, Editor.CaptureRestorationPreview(),
+            (details, token) =>
+            {
+                var task = Editor.GatherLlmPromptAsync(details, token, path);
+                LlmPromptTask = task;
+                return task;
+            });
         promptWindow.Show();
         promptWindow.Activate();
     }

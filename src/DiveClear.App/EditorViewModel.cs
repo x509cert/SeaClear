@@ -127,6 +127,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         ? $"{folderPath} | {MediaItems.Count} items"
         : $"{folderPath} | {MediaItems.Count} of {folderItems.Count} items";
     public string MediaPositionLabel => HasFolder ? $"{selectedMediaIndex + 1} / {MediaItems.Count}" : "";
+    public bool CanFirst => CanOpen && MediaItems.Count > 0 && selectedMediaIndex != 0;
     public bool CanPrevious => CanOpen && selectedMediaIndex > 0;
     public bool CanNext => CanOpen && selectedMediaIndex < MediaItems.Count - 1;
     public string Metadata => metadata;
@@ -399,7 +400,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     }
     public bool HasMissingRed => ImageChange.Red.Original <= 1
         && Math.Max(ImageChange.Green.Original, ImageChange.Blue.Original) >= 10;
-    public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); NotifyKeyframeControls(); } }
+    public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); NotifyKeyframeControls(); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
     public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
@@ -688,7 +689,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         Notify(nameof(SelectedMediaIndex)); Notify(nameof(HasFolder)); Notify(nameof(FolderLabel));
         Notify(nameof(WorkingFolder));
-        Notify(nameof(MediaPositionLabel)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext));
+        Notify(nameof(MediaPositionLabel)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext));
         UpdateBursts();
     }
 
@@ -1748,13 +1749,15 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     }
 
     /// <summary>
-    /// Gathers a color-correction prompt for an LLM about the photo, or about the middle frame of the video's retained range, and
-    /// copies it to the clipboard. Returns null when gathering is cancelled or fails; the status explains why.
+    /// Gathers a color-correction prompt for the photo or the middle frame of the video's retained range without copying it.
     /// </summary>
-    internal async Task<LlmPromptResult?> GatherLlmPromptAsync()
+    internal async Task<LlmPromptResult> GatherLlmPromptAsync(string additionalDetails = "", CancellationToken token = default,
+        string? expectedPath = null)
     {
         if (!CanGatherLlmPrompt || original is null || sourcePath is null || disposed)
-            return null;
+            throw new InvalidOperationException("The current media is not ready. Reopen Restoration after it finishes loading.");
+        if (expectedPath is not null && !string.Equals(sourcePath, expectedPath, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The current media changed. Reopen Restoration for the file you want to analyze.");
         PausePlayback();
         var request = new LlmPromptRequest
         {
@@ -1772,7 +1775,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Loaded = loadedCorrection,
             Keyframes = correctionKeyframes.ToArray()
         };
-        using var cancellation = new CancellationTokenSource();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         llmPromptCancellation = cancellation;
         IsBusy = true;
         NotifyLlmPrompt();
@@ -1784,26 +1787,25 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 if (ReferenceEquals(llmPromptCancellation, cancellation) && !cancellation.IsCancellationRequested)
                     Status = text;
             });
-            var prompt = await LlmPromptService.GatherAsync(request, progress, cancellation.Token);
+            var prompt = await LlmPromptService.GatherAsync(request, progress, cancellation.Token, additionalDetails);
             cancellation.Token.ThrowIfCancellationRequested();
             if (disposed)
-                return null;
-            string? error = LlmPromptClipboard.Copy(prompt, LlmPromptParts.All);
-            Status = error is null
-                ? $"AI prompt copied to the clipboard (text, HTML, and images A + B). {prompt.Headline}."
-                : $"AI prompt ready, but the clipboard could not be set: {error}";
-            return new(prompt, error);
+                throw new OperationCanceledException(cancellation.Token);
+            Status = $"AI prompt ready. {prompt.Headline}.";
+            return new(prompt, null);
         }
         // A cancelled FFmpeg read can fault instead of observing the token, so any failure after Esc counts as cancelled.
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
         {
             if (!disposed)
                 Status = "AI prompt cancelled.";
+            throw new OperationCanceledException("AI prompt cancelled.", ex, cancellation.Token);
         }
         catch (Exception ex) when (IsPhotoError(ex))
         {
             if (!disposed)
                 Status = $"Could not gather the AI prompt: {ex.Message}";
+            throw new InvalidOperationException($"Could not build the restoration prompt: {ex.Message}", ex);
         }
         finally
         {
@@ -1811,7 +1813,15 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             IsBusy = false;
             NotifyLlmPrompt();
         }
-        return null;
+    }
+
+    internal BitmapSource? CaptureRestorationPreview()
+    {
+        PausePlayback();
+        EnsureOriginalPreview();
+        var preview = originalBitmap?.CloneCurrentValue();
+        preview?.Freeze();
+        return preview;
     }
 
     public void CancelLlmPrompt() => llmPromptCancellation?.Cancel();

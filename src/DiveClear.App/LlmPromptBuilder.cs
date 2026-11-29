@@ -299,7 +299,7 @@ internal static class LlmPromptBuilder
             "Subtracts a blue-green veil and restretches each channel (step 4). Does not remove backscatter particles.", 0, 50, 0)
     ];
 
-    public static PromptDocument Build(LlmPromptInput input, string? templatePath = null)
+    public static PromptDocument Build(LlmPromptInput input, string? templatePath = null, string additionalDetails = "")
     {
         Validate(input);
         var values = new Dictionary<string, string>
@@ -327,7 +327,9 @@ internal static class LlmPromptBuilder
                 [.. Controls.Select(control => (IReadOnlyList<string>)[control.Label, $"`{control.Key}`", control.Range, control.NoChange, control.Effect])])],
             ["{{images}}"] = [new PromptImage("a", ImageACaption(input)), new PromptImage("b", ImageBCaption)]
         };
-        return LlmPromptTemplate.Load(templatePath ?? LlmPromptTemplate.FilePath, values, sections, input.Video is not null);
+        var document = LlmPromptTemplate.Load(templatePath ?? LlmPromptTemplate.FilePath, values, sections, input.Video is not null);
+        return string.IsNullOrWhiteSpace(additionalDetails) ? document
+            : new PromptDocument([.. document.Blocks, new PromptHeading(2, "Additional restoration details"), new PromptCode(additionalDetails.Trim())]);
 
         IReadOnlyList<PromptBlock> Section(Action<List<PromptBlock>, LlmPromptInput> add)
         {

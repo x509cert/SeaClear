@@ -42,6 +42,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
         switch (provider)
         {
             case LlmProvider.OpenAI:
+            case LlmProvider.xAI:
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 object input = imageData is null ? prompt : new[]
                 {
@@ -125,7 +126,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
             }
             if (provider == LlmProvider.Claude && json.RootElement.TryGetProperty("content", out var content))
                 ReadText(content, "text");
-            else if (provider == LlmProvider.OpenAI && json.RootElement.TryGetProperty("output", out var output)
+            else if (provider is LlmProvider.OpenAI or LlmProvider.xAI && json.RootElement.TryGetProperty("output", out var output)
                 && output.ValueKind == JsonValueKind.Array)
                 foreach (var item in output.EnumerateArray())
                     if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("content", out var blocks))

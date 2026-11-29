@@ -277,7 +277,7 @@ internal static partial class Program
         File.WriteAllText(template, File.ReadAllText(IdentifyPromptBuilder.FilePath) + "\nCustom identification instruction.\n");
         var prompt = IdentifyPromptBuilder.Build(still, "Palau", template);
 
-        await TestAsync("Both Marine Life providers receive the full edited prompt and the actual attached image", async () =>
+        await TestAsync("All Marine Life providers receive the full edited prompt and the actual attached image", async () =>
         {
             foreach (var provider in Enum.GetValues<LlmProvider>())
             {
@@ -286,20 +286,22 @@ internal static partial class Program
                     using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                     var root = body.RootElement;
                     Check(root.GetProperty("model").GetString() == "vision-test", "Identification ignored the configured model.");
-                    JsonElement content = provider == LlmProvider.OpenAI
+                    bool responses = provider != LlmProvider.Claude;
+                    JsonElement content = responses
                         ? root.GetProperty("input")[0].GetProperty("content")
                         : root.GetProperty("messages")[0].GetProperty("content");
                     string text = content.EnumerateArray().Single(block =>
-                        block.GetProperty("type").GetString() == (provider == LlmProvider.OpenAI ? "input_text" : "text"))
+                        block.GetProperty("type").GetString() == (responses ? "input_text" : "text"))
                         .GetProperty("text").GetString()!;
                     var attachment = content.EnumerateArray().Single(block =>
-                        block.GetProperty("type").GetString() == (provider == LlmProvider.OpenAI ? "input_image" : "image"));
+                        block.GetProperty("type").GetString() == (responses ? "input_image" : "image"));
                     string data;
-                    if (provider == LlmProvider.OpenAI)
+                    if (responses)
                     {
                         string url = attachment.GetProperty("image_url").GetString()!;
                         Check(url.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal)
-                            && !root.GetProperty("store").GetBoolean(), "OpenAI did not receive an inline image or disabled storage.");
+                            && !root.GetProperty("store").GetBoolean() && request.Headers.Authorization?.Parameter == "demo-marine-key",
+                            $"{provider} did not receive an inline image, bearer key, or disabled storage.");
                         data = url["data:image/jpeg;base64,".Length..];
                     }
                     else
@@ -315,7 +317,7 @@ internal static partial class Program
                     using var stream = new MemoryStream(Convert.FromBase64String(data));
                     var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
                     Check(frame.PixelWidth == 64 && frame.PixelHeight == 48, "The API attachment was not the captured still.");
-                    return LlmReply(provider == LlmProvider.OpenAI
+                    return LlmReply(responses
                         ? """{"output":[{"content":[{"type":"output_text","text":"Turtle. Position: center. Bounding box (%): [20, 20, 80, 80]."}]}]}"""
                         : """{"content":[{"type":"text","text":"Turtle. Position: center. Bounding box (%): [20, 20, 80, 80]."}]}""");
                 }));
@@ -330,6 +332,7 @@ internal static partial class Program
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "marine configured", "config.json"));
             store.Save(new() { SelectedProvider = LlmProvider.Claude, Claude = new("https://vision.example.test/api", "vision-test", "demo-marine-key") });
             int calls = 0;
+            var responseReady = new TaskCompletionSource();
             const string reply = "## Green sea turtle\n\n**Confidence:** high\n\n**Position:** lower left\n\n*Chelonia mydas*\n\n"
                 + "- Bounding box (%): [5, 40, 35, 90].\n- Keep your distance.\n\n"
                 + "## Spotted ray\n\nPosition: upper right and lower left\nBounding boxes (%):\n"
@@ -343,6 +346,7 @@ internal static partial class Program
                 var content = body.RootElement.GetProperty("messages")[0].GetProperty("content");
                 Check(content[1].GetProperty("text").GetString()!.Contains("- Location: Palau", StringComparison.Ordinal),
                     "The typed location was not sent.");
+                await responseReady.Task.WaitAsync(token);
                 return LlmReply(JsonSerializer.Serialize(new { content = new[] { new { type = "text", text = reply } } }));
             }));
             var copies = new List<IDataObject>();
@@ -364,12 +368,22 @@ internal static partial class Program
                     "Marine Life sent before consent, chose clipboard mode, or captured the wrong image.");
                 dialog.LocationText.Text = "Palau";
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.CopyStatus.Text == "Waiting for Claude (vision-test) to identify Marine Life...",
+                    "The waiting status omitted the provider or model.");
+                await Task.Delay(120);
+                responseReady.SetResult();
                 await dialog.IdentificationTask;
                 string readable = new TextRange(dialog.ResponseView.Document.ContentStart, dialog.ResponseView.Document.ContentEnd).Text;
                 Check(calls == 1 && copies.Count == 0 && readable.Contains("Position: lower left", StringComparison.Ordinal)
                     && dialog.PromptText.Text.Contains("- Location: Palau", StringComparison.Ordinal)
                     && window.Editor.Status.Contains("identification received from Claude", StringComparison.Ordinal),
                     "Configured identification did not display the response, copied instead, or ignored the saved selection.");
+                const string completed = "Marine Life identification received from Claude (vision-test). Positions are approximate; check them against the image. Analysis time: ";
+                Check(dialog.CopyStatus.Text.StartsWith(completed, StringComparison.Ordinal)
+                    && dialog.CopyStatus.Text.EndsWith(" s.", StringComparison.Ordinal)
+                    && double.TryParse(dialog.CopyStatus.Text[completed.Length..^3], NumberStyles.Float, CultureInfo.CurrentCulture, out double seconds)
+                    && seconds >= 0.1 && window.Editor.Status == dialog.CopyStatus.Text,
+                    "The completion status omitted the actual model or elapsed request time, or did not reach the editor status.");
                 Check(dialog.ResponseView.IsVisible && !dialog.ResponseText.IsVisible && !dialog.PromptDetails.IsExpanded
                     && dialog.RawResponseChoice.IsEnabled && !dialog.WaitingProgress.IsIndeterminate && !dialog.WaitingProgress.IsVisible,
                     "Identification did not default to a readable response, hide the prompt, or stop the waiting animation.");
@@ -514,19 +528,22 @@ internal static partial class Program
             finally { dialog.Close(); LlmPromptClipboard.Sink = sink; }
         });
 
-        await TestAsync("Marine Life opens maximized and selects configured models only in LLM mode", async () =>
+        await TestAsync("Marine Life opens maximized and uses only the configured default with clipboard opt-out", async () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "marine provider choices", "config.json"));
             var settings = new LlmConnectionSettings
             {
+                SelectedProvider = LlmProvider.Claude,
                 OpenAI = new("https://openai.example.test/responses", "openai-test", "demo-openai-key"),
-                Claude = new("https://claude.example.test/messages", "claude-test", "demo-claude-key")
+                Claude = new("https://claude.example.test/messages", "claude-test", "demo-claude-key"),
+                XAI = new("https://xai.example.test/responses", "grok-4-fast", "demo-xai-key")
             };
             store.Save(settings);
             var called = new List<LlmProvider>();
             using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
             {
-                var provider = request.Headers.Authorization is null ? LlmProvider.Claude : LlmProvider.OpenAI;
+                var provider = request.RequestUri!.Host == "xai.example.test" ? LlmProvider.xAI
+                    : request.Headers.Authorization is null ? LlmProvider.Claude : LlmProvider.OpenAI;
                 called.Add(provider);
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 Check(request.RequestUri == new Uri(settings.Profile(provider).Uri)
@@ -548,15 +565,14 @@ internal static partial class Program
             {
                 dialog.ShowStill(still);
                 dialog.Show();
-                Check(dialog.WindowState == WindowState.Maximized && dialog.ProviderPanel.IsVisible
-                    && dialog.ProviderChoice.Items.Cast<KeyValuePair<LlmProvider, string>>().Select(choice => choice.Value)
-                        .SequenceEqual(new[] { "OpenAI - openai-test", "Claude - claude-test" }) && called.Count == 0,
-                    "The dialog was not maximized, configured models were hidden without saved tests, or opening made an API request.");
-                dialog.ProviderChoice.SelectedValue = LlmProvider.Claude;
+                Check(dialog.WindowState == WindowState.Maximized && dialog.FindName("ProviderChoice") is null
+                    && dialog.UseLlmChoice.IsChecked == true && called.Count == 0
+                    && dialog.PromptAdvice.Text.Contains("claude-test", StringComparison.Ordinal),
+                    "The dialog was not maximized, retained a model selector, or did not use the saved default without an API request.");
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.IdentificationTask;
                 Check(called.SequenceEqual(new[] { LlmProvider.Claude }) && copies.Count == 0,
-                    "The saved default overrode the provider chosen in this dialog.");
+                    "Marine Life did not use the configured default provider.");
                 dialog.WindowState = WindowState.Normal;
                 dialog.Width = dialog.MinWidth;
                 dialog.Height = dialog.MinHeight;
@@ -568,18 +584,26 @@ internal static partial class Program
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.IdentificationTask;
                 Check(called.Count == 1 && copies.Count == 1 && copies[0].GetDataPresent(DataFormats.Html)
-                    && copies[0].GetDataPresent("PNG") && !dialog.ProviderPanel.IsVisible,
+                    && copies[0].GetDataPresent("PNG"),
                     "Clipboard mode called an LLM or omitted the prompt or image.");
                 dialog.UseLlmChoice.IsChecked = true;
-                dialog.ProviderChoice.SelectedValue = LlmProvider.OpenAI;
+                settings = settings with { SelectedProvider = LlmProvider.OpenAI };
+                store.Save(settings);
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.IdentificationTask;
                 Check(called.SequenceEqual(new[] { LlmProvider.Claude, LlmProvider.OpenAI }),
                     "Switching back to LLM mode did not use the new provider.");
-                store.Save(settings with { Claude = settings.Claude with { AccessKey = "" } });
+                settings = settings with { SelectedProvider = LlmProvider.xAI };
+                store.Save(settings);
+                dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.IdentificationTask;
+                Check(called.SequenceEqual(new[] { LlmProvider.Claude, LlmProvider.OpenAI, LlmProvider.xAI })
+                    && dialog.CopyStatus.Text.Contains("xAI (grok-4-fast)", StringComparison.Ordinal),
+                    "Marine Life did not route to the newly selected xAI default or report its model.");
+                store.Save(settings with { XAI = settings.XAI with { AccessKey = "" } });
                 dialog.ShowStill(still);
-                Check(!dialog.ProviderPanel.IsVisible && dialog.ProviderChoice.Items.Count == 1 && called.Count == 2,
-                    "An unconfigured connection remained in the dropdown, or refresh sent a request.");
+                Check(!dialog.UseLlmChoice.IsEnabled && dialog.ClipboardChoice.IsChecked == true && called.Count == 3,
+                    "An unconfigured default silently substituted another provider, or refresh sent a request.");
             }
             finally { dialog.Close(); LlmPromptClipboard.Sink = sink; }
         });
