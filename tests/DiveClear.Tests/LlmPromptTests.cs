@@ -111,11 +111,13 @@ internal static partial class Program
                     && dialog.CopyTextButton.Visibility == Visibility.Collapsed
                     && dialog.CopyImageButton.Visibility == Visibility.Collapsed
                     && Equals(dialog.RequestButton.Content, "Get Restoration Advice")
+                    && dialog.PromptTitle.Text == $"Restoration advice for restoration-choice.png using {settings.Profile(defaultProvider).Model}"
                     && dialog.FindName("ProviderChoice") is null
                     && dialog.PromptAdvice.Text.Contains(settings.Profile(defaultProvider).Model, StringComparison.Ordinal),
-                    "Opening restoration sent data, retained a model selector, showed copy buttons in LLM mode, or did not default to the saved configured LLM.");
+                    "Opening restoration sent data, retained a model selector, showed copy buttons in LLM mode, omitted the model in the title, or did not default to the saved configured LLM.");
                 dialog.ClipboardChoice.IsChecked = true;
                 Check(Equals(dialog.RequestButton.Content, "Build prompt") && dialog.FindName("BuildOnlyButton") is null
+                    && dialog.PromptTitle.Text == "Restoration advice for restoration-choice.png"
                     && !dialog.PromptDetails.IsExpanded
                     && dialog.CopyAllButton.Visibility == Visibility.Visible
                     && dialog.CopyTextButton.Visibility == Visibility.Visible
@@ -813,7 +815,7 @@ internal static partial class Program
                     && Decode(prompt.CompositePng).PixelWidth == 992, "The combined image had the wrong size.");
 
                 Check(promptWindow.IsVisible && promptWindow.Title == "SeaClear | Restoration | llm-prompt.png"
-                    && promptWindow.PromptTitle.Text == "Restoration for llm-prompt.png" && promptWindow.PromptHeadline.Text == headline
+                    && promptWindow.PromptTitle.Text == "Restoration advice for llm-prompt.png" && promptWindow.PromptHeadline.Text == headline
                     && promptWindow.PromptText.Text == prompt.Markdown.ReplaceLineEndings(Environment.NewLine)
                     && prompt.PreviewComposite is { IsFrozen: true } && ReferenceEquals(promptWindow.CompositePreview.Source, prompt.PreviewComposite)
                     && promptWindow.CopyStatus.Text.StartsWith("Prompt text, formatted prompt, and images A + B copied to the clipboard at", StringComparison.Ordinal),

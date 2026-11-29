@@ -19,6 +19,7 @@ public partial class LlmPromptWindow : Window
     private CancellationTokenSource? requesting;
     private bool loadingConnection;
     private string connectionWarning = "";
+    private string currentFileName = "";
     private Func<string, CancellationToken, Task<LlmPromptResult>>? buildPrompt;
     private int previewGeneration;
 
@@ -46,8 +47,9 @@ public partial class LlmPromptWindow : Window
         buildPrompt = null;
         DetailsText.Text = "";
         Prompt = null;
+        currentFileName = fileName;
         Title = $"SeaClear | Restoration | {fileName}";
-        PromptTitle.Text = $"Restoration for {fileName}";
+        UpdateTitle();
         PromptHeadline.Text = "Add any restoration details, then build the prompt or request advice.";
         CompositePreview.Source = preview;
         CompositePreview.ToolTip = "Current original preview; preparing its RGB parade. Video prompts use the middle of the retained range.";
@@ -94,8 +96,9 @@ public partial class LlmPromptWindow : Window
     private void DisplayPrompt(LlmPrompt prompt)
     {
         Prompt = prompt;
+        currentFileName = Prompt.FileName;
         Title = $"SeaClear | Restoration | {Prompt.FileName}";
-        PromptTitle.Text = $"Restoration for {Prompt.FileName}";
+        UpdateTitle();
         PromptHeadline.Text = Prompt.Headline;
         CompositePreview.Source = Prompt.PreviewComposite ?? Prompt.Composite;
         CompositePreview.ToolTip = "Original preview and RGB parade for this prompt.";
@@ -148,6 +151,7 @@ public partial class LlmPromptWindow : Window
     private void UpdateMode()
     {
         bool use = connection is not null && UseLlmChoice.IsChecked == true;
+        UpdateTitle();
         RequestButton.Content = use ? "Get Restoration Advice" : "Build prompt";
         RequestButton.ToolTip = use ? "Send the complete restoration prompt and image/parade to this model (Enter)"
             : "Build and copy the complete prompt and images with your details, without calling an LLM (Enter)";
@@ -162,6 +166,16 @@ public partial class LlmPromptWindow : Window
                 + $"at {connection.Profile(connection.SelectedProvider).Uri}. Click Get Restoration Advice to send; advice is not applied automatically. Change the provider or model in Configure LLM."
             : "Paste into Claude, ChatGPT, Copilot, or another image-capable AI chat. No API request is made. "
                 + "If the images do not appear, use Copy Prompt (Text only) and Copy Prompt (Image) separately.");
+    }
+
+    private void UpdateTitle()
+    {
+        if (currentFileName.Length == 0)
+            return;
+        bool use = connection is not null && UseLlmChoice.IsChecked == true;
+        PromptTitle.Text = use
+            ? $"Restoration advice for {currentFileName} using {connection!.Profile(connection.SelectedProvider).Model}"
+            : $"Restoration advice for {currentFileName}";
     }
 
     private void SetPending(bool pending)
