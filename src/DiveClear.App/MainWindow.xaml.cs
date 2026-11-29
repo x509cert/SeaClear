@@ -24,6 +24,8 @@ public partial class MainWindow : Window
     private Window? mediaRibbonWindow;
     private bool isClosing;
     private bool backgroundExportsStopped;
+    private bool exportExitConfirmed;
+    private bool exportExitPromptOpen;
     private bool backgroundExportsPromptOpen;
     private BurstWindow? burstWindow;
     private BackgroundExportsWindow? exportQueueWindow;
@@ -59,10 +61,19 @@ public partial class MainWindow : Window
         MediaInfoPanel.MaxWidth = Math.Clamp(available - reserve, 0, 560);
     }
 
+    /// <summary>
+    /// Asks whether to cancel the export in progress and exit. Null, as in automated tests, closes at once without asking.
+    /// </summary>
+    internal Func<bool>? ConfirmCancelExport { get; set; }
+
     public MainWindow(EditorViewModel editor)
     {
         Editor = editor;
         InitializeComponent();
+        if (App.IsInteractive)
+            ConfirmCancelExport = () => MessageBox.Show(this,
+                "An export is still running. Cancel it and exit SeaClear?\n\nThe original stays unchanged and the unfinished export is removed.",
+                "SeaClear", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
         SourceInitialized += MediaRibbonWindow_SourceInitialized;
         MediaTitleStrip.SizeChanged += (_, _) => ReserveMissingRedSpace();
         MediaToolbar.SizeChanged += (_, _) => ReserveMissingRedSpace();
@@ -103,6 +114,27 @@ public partial class MainWindow : Window
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
+        // Exiting during an export would end the process before the export could remove its unfinished file.
+        if (Editor.IsExporting && !exportExitConfirmed && ConfirmCancelExport is { } confirm)
+        {
+            e.Cancel = true;
+            if (exportExitPromptOpen)
+                return;
+            exportExitPromptOpen = true;
+            try
+            {
+                if (!confirm())
+                    return;
+            }
+            finally { exportExitPromptOpen = false; }
+            exportExitConfirmed = true;
+            Editor.CancelExport();
+            // The export clears its busy state only after FFmpeg has stopped and its temporary file is gone.
+            for (int waited = 0; waited < 400 && Editor.IsBusy; waited++)
+                await Task.Delay(25);
+            Close();
+            return;
+        }
         if (!Editor.HasBackgroundExports || backgroundExportsStopped)
         {
             isClosing = true;

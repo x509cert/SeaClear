@@ -189,6 +189,22 @@ internal static partial class Program
             Check(rejected && calls == 1, "An authentication error was accepted or automatically retried.");
         });
 
+        await TestAsync("Image requests get a longer limit than text requests, and unexpected errors are logged locally", async () =>
+        {
+            Check(LlmConnectionService.TextTimeout == TimeSpan.FromSeconds(60) && LlmConnectionService.ImageTimeout >= TimeSpan.FromMinutes(3),
+                "A long image reply would be cut off, or the connection test waits too long.");
+            Check(!DiveClear.App.App.IsInteractive, "The test host was treated as the interactive application.");
+            string log = Path.Combine(TemporaryDirectory, "error log", "errors.log");
+            Check(DiveClear.App.App.LogUnexpectedError(new InvalidOperationException("first failure"), log) == log
+                && DiveClear.App.App.LogUnexpectedError(new IOException("second failure"), log) == log,
+                "An unexpected error could not be logged.");
+            string text = await File.ReadAllTextAsync(log);
+            Check(text.Contains("first failure", StringComparison.Ordinal) && text.Contains("second failure", StringComparison.Ordinal)
+                && text.Contains("SeaClear", StringComparison.Ordinal), "The error log lost an entry or its version line.");
+            Check(DiveClear.App.App.LogUnexpectedError(new IOException("unwritable"), Path.Combine(log, "inside-a-file.log")) is null,
+                "A log that cannot be written was reported as written.");
+        });
+
         await TestAsync("LLM tests reject empty or invalid responses and distinguish timeout from cancellation", async () =>
         {
             var profile = new LlmConnectionProfile("https://api.example.test/messages", "test-model", "demo-key");

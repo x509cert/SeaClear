@@ -13,9 +13,14 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
 {
     internal const string TestPrompt = "Reply with exactly: \"SeaClear connection successful using \" and then add the model name.";
     internal const string ImageTestPrompt = "Reply with \"SeaClear connection successful using \" followed by the model name, then briefly describe the attached image.";
+    /// <summary>A text-only request, such as a connection test, answers within seconds.</summary>
+    internal static readonly TimeSpan TextTimeout = TimeSpan.FromSeconds(60);
+    /// <summary>An image request can ask for a long reply, which slower or reasoning models take minutes to write.</summary>
+    internal static readonly TimeSpan ImageTimeout = TimeSpan.FromMinutes(5);
     private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
-        Timeout = TimeSpan.FromSeconds(60),
+        // Each request sets its own limit, because one limit cannot suit both kinds of request.
+        Timeout = Timeout.InfiniteTimeSpan,
         MaxResponseContentBufferSize = 1024 * 1024
     };
     private static readonly Lazy<byte[]> TestImage = new(CreateTestImage);
@@ -129,10 +134,12 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                 throw new ArgumentOutOfRangeException(nameof(provider));
         }
 
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(image is null ? TextTimeout : ImageTimeout);
         try
         {
-            using var response = await http.SendAsync(request, token);
-            string body = await response.Content.ReadAsStringAsync(token);
+            using var response = await http.SendAsync(request, limit.Token);
+            string body = await response.Content.ReadAsStringAsync(limit.Token);
             if (!response.IsSuccessStatusCode)
             {
                 string message = response.StatusCode switch
@@ -219,7 +226,9 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new TimeoutException("The LLM did not respond within the connection timeout. Check the URI and try again.");
+            throw new TimeoutException(image is null
+                ? "The LLM did not respond within the connection timeout. Check the URI and try again."
+                : "The LLM did not finish its reply within 5 minutes. Try again, or choose a faster model in Configure LLM.");
         }
     }
 

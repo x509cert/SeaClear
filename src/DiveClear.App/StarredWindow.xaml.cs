@@ -155,8 +155,11 @@ public partial class StarredWindow : Window
                 entry.Thumbnail = bitmap;
             }
             catch (OperationCanceledException) { return; }
+            // The same failures the file ribbon tolerates, so one unreadable file never ends the rest of the thumbnails.
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
-                or NotSupportedException or FileFormatException or InvalidOperationException)
+                or NotSupportedException or FormatException or InvalidOperationException or ArgumentException
+                or OverflowException or System.Runtime.InteropServices.COMException or System.Text.Json.JsonException
+                or System.ComponentModel.Win32Exception or System.Security.SecurityException)
             { }
         }
     }
