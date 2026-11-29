@@ -53,7 +53,58 @@ public static class PhotoService
         var frame = OpenFrame(stream);
         var metadata = frame.Metadata as BitmapMetadata;
         var taken = TryReadCaptureTime(metadata);
-        return (Decode(stream, frame, metadata, true, maximumEdge), taken);
+        return (TryDecodeEmbeddedThumbnail(frame, metadata, maximumEdge) ?? Decode(stream, frame, metadata, true, maximumEdge), taken);
+    }
+
+    /// <summary>
+    /// Returns the small preview that cameras embed in a photo's EXIF data, oriented like the photo, or null when the full
+    /// photo must be decoded instead. Reading it is far cheaper than decoding the photo for a ribbon tile. It is used only
+    /// when it shows the whole photo at a size that fills the tile, and the photo needs no color-profile conversion.
+    /// </summary>
+    internal static PhotoFrame? TryDecodeEmbeddedThumbnail(BitmapFrame frame, BitmapMetadata? metadata, int maximumEdge)
+    {
+        try
+        {
+            if (frame.ColorContexts is { Count: > 0 } || frame.Thumbnail is not { } thumbnail)
+                return null;
+            int longEdge = Math.Max(thumbnail.PixelWidth, thumbnail.PixelHeight);
+            if (!IsUsableThumbnail(frame.PixelWidth, frame.PixelHeight, thumbnail.PixelWidth, thumbnail.PixelHeight, maximumEdge))
+                return null;
+            BitmapSource bitmap = thumbnail;
+            if (longEdge > maximumEdge)
+            {
+                double scale = (double)maximumEdge / longEdge;
+                bitmap = new TransformedBitmap(bitmap, new ScaleTransform(scale, scale));
+            }
+            bitmap = Orient(bitmap, ReadOrientation(metadata));
+            var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+            if (Math.Max(converted.PixelWidth, converted.PixelHeight) > maximumEdge)
+                return null;
+            byte[] pixels = GC.AllocateUninitializedArray<byte>(checked(converted.PixelWidth * converted.PixelHeight * 4));
+            converted.CopyPixels(pixels, converted.PixelWidth * 4, 0);
+            return new(pixels, converted.PixelWidth, converted.PixelHeight,
+                frame.DpiX > 0 ? frame.DpiX : 96, frame.DpiY > 0 ? frame.DpiY : 96);
+        }
+        catch (Exception ex) when (ex is NotSupportedException or ArgumentException or FormatException or InvalidOperationException
+            or IOException or OverflowException or System.Runtime.InteropServices.COMException)
+        {
+            // A missing or damaged embedded preview only means the photo itself is decoded.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// An embedded preview is usable when it is at least three quarters of the tile's edge and has the photo's aspect
+    /// ratio. Some cameras pad a 3:2 or 16:9 photo's preview to 4:3 with black bars; those are rejected.
+    /// </summary>
+    internal static bool IsUsableThumbnail(int photoWidth, int photoHeight, int width, int height, int maximumEdge)
+    {
+        if (photoWidth <= 0 || photoHeight <= 0 || width <= 0 || height <= 0 || maximumEdge <= 0)
+            return false;
+        if (Math.Max(width, height) < maximumEdge * 3 / 4)
+            return false;
+        double photo = (double)photoWidth / photoHeight, preview = (double)width / height;
+        return Math.Abs(photo - preview) <= 0.02 * photo;
     }
 
     /// <summary>Decodes the editor preview and reads the header details from the same decoder, so the file is opened once.</summary>

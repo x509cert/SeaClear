@@ -167,6 +167,49 @@ internal static partial class Program
             }
             Check(laterFailure.Calls == 2 && laterFailure.Disposed, "A removed device was reused.");
         });
+        Test("Embedded photo previews are used only when they show the whole photo at tile size", () =>
+        {
+            Check(PhotoService.IsUsableThumbnail(4000, 3000, 160, 120, 160) && PhotoService.IsUsableThumbnail(3000, 4000, 120, 160, 160)
+                && PhotoService.IsUsableThumbnail(4000, 3000, 320, 240, 160),
+                "A camera preview with the photo's aspect ratio was rejected.");
+            Check(!PhotoService.IsUsableThumbnail(6000, 4000, 160, 120, 160) && !PhotoService.IsUsableThumbnail(3840, 2160, 160, 120, 160),
+                "A preview padded with black bars to another aspect ratio was accepted.");
+            Check(!PhotoService.IsUsableThumbnail(4000, 3000, 96, 72, 160) && !PhotoService.IsUsableThumbnail(4000, 3000, 0, 0, 160)
+                && !PhotoService.IsUsableThumbnail(0, 0, 160, 120, 160),
+                "A preview too small for the tile, or without dimensions, was accepted.");
+        });
+        Test("Video thumbnails read FFmpeg's bottom-up 32-bit bitmaps as top-down BGRA and reject other data", () =>
+        {
+            static byte[] Bitmap(int width, int height, bool bottomUp, int bits = 32)
+            {
+                byte[] file = new byte[54 + width * height * 4];
+                file[0] = (byte)'B';
+                file[1] = (byte)'M';
+                BitConverter.TryWriteBytes(file.AsSpan(10), 54);
+                BitConverter.TryWriteBytes(file.AsSpan(14), 40);
+                BitConverter.TryWriteBytes(file.AsSpan(18), width);
+                BitConverter.TryWriteBytes(file.AsSpan(22), bottomUp ? height : -height);
+                BitConverter.TryWriteBytes(file.AsSpan(26), (ushort)1);
+                BitConverter.TryWriteBytes(file.AsSpan(28), (ushort)bits);
+                // Each stored row is filled with its index in the file.
+                for (int row = 0; row < height; row++)
+                    file.AsSpan(54 + row * width * 4, width * 4).Fill((byte)(row + 1));
+                return file;
+            }
+            PhotoFrame? Read(byte[] file, int maximumEdge = 160)
+                => VideoService.ReadBitmapAsync(new MemoryStream(file), maximumEdge, default).GetAwaiter().GetResult();
+            var flipped = Read(Bitmap(3, 4, bottomUp: true))!;
+            Check(flipped.Width == 3 && flipped.Height == 4 && flipped.Pixels.Length == 48
+                && Enumerable.Range(0, 4).All(row => flipped.Pixels.AsSpan(row * 12, 12).IndexOfAnyExcept((byte)(4 - row)) < 0),
+                "A bottom-up bitmap was not flipped to top-down rows.");
+            var kept = Read(Bitmap(3, 4, bottomUp: false))!;
+            Check(Enumerable.Range(0, 4).All(row => kept.Pixels.AsSpan(row * 12, 12).IndexOfAnyExcept((byte)(row + 1)) < 0),
+                "A top-down bitmap was reordered.");
+            Check(Read([]) is null && Read(Bitmap(3, 4, true)[..60]) is null, "A truncated bitmap was not reported as missing.");
+            Throws<InvalidDataException>(() => Read(Bitmap(3, 4, true, bits: 24)));
+            Throws<InvalidDataException>(() => Read(Bitmap(200, 4, true)));
+            Throws<InvalidDataException>(() => Read(new byte[54]));
+        });
         Test("Export correction validates buffers, cancellation, disposal, and accepted GPU reuse", () =>
         {
             byte[] source = [31, 127, 243, 19], destination = new byte[4];

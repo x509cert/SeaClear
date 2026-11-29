@@ -87,6 +87,9 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private TimeSpan exportPhaseStarted;
     private double exportFraction;
     private CancellationTokenSource? thumbnailCancellation;
+    // Thumbnail reads in progress, by path, and the one file no thumbnail read may open because it is about to move.
+    private readonly Dictionary<string, Task> thumbnailReads = new(StringComparer.OrdinalIgnoreCase);
+    private string? thumbnailBlockedPath;
     private string metadata = "";
     private string? folderPath;
     private readonly List<MediaItem> folderItems = [];
@@ -626,6 +629,9 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             int current = Math.Max(SelectedMediaIndex, 0);
             for (int i = 0; i < remaining.Count; i++)
             {
+                // A file being moved or recycled stays queued; it is read later if the action fails and it remains.
+                if (string.Equals(remaining[i].Path, thumbnailBlockedPath, StringComparison.OrdinalIgnoreCase))
+                    continue;
                 int distance = order.TryGetValue(remaining[i], out int index) ? index - current : int.MaxValue / 2;
                 // Equal distances prefer the item ahead, which is where review moves next.
                 long score = distance >= 0 ? 2L * distance : -2L * distance + 1;
@@ -643,9 +649,13 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         {
             while (!disposed && !cancellation.IsCancellationRequested && TakeNearest() is { } item)
             {
+                // A review action removed this item while the loader kept running.
+                if (!MediaItems.Contains(item))
+                    continue;
+                Task? read = null;
                 try
                 {
-                    var (bitmap, taken) = await Task.Run(async () =>
+                    var decoding = Task.Run(async () =>
                     {
                         if (!item.IsVideo)
                         {
@@ -663,6 +673,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                             videoSlots.Release();
                         }
                     }, cancellation.Token);
+                    // A canceled loader may still be reading the same file, so a hold waits for both reads.
+                    thumbnailReads[item.Path] = read = thumbnailReads.TryGetValue(item.Path, out var earlier) && !earlier.IsCompleted
+                        ? Task.WhenAll(earlier, decoding) : decoding;
+                    var (bitmap, taken) = await decoding;
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     if (disposed || cancellation.IsCancellationRequested)
                         return;
@@ -676,6 +690,11 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                     }
                 }
                 catch (Exception ex) when (IsPhotoError(ex)) { }
+                finally
+                {
+                    if (read is not null && thumbnailReads.TryGetValue(item.Path, out var current) && ReferenceEquals(current, read))
+                        thumbnailReads.Remove(item.Path);
+                }
             }
         }
 
@@ -690,13 +709,49 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         finally
         {
+            bool finished = !cancellation.IsCancellationRequested;
             if (ReferenceEquals(thumbnailCancellation, cancellation))
                 thumbnailCancellation = null;
             cancellation.Dispose();
+            // Only a file that was held back can be left over. If its hold has ended and it is still listed, load it now.
+            if (finished && remaining.Count > 0 && thumbnailBlockedPath is null)
+                EnsureThumbnailsLoading();
         }
     }
 
     private const int MaximumConcurrentVideoThumbnails = 2;
+
+    /// <summary>
+    /// Keeps thumbnail loading away from a file that is about to be moved or recycled: no new read opens it, and a read
+    /// already in progress finishes first. The other thumbnails keep loading. Pair with <see cref="ReleaseThumbnail"/>.
+    /// </summary>
+    private async Task HoldThumbnailAsync(string path)
+    {
+        thumbnailBlockedPath = path;
+        if (!thumbnailReads.TryGetValue(path, out var read))
+            return;
+        try
+        {
+            await read;
+        }
+        catch (Exception) { }
+    }
+
+    private void ReleaseThumbnail(string path)
+    {
+        if (string.Equals(thumbnailBlockedPath, path, StringComparison.OrdinalIgnoreCase))
+            thumbnailBlockedPath = null;
+    }
+
+    // Starts loading missing thumbnails unless a loader is already working through them.
+    private void EnsureThumbnailsLoading()
+    {
+        if (disposed || thumbnailCancellation is { IsCancellationRequested: false })
+            return;
+        var missing = MediaItems.Where(item => item.Thumbnail is null).ToArray();
+        if (missing.Length > 0)
+            ThumbnailsLoaded = LoadThumbnailsAsync(missing);
+    }
 
     private void NotifyFolder()
     {
@@ -1054,7 +1109,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         PausePlayback();
         CancelPreview();
         CancelSeek();
-        thumbnailCancellation?.Cancel();
         IsExporting = action == ReviewAction.KeepCorrected && existingExport is null;
         if (existingExport is null)
         {
@@ -1071,7 +1125,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         try
         {
             await playbackTask;
-            await ThumbnailsLoaded;
+            // Only this file's thumbnail read could hold it open; the rest of the ribbon keeps loading.
+            await HoldThumbnailAsync(source);
             cancellation.Token.ThrowIfCancellationRequested();
             var editedThumbnail = FileActivityLog.Snapshot(EditedPreview, rotation);
             EnsureOriginalPreview();
@@ -1145,13 +1200,18 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
         finally
         {
+            ReleaseThumbnail(source);
             StopExportTracking();
             exportCancellation = null;
             IsExporting = false;
             IsBusy = false;
         }
         if (!completed || disposed)
+        {
+            // The item stayed in the ribbon, where its thumbnail may still be missing.
+            EnsureThumbnailsLoading();
             return;
+        }
         string result = action switch
         {
             ReviewAction.Delete => "Original moved to the Recycle Bin.",
@@ -1163,7 +1223,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             await SelectMediaAsync(Math.Clamp(index, 0, MediaItems.Count - 1));
             if (selectedMediaIndex < 0)
                 result += $" {Status}";
-            ThumbnailsLoaded = LoadThumbnailsAsync(MediaItems.Where(item => item.Thumbnail is null).ToArray());
+            EnsureThumbnailsLoading();
         }
         Status = result;
     }
@@ -1233,7 +1293,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         string? recycledItem;
         try
         {
-            await ThumbnailsLoaded;
+            await HoldThumbnailAsync(path);
             await CancelPreloadAsync(path);
             recycledItem = await recycleFile(path);
         }
@@ -1242,7 +1302,11 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Status = $"Could not move {entry.FileName} to the Recycle Bin: {ex.Message}";
             return false;
         }
-        finally { IsBusy = false; }
+        finally
+        {
+            ReleaseThumbnail(path);
+            IsBusy = false;
+        }
         ActivityLog.Record(FileActivityKind.Recycled, path, thumbnail: entry.Thumbnail, recycledItem: recycledItem);
         StarStore.Forget(path);
         if (folderItems.RemoveAll(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase)) > 0)

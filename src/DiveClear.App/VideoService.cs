@@ -191,10 +191,11 @@ public static partial class VideoService
 
     internal static async Task<PhotoFrame> ReadThumbnailAsync(string path, CancellationToken token = default, int maximumEdge = 160)
     {
-        var video = await ProbeCoreAsync(path, token, background: true).ConfigureAwait(false);
-        var first = await ReadThumbnailAsync(video, 0, token, maximumEdge).ConfigureAwait(false);
+        // One FFmpeg process sizes and decodes the opening frame. Only a clip that opens on black is probed to look further in.
+        var first = await ReadOpeningThumbnailAsync(path, maximumEdge, token).ConfigureAwait(false);
         if (!IsNearlyBlack(first))
             return first;
+        var video = await ProbeCoreAsync(path, token, background: true).ConfigureAwait(false);
         // Exports fade in from black by default (1 s, at most 10 s), so look past the fade for the opening scene.
         foreach (double seconds in new[] { 1.5, 3, 6, 10.5, video.DurationSeconds / 2 })
         {
@@ -205,6 +206,76 @@ public static partial class VideoService
                 return frame;
         }
         return first;
+    }
+
+    /// <summary>
+    /// Reads the first frame scaled to fit <paramref name="maximumEdge"/> without first probing the file for its size:
+    /// FFmpeg fits the frame itself and writes a bitmap whose header carries the resulting dimensions.
+    /// </summary>
+    private static async Task<PhotoFrame> ReadOpeningThumbnailAsync(string path, int maximumEdge, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumEdge);
+        string edge = maximumEdge.ToString(CultureInfo.InvariantCulture);
+        using var pipe = new ExportPipe(PipeDirection.In);
+        using var process = Start("ffmpeg",
+        [
+            "-v", "error", "-nostdin", "-y", "-threads", "1", "-filter_threads", "1",
+            "-ss", "0", "-i", Path.GetFullPath(path), "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn",
+            // Square the pixels, then fit inside the edge without enlarging.
+            "-vf", $"scale=iw*sar:ih,scale=w='min(iw,{edge})':h='min(ih,{edge})':force_original_aspect_ratio=decrease,setsar=1",
+            "-threads", "1", "-pix_fmt", "bgra", "-c:v", "bmp", "-f", "image2pipe", pipe.Url
+        ], background: true);
+        using var cancellation = token.Register(() => Stop(process));
+        var errors = ReadToEndOffPoolAsync(process.StandardError);
+        try
+        {
+            PhotoFrame? frame = null;
+            if (await pipe.TryConnectAsync(process, token).ConfigureAwait(false))
+                frame = await ReadBitmapAsync(pipe.Stream, maximumEdge, token).ConfigureAwait(false);
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            CheckExit(process, await errors.ConfigureAwait(false), token);
+            return frame ?? throw new InvalidDataException("No video frame could be decoded for the thumbnail.");
+        }
+        finally { await StopAsync(process).ConfigureAwait(false); }
+    }
+
+    /// <summary>
+    /// Reads one uncompressed 32-bit BMP, as FFmpeg's bmp encoder writes BGRA frames, into top-down BGRA pixels. Returns
+    /// null when the stream ends before a complete bitmap.
+    /// </summary>
+    internal static async Task<PhotoFrame?> ReadBitmapAsync(Stream stream, int maximumEdge, CancellationToken token)
+    {
+        const int headerSize = 54;
+        byte[] header = new byte[headerSize];
+        if (await stream.ReadAtLeastAsync(header, headerSize, throwOnEndOfStream: false, token).ConfigureAwait(false) < headerSize)
+            return null;
+        int offset = BitConverter.ToInt32(header, 10), width = BitConverter.ToInt32(header, 18), height = BitConverter.ToInt32(header, 22);
+        int bitsPerPixel = BitConverter.ToUInt16(header, 28), compression = BitConverter.ToInt32(header, 30);
+        // A positive height stores the bottom row first.
+        bool bottomUp = height > 0;
+        height = Math.Abs(height);
+        if (header[0] != (byte)'B' || header[1] != (byte)'M' || bitsPerPixel != 32 || compression is not (0 or 3)
+            || offset < headerSize || offset > 1024 || width <= 0 || height <= 0 || width > maximumEdge || height > maximumEdge)
+            throw new InvalidDataException("The video thumbnail was not returned as a 32-bit bitmap of the requested size.");
+        byte[] skipped = new byte[offset - headerSize];
+        if (await stream.ReadAtLeastAsync(skipped, skipped.Length, throwOnEndOfStream: false, token).ConfigureAwait(false) < skipped.Length)
+            return null;
+        int stride = width * 4;
+        byte[] pixels = GC.AllocateUninitializedArray<byte>(stride * height);
+        if (await stream.ReadAtLeastAsync(pixels, pixels.Length, throwOnEndOfStream: false, token).ConfigureAwait(false) < pixels.Length)
+            return null;
+        if (bottomUp)
+        {
+            byte[] row = new byte[stride];
+            for (int top = 0, bottom = height - 1; top < bottom; top++, bottom--)
+            {
+                pixels.AsSpan(top * stride, stride).CopyTo(row);
+                pixels.AsSpan(bottom * stride, stride).CopyTo(pixels.AsSpan(top * stride, stride));
+                row.CopyTo(pixels.AsSpan(bottom * stride, stride));
+            }
+        }
+        return new(pixels, width, height, 96, 96);
     }
 
     internal static bool IsNearlyBlack(PhotoFrame frame)
