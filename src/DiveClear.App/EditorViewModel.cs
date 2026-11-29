@@ -37,6 +37,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private bool mainPreviewCovered;
     private bool? fullscreenOriginal;
     private bool originalBitmapStale;
+    private long originalVersion;
     private CancellationTokenSource? previewCancellation;
     private bool previewPending;
     private VideoInfo? video;
@@ -187,6 +188,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public int RotationDegrees => rotationDegrees;
     public BitmapSource? Preview => ShowOriginal ? originalBitmap : correctedBitmap ?? originalBitmap;
     public BitmapSource? OriginalPreview => originalBitmap;
+    /// <summary>Advances whenever the original preview's pixels change, so scopes can skip an original they already analyzed.</summary>
+    public long OriginalVersion => originalVersion;
     public BitmapSource? EditedPreview => correctedBitmap ?? originalBitmap;
     internal VideoInfo? SourceVideo => video;
     public long PreviewVersion => previewVersion;
@@ -271,8 +274,15 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         if (disposed || !originalBitmapStale || original is null)
             return;
         originalBitmapStale = false;
-        originalBitmap = original.UpdateBitmap(originalBitmap);
+        UploadOriginal(original);
         NotifyFrames(updateHistogram: false);
+    }
+
+    // The only way pixels reach the original bitmap, so OriginalVersion never misses a change.
+    private void UploadOriginal(PhotoFrame frame)
+    {
+        originalBitmap = frame.UpdateBitmap(originalBitmap);
+        originalVersion++;
     }
     public ComparisonMode Comparison
     {
@@ -756,7 +766,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             original = loaded.Frame;
             sourcePixelWidth = loaded.SourceWidth;
             sourcePixelHeight = loaded.SourceHeight;
-            originalBitmap = loaded.Frame.UpdateBitmap(originalBitmap);
+            UploadOriginal(loaded.Frame);
             originalBitmapStale = false;
             originalHistogram = loaded.Histogram;
             correctedBitmap = loaded.Corrected.UpdateBitmap(correctedBitmap);
@@ -1271,6 +1281,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         original = null;
         ImageChange = RgbImageChange.Empty;
         originalBitmap = correctedBitmap = null;
+        originalVersion++;
         originalBitmapStale = false;
         originalHistogram = correctedHistogram = null;
         video = null;
@@ -1443,7 +1454,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 long originalUploadStarted = Stopwatch.GetTimestamp();
                 originalBitmapStale = !OriginalPreviewShown;
                 if (!originalBitmapStale)
-                    originalBitmap = frame.UpdateBitmap(originalBitmap);
+                    UploadOriginal(frame);
                 long editedUploadStarted = Stopwatch.GetTimestamp();
                 correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
                 long presentedAt = Stopwatch.GetTimestamp();
@@ -2235,7 +2246,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 }
                 CancelPreview();
                 original = result.Source;
-                originalBitmap = result.Source.UpdateBitmap(originalBitmap);
+                UploadOriginal(result.Source);
                 originalBitmapStale = false;
                 correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
                 originalHistogram = result.OriginalHistogram;
@@ -2340,7 +2351,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private void NotifyFrames(bool updateHistogram = true)
     {
         previewVersion++;
-        Notify(nameof(Preview)); Notify(nameof(OriginalPreview)); Notify(nameof(EditedPreview)); Notify(nameof(PreviewVersion));
+        Notify(nameof(Preview)); Notify(nameof(OriginalPreview)); Notify(nameof(EditedPreview)); Notify(nameof(OriginalVersion));
+        Notify(nameof(PreviewVersion));
         if (updateHistogram)
         {
             Notify(nameof(Histogram));

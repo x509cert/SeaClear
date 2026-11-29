@@ -22,6 +22,9 @@ public sealed class RgbParadeControl : FrameworkElement
         nameof(ProtectHighlights), typeof(bool), typeof(RgbParadeControl), new PropertyMetadata(false, RequestChanged));
     public static readonly DependencyProperty GhostSourceProperty = DependencyProperty.Register(
         nameof(GhostSource), typeof(BitmapSource), typeof(RgbParadeControl), new PropertyMetadata(null, GhostChanged));
+    public static readonly DependencyProperty GhostVersionProperty = DependencyProperty.Register(
+        nameof(GhostVersion), typeof(long), typeof(RgbParadeControl),
+        new PropertyMetadata(-1L, (sender, _) => ((RgbParadeControl)sender).Request()));
 
     private static readonly Brush LabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(158, 178, 190)));
     private static readonly Pen GridPen = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(65, 158, 178, 190)), 0.5));
@@ -61,6 +64,10 @@ public sealed class RgbParadeControl : FrameworkElement
     private short[]? displayedGhostEnvelope;
     private short[]? traceEnvelope;
     private short[]? cachedGhostEnvelope;
+    // The ghost frame, version, and rotation that displayedGhostEnvelope was measured from.
+    private BitmapSource? envelopeGhost;
+    private long envelopeGhostVersion;
+    private int envelopeGhostRotation;
     private double cachedGhostWidth, cachedGhostHeight;
     private StreamGeometry[]? cachedGhostGeometries;
     private double cachedClipWidth, cachedClipHeight;
@@ -127,6 +134,16 @@ public sealed class RgbParadeControl : FrameworkElement
         set => SetValue(GhostSourceProperty, value);
     }
 
+    /// <summary>
+    /// Advances whenever <see cref="GhostSource"/>'s pixels change. While it and the rotation stay the same, the ghost is
+    /// not copied or analyzed again. Negative, the default, means unknown: the ghost is then analyzed on every update.
+    /// </summary>
+    public long GhostVersion
+    {
+        get => (long)GetValue(GhostVersionProperty);
+        set => SetValue(GhostVersionProperty, value);
+    }
+
     /// <summary>The outlined level range of a ghost column, or null without a ghost or samples there.</summary>
     internal (int Low, int High)? GhostRange(int channel, int column)
     {
@@ -171,6 +188,7 @@ public sealed class RgbParadeControl : FrameworkElement
         if (args.NewValue is null)
         {
             control.displayedGhostEnvelope = null;
+            control.envelopeGhost = null;
             control.cachedGhostEnvelope = null;
             control.cachedGhostGeometries = null;
             control.RenderedGhostSource = null;
@@ -187,6 +205,7 @@ public sealed class RgbParadeControl : FrameworkElement
         trace = null;
         Parade = null;
         displayedGhostEnvelope = null;
+        envelopeGhost = null;
         cachedGhostEnvelope = null;
         cachedGhostGeometries = null;
         RenderedGhostSource = null;
@@ -231,8 +250,12 @@ public sealed class RgbParadeControl : FrameworkElement
                 // Snapshot on the UI thread; the worker never touches a live WriteableBitmap.
                 input.CopyPixels(pixels, width * 4, 0);
                 BitmapSource? ghost = GhostSource is { } candidate && !ReferenceEquals(candidate, source) ? candidate : null;
+                long ghostVersion = GhostVersion;
+                // Slider edits change the trace but not the original behind the ghost, so its envelope is kept.
+                bool reuseGhost = ghost is not null && ghostVersion >= 0 && displayedGhostEnvelope is not null
+                    && ReferenceEquals(ghost, envelopeGhost) && ghostVersion == envelopeGhostVersion && rotation == envelopeGhostRotation;
                 int ghostWidth = 0, ghostHeight = 0;
-                if (ghost is not null)
+                if (ghost is not null && !reuseGhost)
                 {
                     BitmapSource ghostInput = ghost.Format == PixelFormats.Bgra32
                         ? ghost : new FormatConvertedBitmap(ghost, PixelFormats.Bgra32, null, 0);
@@ -244,19 +267,21 @@ public sealed class RgbParadeControl : FrameworkElement
                     ghostInput.CopyPixels(ghostPixels, ghostWidth * 4, 0);
                     ghostBins ??= new int[3 * RgbParade.Columns * 256];
                     ghostEnvelope ??= new short[3 * RgbParade.Columns * 2];
-                    traceEnvelope ??= new short[3 * RgbParade.Columns * 2];
                 }
+                if (ghost is not null)
+                    traceEnvelope ??= new short[3 * RgbParade.Columns * 2];
                 int[] bins = calculationBins;
                 byte[] ghostBuffer = ghostPixels;
                 int[]? ghostCounts = ghostBins;
-                short[]? envelope = ghost is null ? null : ghostEnvelope;
+                short[]? envelope = ghost is null ? null : reuseGhost ? displayedGhostEnvelope : ghostEnvelope;
                 short[]? traced = traceEnvelope;
                 var (result, ghostDiffers) = await Task.Run(() =>
                 {
                     var parade = Calculate(pixels, width, height, bins, raster, rotation);
                     if (envelope is null)
                         return (parade, false);
-                    CalculateEnvelope(RgbParade.CalculateInto(ghostBuffer, ghostWidth, ghostHeight, ghostCounts!, rotation), envelope);
+                    if (!reuseGhost)
+                        CalculateEnvelope(RgbParade.CalculateInto(ghostBuffer, ghostWidth, ghostHeight, ghostCounts!, rotation), envelope);
                     CalculateEnvelope(parade, traced!);
                     return (parade, !envelope.AsSpan().SequenceEqual(traced));
                 });
@@ -264,12 +289,21 @@ public sealed class RgbParadeControl : FrameworkElement
                     continue;
                 Parade = result;
                 (displayedBins, calculationBins) = (calculationBins, displayedBins);
-                if (envelope is not null)
-                    (displayedGhostEnvelope, ghostEnvelope) = (envelope, displayedGhostEnvelope);
-                else
+                if (envelope is null)
                     displayedGhostEnvelope = null;
-                cachedGhostEnvelope = null;
-                cachedGhostGeometries = null;
+                else if (!reuseGhost)
+                {
+                    (displayedGhostEnvelope, ghostEnvelope) = (envelope, displayedGhostEnvelope);
+                    envelopeGhost = ghost;
+                    envelopeGhostVersion = ghostVersion;
+                    envelopeGhostRotation = rotation;
+                }
+                // A reused envelope is the same array with the same contents, so its outline geometry stays valid.
+                if (!reuseGhost)
+                {
+                    cachedGhostEnvelope = null;
+                    cachedGhostGeometries = null;
+                }
                 RenderedGhostSource = ghost;
                 GhostDrawn = ghostDiffers;
                 const int rasterWidth = RgbParade.Columns * 3;

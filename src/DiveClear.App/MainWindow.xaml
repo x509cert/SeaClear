@@ -861,6 +861,7 @@
                                 </Style>
                             </StackPanel.Style>
                             <local:RgbParadeControl x:Name="ParadeChart" Source="{Binding Preview}" FrameVersion="{Binding PreviewVersion}" RotationDegrees="{Binding RotationDegrees}"
+                                GhostVersion="{Binding OriginalVersion}"
                                 Height="180" AutomationProperties.Name="RGB parade" AutomationProperties.AutomationId="RgbParade"
                                 ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. A white ! warns of persistent clipping or overexposure compressed by Protect highlights; it stays visible until the condition clears, then fades over 0.5 seconds. Brighter traces mean more pixels. In side-by-side comparison, Original outline draws a pastel outline of where the original's levels fall in each channel. Fully transparent pixels are excluded.">
                                 <local:RgbParadeControl.Style>
