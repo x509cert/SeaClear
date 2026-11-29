@@ -194,6 +194,29 @@ internal static partial class Program
                 && checking.VerificationIssue?.Contains("GPU pixels") == true,
                 "A mismatch in a newly reached shader path did not fall back permanently with a verification issue.");
         });
+        Test("Export correction keeps channel-table frames on the CPU and starts the GPU only for frames that need it", () =>
+        {
+            const int width = 33;
+            byte[] source = new byte[width * 4], destination = new byte[source.Length];
+            new Random(707).NextBytes(source);
+            var tables = CorrectionSettings.Neutral with { RedGain = 1.7, GreenGain = 1.1, BlueLuminosity = 0.02, ProtectHighlights = true };
+            var mixed = tables with { Saturation = 0.2 };
+            int started = 0;
+            var gpu = new ExportGpuStub((input, output, frameSettings) => ColorProcessor.ProcessInto(input, output, width, 1, frameSettings));
+            using var processor = new ExportFrameProcessor(width, 1, tables, true, (_, _, _) =>
+            {
+                started++;
+                return gpu;
+            });
+            foreach (var frameSettings in new[] { tables, tables with { Exposure = 0.5 }, mixed, tables })
+            {
+                processor.ProcessInto(source, destination, frameSettings, default);
+                Check(destination.SequenceEqual(ColorProcessor.Process(source, width, 1, frameSettings))
+                    && started == (gpu.Calls > 0 ? 1 : 0),
+                    "A channel-table frame started the GPU, or a frame was corrected with other settings.");
+            }
+            Check(gpu.Calls == 1 && !gpu.Disposed, "Channel-table frames reached the GPU, or a mixed frame did not.");
+        });
         Test("Lossy export transparency detection matches a scalar alpha scan at every length and pixel position", () =>
         {
             static bool ScalarHasTransparency(ReadOnlySpan<byte> pixels)

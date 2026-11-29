@@ -18,6 +18,12 @@ public static class ColorProcessor
     private static readonly double HighlightLimit = Linear[250];
     // Smaller frames finish faster on the calling thread than with parallel scheduling.
     private const int ParallelThresholdBytes = 16384;
+    // Table lookups are memory-bound, so they need far larger rows of work than the arithmetic path to gain from threads.
+    private const int TableParallelThresholdBytes = 1 << 20;
+    // The full pipeline differs from a channel table only by rounding, below 1e-13 at the limits of exposure, contrast,
+    // and gain. A table entry this far from every 8-bit rounding threshold therefore encodes identically. Round gains
+    // such as 110% put dark levels exactly on a threshold, so such entries do occur.
+    private const double TableMargin = 1e-10;
 
     public static byte[] Process(byte[] source, int width, int height, CorrectionSettings settings,
         CancellationToken cancellationToken = default)
@@ -376,12 +382,64 @@ public static class ColorProcessor
             return;
         }
         var transform = new Transform(settings);
+        Span<byte> tables = stackalloc byte[ChannelTables.Length];
+        if (transform.TryCreateChannelTables(tables))
+        {
+            ProcessTables(source, destination, width, height, transform, tables, cancellationToken);
+            return;
+        }
         if (source.Length < ParallelThresholdBytes)
         {
             transform.ProcessRow(source, destination, cancellationToken);
             return;
         }
         ProcessRows(source, destination, width, height, transform, cancellationToken);
+    }
+
+    /// <summary>
+    /// True when each output channel depends only on its own input byte, so correction is three table lookups per pixel with
+    /// the same bytes as the full pipeline. Neutral settings, which copy the frame, return false.
+    /// </summary>
+    internal static bool UsesChannelTables(CorrectionSettings settings)
+    {
+        settings.Validate();
+        Span<byte> tables = stackalloc byte[ChannelTables.Length];
+        return !IsNeutral(settings) && new Transform(settings).TryCreateChannelTables(tables);
+    }
+
+    // Blue, green, then red output tables in BGRA byte order, each followed by flags for its inexact entries.
+    private static class ChannelTables
+    {
+        internal const int Length = 6 * 256;
+        internal const int Flags = 3 * 256;
+        // Marks whether any entry is flagged, so exact tables skip the per-pixel flag test.
+        internal static bool AnyFlagged(ReadOnlySpan<byte> tables) => tables[Flags..].ContainsAnyExcept((byte)0);
+    }
+
+    private static void ProcessTables(byte[] source, byte[] destination, int width, int height, Transform transform,
+        ReadOnlySpan<byte> tables, CancellationToken cancellationToken)
+    {
+        bool flagged = ChannelTables.AnyFlagged(tables);
+        if (source.Length < TableParallelThresholdBytes || Environment.ProcessorCount == 1)
+        {
+            int stride = width * 4;
+            for (int y = 0; y < height; y++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                transform.ApplyTables(source.AsSpan(y * stride, stride), destination.AsSpan(y * stride, stride), tables, flagged);
+            }
+            return;
+        }
+        // Spans cannot be captured, so workers read a copy of the tables.
+        byte[] shared = tables.ToArray();
+        int rowsPerBlock = Math.Max(1, 262144 / (width * 4));
+        int blocks = (height + rowsPerBlock - 1) / rowsPerBlock;
+        Parallel.For(0, blocks, new ParallelOptions { CancellationToken = cancellationToken }, block =>
+        {
+            int first = block * rowsPerBlock, last = Math.Min(height, first + rowsPerBlock);
+            int offset = first * width * 4, length = (last - first) * width * 4;
+            transform.ApplyTables(source.AsSpan(offset, length), destination.AsSpan(offset, length), shared, flagged);
+        });
     }
 
     private static void ProcessRows(byte[] source, byte[] destination, int width, int height, Transform transform,
@@ -629,6 +687,77 @@ public static class ColorProcessor
 
         private static Vector128<double> LumaVector(Vector128<double> r, Vector128<double> g, Vector128<double> b)
             => Vector128.Create(0.2126) * r + Vector128.Create(0.7152) * g + Vector128.Create(0.0722) * b;
+
+        /// <summary>
+        /// Fills <see cref="ChannelTables"/> when no stage mixes channels: without red reconstruction, dive gains, dehaze,
+        /// or a saturation change, luma normalization and saturation only return each channel to itself, within rounding.
+        /// An entry too close to an 8-bit rounding threshold for that rounding to be ignored is flagged, and pixels that
+        /// use it run the full pipeline. Returns false when a stage mixes channels.
+        /// </summary>
+        internal bool TryCreateChannelTables(Span<byte> tables)
+        {
+            if (redReconstruction > 0 || redGain != 1 || greenGain != 1 || blueGain != 1 || haze != 0 || saturation != 1)
+                return false;
+            Fill(tables, 0, blueChannel, blueLuminosity);
+            Fill(tables, 256, greenChannel, greenLuminosity);
+            Fill(tables, 512, redChannel, redLuminosity);
+            return true;
+        }
+
+        private void Fill(Span<byte> tables, int channel, double gain, double luminosity)
+        {
+            ReadOnlySpan<double> linear = Linear;
+            for (int level = 0; level < 256; level++)
+            {
+                double value = Finish(Grade(linear[level], exposure, contrast) * gain + luminosity);
+                bool exact = SrgbEncoding.TryEncodeAwayFromThresholds(value, TableMargin, out tables[channel + level]);
+                tables[ChannelTables.Flags + channel + level] = exact ? (byte)0 : (byte)1;
+            }
+        }
+
+        internal void ApplyTables(ReadOnlySpan<byte> source, Span<byte> destination, ReadOnlySpan<byte> tables, bool flagged)
+        {
+            ReadOnlySpan<byte> blue = tables[..256], green = tables.Slice(256, 256), red = tables.Slice(512, 256);
+            if (flagged)
+            {
+                ReadOnlySpan<byte> blueFlags = tables.Slice(ChannelTables.Flags, 256),
+                    greenFlags = tables.Slice(ChannelTables.Flags + 256, 256), redFlags = tables.Slice(ChannelTables.Flags + 512, 256);
+                ReadOnlySpan<double> linear = Linear;
+                for (int i = 0; i < source.Length; i += 4)
+                {
+                    byte b = source[i], g = source[i + 1], r = source[i + 2];
+                    if ((blueFlags[b] | greenFlags[g] | redFlags[r]) != 0)
+                    {
+                        ProcessPixel(source[i..], destination[i..], linear);
+                        continue;
+                    }
+                    destination[i] = blue[b];
+                    destination[i + 1] = green[g];
+                    destination[i + 2] = red[r];
+                    destination[i + 3] = source[i + 3];
+                }
+                return;
+            }
+            if (BitConverter.IsLittleEndian)
+            {
+                ReadOnlySpan<uint> input = MemoryMarshal.Cast<byte, uint>(source);
+                Span<uint> output = MemoryMarshal.Cast<byte, uint>(destination);
+                for (int i = 0; i < input.Length; i++)
+                {
+                    uint pixel = input[i];
+                    output[i] = (pixel & 0xFF000000u) | ((uint)red[(int)((pixel >> 16) & 255)] << 16)
+                        | ((uint)green[(int)((pixel >> 8) & 255)] << 8) | blue[(int)(pixel & 255)];
+                }
+                return;
+            }
+            for (int i = 0; i < source.Length; i += 4)
+            {
+                destination[i] = blue[source[i]];
+                destination[i + 1] = green[source[i + 1]];
+                destination[i + 2] = red[source[i + 2]];
+                destination[i + 3] = source[i + 3];
+            }
+        }
     }
 
     private static double Luma(double r, double g, double b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;

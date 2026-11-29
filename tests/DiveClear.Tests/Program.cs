@@ -1226,6 +1226,54 @@ internal static partial class Program
                     }
                 }
         });
+        Test("Channel-table correction matches scalar pixels, including gains that land on rounding thresholds", () =>
+        {
+            var random = new Random(4713);
+            // Every red level beside every green level, so each table entry meets many companion channels.
+            byte[] source = new byte[256 * 256 * 4];
+            for (int red = 0; red < 256; red++)
+                for (int green = 0; green < 256; green++)
+                {
+                    int i = (red * 256 + green) * 4;
+                    source[i] = (byte)random.Next(256);
+                    source[i + 1] = (byte)green;
+                    source[i + 2] = (byte)red;
+                    source[i + 3] = (byte)random.Next(256);
+                }
+            var neutral = CorrectionSettings.Neutral;
+            var corrections = new List<CorrectionSettings>
+            {
+                // 110% and 90% place level 5 exactly between two encoded bytes, where only the full pipeline is exact.
+                neutral with { RedGain = 1.8, GreenGain = 1.1, BlueGain = 0.9, ProtectHighlights = true },
+                neutral with { RedGain = 1.5, GreenGain = 1.25, BlueGain = 0.5 },
+                neutral with { Exposure = 3, Contrast = 1, RedGain = 2, GreenLuminosity = -1, BlueLuminosity = 1 },
+                neutral with { Exposure = -3, Contrast = -1, ProtectHighlights = true }
+            };
+            for (int i = 0; i < 40; i++)
+                corrections.Add(neutral with
+                {
+                    RedGain = random.NextDouble() * 2,
+                    GreenGain = random.NextDouble() * 2,
+                    BlueGain = random.NextDouble() * 2,
+                    RedLuminosity = random.NextDouble() * 0.4 - 0.2,
+                    GreenLuminosity = random.NextDouble() * 0.4 - 0.2,
+                    BlueLuminosity = random.NextDouble() * 0.4 - 0.2,
+                    Exposure = i % 2 == 0 ? 0 : random.NextDouble() * 6 - 3,
+                    Contrast = i % 3 == 0 ? 0 : random.NextDouble() * 2 - 1,
+                    ProtectHighlights = i % 4 < 2
+                });
+            foreach (var correction in corrections)
+            {
+                Check(ColorProcessor.UsesChannelTables(correction), $"Channel-only settings did not use tables: {correction}.");
+                Check(ColorProcessor.Process(source, 256, 256, correction).SequenceEqual(ScalarColorProcessor.Process(source, 256, 256, correction)),
+                    $"Channel-table pixels differ from scalar: {correction}.");
+            }
+            Check(!ColorProcessor.UsesChannelTables(neutral) && !ColorProcessor.UsesChannelTables(neutral with { Saturation = 0.1 })
+                && !ColorProcessor.UsesChannelTables(neutral with { Warmth = 0.1 }) && !ColorProcessor.UsesChannelTables(neutral with { Tint = 0.1 })
+                && !ColorProcessor.UsesChannelTables(neutral with { Dehaze = 0.1 }) && !ColorProcessor.UsesChannelTables(neutral with { Strength = 0.5 })
+                && !ColorProcessor.UsesChannelTables(neutral with { RedReconstruction = 0.5 }),
+                "Neutral settings or a stage that mixes channels used channel tables.");
+        });
         Test("Fast sRGB encoding preserves exact rounding at byte transitions and lookup boundaries", () =>
         {
             void Compare(double value) => Check(SrgbEncoding.Encode(value) == ScalarColorProcessor.Encode(value),

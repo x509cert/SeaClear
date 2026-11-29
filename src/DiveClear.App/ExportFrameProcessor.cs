@@ -33,9 +33,14 @@ internal sealed class ExportFrameProcessor : IDisposable
         if (width <= 0 || height <= 0 || (long)width * height * 4 > int.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(width));
         gpuAvailable = useDirectX && (factory is not null || (long)width * height >= 1_000_000);
-        if (!ColorProcessor.IsNeutral(settings))
+        if (UsesGpu(settings))
             StartGpu(settings);
     }
+
+    // Neutral frames are exact copies on the CPU; the GPU transform is not an identity at neutral settings.
+    // Channel-table frames are three lookups per pixel there, which is faster than a round trip to the GPU.
+    private static bool UsesGpu(CorrectionSettings settings)
+        => !ColorProcessor.IsNeutral(settings) && !ColorProcessor.UsesChannelTables(settings);
 
     // Keyframed exports start the device at their first non-neutral frame; a failed start is not retried.
     private void StartGpu(CorrectionSettings initial)
@@ -61,8 +66,7 @@ internal sealed class ExportFrameProcessor : IDisposable
         ArgumentNullException.ThrowIfNull(destination);
         if (destination.Length != source.Length || ReferenceEquals(source, destination))
             throw new ArgumentException("Use a separate destination buffer with the same length as the source.", nameof(destination));
-        // Neutral frames are exact copies on the CPU; the GPU transform is not an identity at neutral settings.
-        if (!ColorProcessor.IsNeutral(frameSettings))
+        if (UsesGpu(frameSettings))
         {
             StartGpu(frameSettings);
             if (gpu is not null)

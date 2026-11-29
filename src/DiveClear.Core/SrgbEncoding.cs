@@ -19,6 +19,19 @@ internal static class SrgbEncoding
         return value >= 1 ? (byte)255 : value <= 0 ? (byte)0 : EncodeScalar(value);
     }
 
+    /// <summary>
+    /// Encodes <paramref name="value"/> and reports whether every value within <paramref name="margin"/> of it encodes to the
+    /// same byte, so a result computed with slightly different rounding cannot differ.
+    /// </summary>
+    internal static bool TryEncodeAwayFromThresholds(double value, double margin, out byte result)
+    {
+        result = Encode(value);
+        // Thresholds[i] is the smallest value that encodes above i.
+        return !double.IsNaN(value)
+            && (result == 0 || value - Thresholds[result - 1] > margin)
+            && (result == 255 || Thresholds[result] - value > margin);
+    }
+
     private static double[] CreateThresholds()
     {
         var thresholds = new double[255];
