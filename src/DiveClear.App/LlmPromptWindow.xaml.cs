@@ -5,8 +5,6 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
-using DiveClear.Core;
 
 namespace DiveClear.App;
 
@@ -53,8 +51,6 @@ public partial class LlmPromptWindow : Window
         PromptHeadline.Text = "Add any restoration details, then build the prompt or request advice.";
         CompositePreview.Source = preview;
         CompositePreview.ToolTip = "Current original preview; preparing its RGB parade. Video prompts use the middle of the retained range.";
-        RestorationOutlookLabel.Text = "Restoration outlook";
-        RestorationOutlookText.Text = "";
         PromptText.Text = "";
         ClearResponse();
         buildPrompt = builder;
@@ -102,22 +98,6 @@ public partial class LlmPromptWindow : Window
         PromptHeadline.Text = Prompt.Headline;
         CompositePreview.Source = Prompt.PreviewComposite ?? Prompt.Composite;
         CompositePreview.ToolTip = "Original preview and RGB parade for this prompt.";
-        string potential = Prompt.Outlook.Verdict switch
-        {
-            RestorationVerdict.Good => "Good",
-            RestorationVerdict.Fair => "Fair",
-            RestorationVerdict.Poor => "Poor",
-            _ => "Very poor"
-        };
-        RestorationOutlookLabel.Text = $"Restoration Outlook - {potential} ({Prompt.Outlook.Likelihood}%)";
-        RestorationOutlookLabel.Foreground = (Brush)FindResource(Prompt.Outlook.Likelihood switch
-        {
-            >= 75 => "GoodOutlookBrush",
-            <= 33 => "LowOutlookBrush",
-            _ => "MiddleOutlookBrush"
-        });
-        RestorationOutlookText.Text = Prompt.RestorationSummary.ReplaceLineEndings(Environment.NewLine);
-        RestorationOutlookText.ScrollToHome();
         PromptText.Text = Prompt.Markdown.ReplaceLineEndings(Environment.NewLine);
         PromptText.ScrollToHome();
         SetCopyEnabled(true);
@@ -134,7 +114,7 @@ public partial class LlmPromptWindow : Window
             if (saved.ConfiguredProviders().Contains(saved.SelectedProvider))
                 connection = saved;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
             or CryptographicException or FormatException or ArgumentException)
         {
             connectionWarning = "Saved LLM settings could not be loaded. ";
@@ -242,8 +222,8 @@ public partial class LlmPromptWindow : Window
             if (ReferenceEquals(requesting, cancellation))
                 CopyStatus.Text = "Restoration request canceled.";
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidOperationException
-            or ArgumentException or TimeoutException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException
+            or InvalidOperationException or ArgumentException or TimeoutException)
         {
             if (ReferenceEquals(requesting, cancellation))
                 CopyStatus.Text = ex is HttpRequestException ? "Could not reach the API. Check the URI, network, and TLS certificate."

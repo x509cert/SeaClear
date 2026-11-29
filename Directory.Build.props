@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <SeaClearVersion>01.0000.0001</SeaClearVersion>
+    <Version>$(SeaClearVersion)</Version>
+    <InformationalVersion>$(SeaClearVersion)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <BuildTimestampUtc>$([System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))</BuildTimestampUtc>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="SeaClearVersion" Value="$(SeaClearVersion)" />
+    <AssemblyMetadata Include="BuildTimestampUtc" Value="$(BuildTimestampUtc)" />
+  </ItemGroup>
+</Project>

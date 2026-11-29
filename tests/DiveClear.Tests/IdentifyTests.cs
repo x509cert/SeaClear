@@ -481,6 +481,8 @@ internal static partial class Program
                     return await stale.Task;
                 if (call == 2)
                     return LlmReply("""{"error":{"message":"Rejected demo-marine-key"}}""", HttpStatusCode.Unauthorized);
+                if (call == 3)
+                    return LlmReply("""{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}""");
                 await Task.Delay(Timeout.Infinite, token);
                 return LlmReply("{}");
             }));
@@ -514,13 +516,20 @@ internal static partial class Program
                     && !dialog.CopyStatus.Text.Contains("demo-marine-key", StringComparison.Ordinal) && copies.Count == 0
                     && !dialog.WaitingProgress.IsIndeterminate && !dialog.WaitingProgress.IsVisible,
                     "A failed identification omitted the bold bright-red ERROR prefix, leaked a key, or silently copied instead.");
+                dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.IdentificationTask;
+                Check(dialog.CopyStatus.Text.Contains("no text response", StringComparison.Ordinal)
+                    && dialog.CopyStatus.Text.Contains("max_output_tokens", StringComparison.Ordinal)
+                    && dialog.CopyStatusErrorPrefix.Text == ""
+                    && !dialog.WaitingProgress.IsIndeterminate && dialog.BuildButton.IsEnabled,
+                    "An empty/incomplete LLM response escaped Marine Life's error handling.");
                 dialog.ClipboardChoice.IsChecked = true;
                 Check(dialog.CopyStatusErrorPrefix.Text == ""
                     && dialog.IdentifyTitle.Text == "Identify Marine Life in new still.mp4",
                     "Switching to clipboard mode retained the ERROR prefix or LLM model in the title.");
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.IdentificationTask;
-                Check(calls == 2 && copies.Count == 1 && copies[0].GetDataPresent(DataFormats.Bitmap),
+                Check(calls == 3 && copies.Count == 1 && copies[0].GetDataPresent(DataFormats.Bitmap),
                     "Clipboard opt-out still transmitted, or omitted the image.");
                 dialog.ShowStill(still);
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -532,7 +541,7 @@ internal static partial class Program
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 dialog.Close();
                 await dialog.IdentificationTask;
-                Check(calls == 4 && !dialog.WaitingProgress.IsIndeterminate,
+                Check(calls == 5 && !dialog.WaitingProgress.IsIndeterminate,
                     "Closing did not complete the pending request and stop its animation.");
 
                 var newStore = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "marine newly configured", "config.json"));
@@ -543,7 +552,7 @@ internal static partial class Program
                     clipboard.Show();
                     newStore.Save(store.Load());
                     clipboard.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    Check(calls == 4, "Saving a connection changed an already-open clipboard action into an unexpected upload.");
+                    Check(calls == 5, "Saving a connection changed an already-open clipboard action into an unexpected upload.");
                     await clipboard.IdentificationTask;
                     Check(clipboard.UseLlmChoice.IsChecked == false && clipboard.UseLlmChoice.IsEnabled && copies.Count == 2,
                         "An already-open clipboard dialog did not retain its mode when a connection became available.");

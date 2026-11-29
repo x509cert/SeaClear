@@ -80,7 +80,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                         }
                     }
                 };
-                request.Content = JsonContent.Create(new { model = profile.Model.Trim(), input, max_output_tokens = image is null ? 2048 : 4096, store = false });
+                request.Content = JsonContent.Create(new { model = profile.Model.Trim(), input, max_output_tokens = image is null ? 2048 : 16384, store = false });
                 break;
             case LlmProvider.Claude:
                 request.Headers.Add("x-api-key", key);
@@ -88,7 +88,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                 request.Content = JsonContent.Create(new
                 {
                     model = profile.Model.Trim(),
-                    max_tokens = image is null ? 1024 : 4096,
+                    max_tokens = image is null ? 1024 : 8192,
                     messages = new[]
                     {
                         new
@@ -121,7 +121,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                 {
                     model = profile.Model.Trim(),
                     input = geminiInput,
-                    generation_config = new { max_output_tokens = image is null ? 2048 : 4096 },
+                    generation_config = new { max_output_tokens = image is null ? 2048 : 16384 },
                     store = false
                 });
                 break;
@@ -199,7 +199,22 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
             }
             string result = string.Join(Environment.NewLine, texts).Trim();
             if (result.Length == 0)
-                throw new InvalidDataException("The API returned no text response. Check the model ID or try a simpler test message.");
+            {
+                string? detail = null;
+                if (json.RootElement.TryGetProperty("incomplete_details", out var incomplete)
+                    && incomplete.ValueKind == JsonValueKind.Object
+                    && incomplete.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String
+                    && reason.GetString() is { Length: > 0 } incompleteReason)
+                    detail = $" ({incompleteReason})";
+                else if (json.RootElement.TryGetProperty("status", out var status)
+                    && status.ValueKind == JsonValueKind.String && status.GetString() is { Length: > 0 } state
+                    && !string.Equals(state, "completed", StringComparison.OrdinalIgnoreCase))
+                    detail = $" (status: {state})";
+                else if (json.RootElement.TryGetProperty("stop_reason", out var stopReason)
+                    && stopReason.ValueKind == JsonValueKind.String && stopReason.GetString() is { Length: > 0 } stop)
+                    detail = $" (stop_reason: {stop})";
+                throw new InvalidDataException($"The API returned no text response{detail}. Check the model ID or try again.");
+            }
             return Redact(result, key);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)

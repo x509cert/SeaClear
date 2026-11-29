@@ -273,6 +273,11 @@ internal static partial class Program
                                 && logo.Source is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 }
                                 && logo.IsVisible && logo.ActualWidth > 0 && logo.ActualHeight > 0,
                                 "The About dialog did not open with its owner and a rendered SeaClear logo.");
+                            Check(System.Text.RegularExpressions.Regex.IsMatch(dialog.VersionText.Text, @"^Version \d{2}\.\d{4}\.\d{4}$")
+                                && dialog.VersionText.Text == $"Version {AboutWindow.AppVersion}"
+                                && System.Text.RegularExpressions.Regex.IsMatch(dialog.BuildTimeText.Text,
+                                    @"^Built \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(\d{2}:\d{2}:\d{2} UTC\)$"),
+                                $"About version or build timestamp was missing or malformed: '{dialog.VersionText.Text}' / '{dialog.BuildTimeText.Text}'.");
                             Check(FindVisuals<TextBlock>(dialog).All(text =>
                                 text.TranslatePoint(new Point(0, text.ActualHeight), dialog).Y <= dialog.ActualHeight),
                                 "The About explanation is clipped.");

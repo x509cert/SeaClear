@@ -20,6 +20,10 @@
             <StackPanel VerticalAlignment="Center">
                 <TextBlock FontSize="28" FontWeight="SemiBold"><Run Text="Sea"/><Run Text="Clear" Foreground="#4DDCC3"/></TextBlock>
                 <TextBlock Text="Color correction for a whole dive" Foreground="#9EB2BE" Margin="0,6,0,0"/>
+                <TextBlock x:Name="VersionText" Foreground="#E8F0F4" FontSize="13" FontWeight="SemiBold" Margin="0,8,0,0"
+                           AutomationProperties.AutomationId="AboutVersion"/>
+                <TextBlock x:Name="BuildTimeText" Foreground="#9EB2BE" FontSize="12" Margin="0,2,0,0"
+                           AutomationProperties.AutomationId="AboutBuildTime"/>
             </StackPanel>
         </StackPanel>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

@@ -89,6 +89,8 @@ internal static partial class Program
                     return await completion.Task;
                 if (calls.Count == 3)
                     return LlmReply("""{"error":{"message":"Rejected demo-openai-key"}}""", HttpStatusCode.Unauthorized);
+                if (calls.Count == 4)
+                    return LlmReply("""{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"reasoning","summary":[]}]}""");
                 await Task.Delay(Timeout.Infinite, token);
                 return LlmReply("{}");
             }));
@@ -168,9 +170,9 @@ internal static partial class Program
                 dialog.ClipboardChoice.IsChecked = true;
                 dialog.UseLlmChoice.IsChecked = true;
                 dialog.UpdateLayout();
-                Check(dialog.PromptText.IsVisible && dialog.RestorationOutlookText.IsVisible,
-                    $"The full prompt and outlook could not be opened in LLM mode: expanded {dialog.PromptDetails.IsExpanded}, "
-                    + $"prompt visible {dialog.PromptText.IsVisible}, outlook visible {dialog.RestorationOutlookText.IsVisible}.");
+                Check(dialog.PromptText.IsVisible && dialog.FindName("RestorationOutlookText") is null,
+                    $"The full prompt could not be opened in LLM mode or retained SeaClear's guessed outlook box: expanded {dialog.PromptDetails.IsExpanded}, "
+                    + $"prompt visible {dialog.PromptText.IsVisible}.");
                 dialog.PromptDetails.IsExpanded = false;
                 dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(dialog.WaitingProgress.IsIndeterminate && !dialog.UseLlmChoice.IsEnabled && !dialog.ClipboardChoice.IsEnabled,
@@ -211,6 +213,12 @@ internal static partial class Program
                     && !dialog.CopyStatus.Text.Contains("demo-openai-key", StringComparison.Ordinal),
                     "Restoration errors hid failure or revealed a key.");
                 dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.RequestTask;
+                Check(dialog.CopyStatus.Text.Contains("no text response", StringComparison.Ordinal)
+                    && dialog.CopyStatus.Text.Contains("max_output_tokens", StringComparison.Ordinal)
+                    && !dialog.WaitingProgress.IsIndeterminate && dialog.UseLlmChoice.IsEnabled,
+                    "An empty/incomplete LLM response escaped Restoration's error handling or hid the reason.");
+                dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 dialog.CancelRequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.RequestTask;
                 Check(dialog.CopyStatus.Text == "Restoration request canceled." && !dialog.WaitingProgress.IsIndeterminate
@@ -218,7 +226,7 @@ internal static partial class Program
                 dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 dialog.Close();
                 await dialog.RequestTask;
-                Check(!dialog.WaitingProgress.IsIndeterminate && calls.Count == 5, "Close did not cancel the request.");
+                Check(!dialog.WaitingProgress.IsIndeterminate && calls.Count == 6, "Close did not cancel the request.");
             }
             finally { window.Close(); LlmPromptClipboard.Sink = sink; }
         });
@@ -242,7 +250,7 @@ internal static partial class Program
                 Loaded = CorrectionSettings.Neutral
             };
             var document = LlmPromptBuilder.Build(input);
-            var prompt = new LlmPrompt(input.FileName, LlmPromptBuilder.Headline(input), input.Frames[0].Outlook, LlmPromptBuilder.RestorationSummary(input),
+            var prompt = new LlmPrompt(input.FileName, LlmPromptBuilder.Headline(input),
                 document.ToMarkdown(), document.ToHtml(new Dictionary<string, PromptImageData>()),
                 BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4), []);
             var dialog = new LlmPromptWindow(store, new LlmConnectionService());
@@ -535,12 +543,13 @@ internal static partial class Program
             var document = LlmPromptBuilder.Build(input);
             string markdown = document.ToMarkdown();
             var headings = markdown.Split('\n').Where(line => line.StartsWith("#", StringComparison.Ordinal)).ToArray();
-            Check(headings.SequenceEqual(["# SeaClear color-correction request: `épave|'x'.jpg`", "## Restoration outlook (read this first)",
+            Check(headings.SequenceEqual(["# SeaClear color-correction request: `épave|'x'.jpg`",
                 "## Attached images", "## Your role", "## Inputs", "## Current SeaClear state", "## What SeaClear can do", "## Response format"]),
                 "Headings were wrong: " + string.Join(" / ", headings));
-            Check(markdown.IndexOf("## ", StringComparison.Ordinal) == markdown.IndexOf("## Restoration outlook", StringComparison.Ordinal)
-                && markdown.Contains("**Likelihood that post-processing can produce a good, natural-looking result: 95% (good).**", StringComparison.Ordinal),
-                "The outlook did not come first.");
+            Check(!markdown.Contains("Restoration outlook", StringComparison.Ordinal)
+                && !markdown.Contains("outlook=", StringComparison.Ordinal)
+                && !markdown.Contains("heuristic", StringComparison.Ordinal),
+                "The prompt still included SeaClear's guessed restoration outlook.");
             CheckContains(markdown, "photo prompt",
                 "depth_m: unknown\nsubject_distance_m: unknown\nlighting: MIXED (EXIF says the flash fired; check whether it lit the subject)\ncamera_white_balance: auto (EXIF)\nmedia_type: IMAGE",
                 "SeaClear's media summary: `4000 x 3000 | GoPro HERO10`",
@@ -548,20 +557,14 @@ internal static partial class Program
                 "Flash fired (EXIF).", "Software (EXIF): HERO10 FW 1.0.",
                 "**Image A** is the original, uncorrected photo: 8-bit sRGB, 1600 x 1200 pixels, downscaled from the 4000 x 3000 source.",
                 "frame 1/1 (image A): timestamp_s=0 measured_at=256x4 pixels=1024",
-                "seaclear_reading: red_channel=usable cast=cyan outlook=95% (good)",
+                "seaclear_reading: red_channel=usable cast=cyan",
                 "At image A: `{", "\"warmth\": 20,", "Light path at image A: `15 * (1 - 0) + 2 = 17` m.", "Display unit: feet.",
                 "Set Depth to 49.2 ft (15 m)", "For this photo, return exactly one keyframe with `timestamp_s` 0.");
             Check(!markdown.Contains("Taken", StringComparison.Ordinal) && !markdown.Contains("data:", StringComparison.Ordinal)
                 && !markdown.Contains("Correction keyframes", StringComparison.Ordinal) && !markdown.Contains("Weakest", StringComparison.Ordinal),
                 "The photo prompt included the capture date, image data, or video-only text.");
-            Check(LlmPromptBuilder.Headline(input) == "Restoration likelihood 95% (good) | red usable, cyan cast"
+            Check(LlmPromptBuilder.Headline(input) == "Measured channels: red usable, cyan cast"
                 && LlmPromptBuilder.ImageACaption(input) == "Image A: original photo, 1600 x 1200", "The photo headline or caption was wrong.");
-            string restoration = LlmPromptBuilder.RestorationSummary(input);
-            CheckContains(restoration, "photo restoration summary",
-                "Likelihood that post-processing can produce a good, natural-looking result: 95% (good).",
-                "SeaClear's findings for image A:\n\n- All three channels hold usable signal without significant clipping, crushed shadows, or noise");
-            Check(!restoration.Contains("**", StringComparison.Ordinal) && !restoration.Contains("heuristic", StringComparison.Ordinal),
-                "The restoration summary included Markdown emphasis or the full prompt's explanation.");
             var images = new Dictionary<string, PromptImageData>
             {
                 ["a"] = new("image/jpeg", [1, 2, 3], 1600, 1200),
@@ -642,9 +645,9 @@ internal static partial class Program
                 Keyframes = keyframes
             };
             string markdown = LlmPromptBuilder.Build(input).ToMarkdown();
+            Check(!markdown.Contains("outlook=", StringComparison.Ordinal) && !markdown.Contains("Weakest sampled frame", StringComparison.Ordinal),
+                "The video prompt included SeaClear's guessed restoration outlook.");
             CheckContains(markdown, "video prompt",
-                "result: 60% (fair) for image A, the frame at 00:00:15.000, and 40% to 95% across the 3 sampled frames.**",
-                "Weakest sampled frame, 3 of 3 at 00:00:29.000: 40% (poor):",
                 "depth_m: 12 at image A (10 to 20 across SeaClear keyframes, set by the user)\nsubject_distance_m: unknown\nlighting: unknown",
                 "media_type: VIDEO",
                 "Video stream: hevc (Main 10), yuv420p10le, 10 bits per channel, 60 Mbit/s, color range tv, color space bt709, primaries bt709, transfer bt709, container mov,mp4,m4a,3gp,3g2,mj2.",
@@ -658,12 +661,9 @@ internal static partial class Program
                 "For this video, return one keyframe per frame in `<channel_stats>` (3)", "Set Depth to 15 m");
             int listed = markdown.Split('\n').Count(line => Regex.IsMatch(line, @"^- `\d+ s`: `\{"));
             Check(listed == LlmPromptBuilder.MaximumListedKeyframes, $"{listed} keyframes were listed.");
-            Check(LlmPromptBuilder.Headline(input) == "Restoration likelihood 60% (fair) for image A; 40-95% across 3 sampled frames | red absent, cyan cast"
+            Check(LlmPromptBuilder.Headline(input) == "Measured channels for image A: red absent, cyan cast"
                 && LlmPromptBuilder.ImageACaption(input) == "Image A: original frame at 00:00:15.000, 1600 x 900",
                 "Video headline was " + LlmPromptBuilder.Headline(input));
-            CheckContains(LlmPromptBuilder.RestorationSummary(input), "video restoration summary",
-                "result: 60% (fair) for image A, the frame at 00:00:15.000, and 40% to 95% across the 3 sampled frames.",
-                "SeaClear's findings for image A:", "Weakest sampled frame, 3 of 3 at 00:00:29.000: 40% (poor):");
 
             var single = LlmPromptBuilder.Build(new LlmPromptInput
             {
@@ -779,12 +779,12 @@ internal static partial class Program
                 CheckParadeTraces(ReadPixels(openingParade), 960, 360, [65, 140, 170]);
                 promptWindow.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await promptWindow.RequestTask;
-                const string headline = "Restoration likelihood 30% (very poor) | red absent, blue cast";
+                const string headline = "Measured channels: red absent, blue cast";
                 Check(editor.Status == $"AI prompt ready. {headline}." && !editor.IsBusy
                     && !editor.IsGatheringLlmPrompt && copies.Count == 1, "Gathering did not copy once and report the headline: " + editor.Status);
                 var prompt = promptWindow.Prompt!;
-                Check(prompt.Headline == headline && prompt.Outlook.Likelihood == 30 && prompt.FileName == "llm-prompt.png",
-                    "The gathered prompt had the wrong outlook: " + prompt.Headline);
+                Check(prompt.Headline == headline && prompt.FileName == "llm-prompt.png",
+                    "The gathered prompt had the wrong headline: " + prompt.Headline);
                 CheckContains(prompt.Markdown, "gathered photo prompt", "media_type: IMAGE",
                     "frame 1/1 (image A): timestamp_s=0 measured_at=64x48 pixels=3072", "camera_white_balance: unknown",
                     "Source: 8 bits per channel.", "Display unit: feet", "64 x 48 pixels, full resolution.");
@@ -823,47 +823,16 @@ internal static partial class Program
                 Check(!promptWindow.PromptDetails.IsExpanded, "Building a clipboard prompt expanded the details automatically.");
                 promptWindow.PromptDetails.IsExpanded = true;
                 promptWindow.UpdateLayout();
-                Check(promptWindow.RestorationOutlookLabel.Text == "Restoration Outlook - Very poor (30%)"
-                    && promptWindow.RestorationOutlookText.IsVisible && promptWindow.RestorationOutlookText.IsReadOnly
-                    && promptWindow.RestorationOutlookText.Text == prompt.RestorationSummary.ReplaceLineEndings(Environment.NewLine)
-                    && promptWindow.RestorationOutlookText.Text.Contains("30% (very poor)", StringComparison.Ordinal)
-                    && promptWindow.PromptTextLabel.Text == "Restoration prompt"
-                    && promptWindow.RestorationOutlookText.TranslatePoint(new Point(), promptWindow).X
+                Check(Equals(promptWindow.PromptDetails.Header, "View prompt")
+                    && promptWindow.FindName("RestorationOutlookLabel") is null
+                    && promptWindow.FindName("RestorationOutlookText") is null
+                    && promptWindow.PromptText.IsVisible && promptWindow.PromptText.IsReadOnly
+                    && promptWindow.PromptText.TranslatePoint(new Point(), promptWindow).X
                         > promptWindow.CompositePreview.TranslatePoint(new Point(), promptWindow).X
-                    && promptWindow.CompositePreview.TranslatePoint(new Point(), promptWindow).Y
-                        <= promptWindow.RestorationOutlookLabel.TranslatePoint(new Point(), promptWindow).Y + 10
-                    && promptWindow.RestorationOutlookText.TranslatePoint(new Point(0, promptWindow.RestorationOutlookText.ActualHeight), promptWindow).Y
-                        < promptWindow.PromptTextLabel.TranslatePoint(new Point(), promptWindow).Y
-                    && promptWindow.PromptTextLabel.TranslatePoint(new Point(0, promptWindow.PromptTextLabel.ActualHeight), promptWindow).Y
-                        <= promptWindow.PromptText.TranslatePoint(new Point(), promptWindow).Y
                     && promptWindow.PromptAdvice.IsVisible && promptWindow.PromptAdvice.Text.StartsWith("Paste into Claude", StringComparison.Ordinal)
                     && promptWindow.PromptAdvice.TranslatePoint(new Point(0, promptWindow.PromptAdvice.ActualHeight), promptWindow).Y
                         <= promptWindow.PromptDetails.TranslatePoint(new Point(), promptWindow).Y,
-                    "The outlook and labeled full prompt were not arranged separately on the right.");
-                foreach (var (verdict, likelihood, expected, color) in new[]
-                {
-                    (RestorationVerdict.Good, 95, "Good (95%)", "#55DD98"),
-                    (RestorationVerdict.Fair, 60, "Fair (60%)", "#F6C761"),
-                    (RestorationVerdict.Poor, 40, "Poor (40%)", "#F6C761"),
-                    (RestorationVerdict.VeryPoor, 20, "Very poor (20%)", "#FF6A75"),
-                    (RestorationVerdict.Good, 100, "Good (100%)", "#55DD98"),
-                    (RestorationVerdict.Good, 75, "Good (75%)", "#55DD98"),
-                    (RestorationVerdict.Good, 74, "Good (74%)", "#F6C761"),
-                    (RestorationVerdict.VeryPoor, 34, "Very poor (34%)", "#F6C761"),
-                    (RestorationVerdict.VeryPoor, 33, "Very poor (33%)", "#FF6A75"),
-                    (RestorationVerdict.VeryPoor, 0, "Very poor (0%)", "#FF6A75")
-                })
-                {
-                    promptWindow.ShowPrompt(new(prompt with { Outlook = prompt.Outlook with { Verdict = verdict, Likelihood = likelihood } }, null));
-                    Check(promptWindow.RestorationOutlookLabel.Text == $"Restoration Outlook - {expected}",
-                        "The restoration heading did not refresh for the new potential: " + promptWindow.RestorationOutlookLabel.Text);
-                    promptWindow.UpdateLayout();
-                    Color expectedColor = (Color)ColorConverter.ConvertFromString(color);
-                    Check(promptWindow.RestorationOutlookLabel.Foreground is SolidColorBrush labelBrush && labelBrush.Color == expectedColor
-                        && promptWindow.PromptHeadline.Foreground is SolidColorBrush headlineBrush && headlineBrush.Color == expectedColor
-                        && promptWindow.RestorationOutlookText.BorderBrush is SolidColorBrush borderBrush && borderBrush.Color == expectedColor,
-                        $"The outlook heading, headline or border had the wrong color at {likelihood}%.");
-                }
+                    "The prompt pane was not arranged on the right or retained SeaClear's guessed outlook UI.");
                 promptWindow.ShowPrompt(new(prompt, null));
                 promptWindow.CopyTextButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(copies.Count == 2 && copies[1].GetDataPresent(DataFormats.UnicodeText) && !copies[1].GetDataPresent(DataFormats.Html)
@@ -1002,7 +971,7 @@ internal static partial class Program
 
                 Build();
                 await dialog.RequestTask;
-                const string headline = "Restoration likelihood 30% (very poor) for image A | red absent, no strong cast";
+                const string headline = "Measured channels for image A: red absent, no strong cast";
                 var prompt = window.PromptWindow?.Prompt ?? throw new InvalidOperationException("No prompt window: " + editor.Status);
                 Check(copies.Count == 1 && prompt.Headline == headline
                     && editor.Status == $"AI prompt ready. {headline}.",
@@ -1016,11 +985,10 @@ internal static partial class Program
                 Check(Near(first, [64, 96, 128]) && Near(middle, [128, 96, 64]),
                     $"Frame means were {string.Join("/", first)} and {string.Join("/", middle)}.");
                 CheckContains(prompt.Markdown, "gathered video prompt", "media_type: VIDEO", "Video stream: ffv1", "\"warmth\": 21.1,",
-                    "Correction keyframes (2, at source times):", "and the same for all 5 sampled frames",
+                    "Correction keyframes (2, at source times):",
                     "seaclear_reading: red_channel=absent cast=blue", "seaclear_reading: red_channel=absent cast=none");
-                CheckContains(window.PromptWindow!.RestorationOutlookText.Text, "video outlook field",
-                    "for image A, the frame at 00:00:01.000, and the same for all 5 sampled frames.",
-                    "SeaClear's findings for image A:");
+                Check(!prompt.Markdown.Contains("outlook=", StringComparison.Ordinal),
+                    "The video prompt included SeaClear's guessed outlook.");
                 Check(prompt.ClipboardHtml.Contains("Image A: original frame at 00:00:01.000, 64 x 48", StringComparison.Ordinal),
                     "The HTML caption did not name the middle frame.");
                 var jpeg = Regex.Match(prompt.ClipboardHtml, "src=\"data:image/jpeg;base64,([A-Za-z0-9+/=]+)\"");
@@ -1075,7 +1043,7 @@ internal static partial class Program
         => ImageStatistics.Calculate(StatisticsImage(256, 4, (x, _) => color(x)), 256, 4);
 
     private static LlmPromptFrame PromptFrame(double? seconds, ImageStatistics statistics, int? bits = null)
-        => new(seconds, statistics, RestorationOutlook.Assess(statistics, bits));
+        => new(seconds, statistics);
 
     private static void CheckContains(string text, string name, params string[] parts)
     {

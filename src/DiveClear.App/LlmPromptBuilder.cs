@@ -6,7 +6,7 @@ using static System.FormattableString;
 namespace DiveClear.App;
 
 /// <summary>Statistics of one analyzed frame. <paramref name="Seconds"/> is the source time of a video frame and null for a photo.</summary>
-internal sealed record LlmPromptFrame(double? Seconds, ImageStatistics Statistics, RestorationOutlook Outlook);
+internal sealed record LlmPromptFrame(double? Seconds, ImageStatistics Statistics);
 
 /// <summary>
 /// A SeaClear control as the LLM prompt describes it. <paramref name="Minimum"/>, <paramref name="Maximum"/>, and
@@ -319,7 +319,7 @@ internal static class LlmPromptBuilder
         };
         var sections = new Dictionary<string, IReadOnlyList<PromptBlock>>
         {
-            ["{{restoration_outlook}}"] = Section(AddOutlook),
+            ["{{restoration_outlook}}"] = [],
             ["{{inputs}}"] = Section(AddInputs),
             ["{{current_state}}"] = Section(AddState),
             ["{{light_path_table}}"] = Section(AddLightPathTable),
@@ -339,26 +339,13 @@ internal static class LlmPromptBuilder
         }
     }
 
-    public static string RestorationSummary(LlmPromptInput input)
-    {
-        Validate(input);
-        var blocks = new List<PromptBlock>();
-        AddOutlook(blocks, input);
-        return new PromptDocument(blocks).ToMarkdown().Replace("**", "", StringComparison.Ordinal);
-    }
-
-    /// <summary>A one-line summary of the outlook for the prompt window.</summary>
+    /// <summary>A one-line summary of the measured channels for the prompt window.</summary>
     public static string Headline(LlmPromptInput input)
     {
         Validate(input);
         var a = input.Frames[input.ImageFrame];
-        string text = Invariant($"Restoration likelihood {a.Outlook.Likelihood}% ({Verdict(a.Outlook.Verdict)})");
-        if (input.Video is not null && input.Frames.Count > 1)
-        {
-            int low = input.Frames.Min(frame => frame.Outlook.Likelihood), high = input.Frames.Max(frame => frame.Outlook.Likelihood);
-            text += low == high ? " for image A" : Invariant($" for image A; {low}-{high}% across {input.Frames.Count} sampled frames");
-        }
-        return text + $" | red {State(a.Statistics.RedState)}, {CastText(a.Statistics.Cast)}";
+        string prefix = input.Video is not null ? "Measured channels for image A" : "Measured channels";
+        return $"{prefix}: red {State(a.Statistics.RedState)}, {CastText(a.Statistics.Cast)}";
     }
 
     public static string ImageACaption(LlmPromptInput input)
@@ -398,49 +385,6 @@ internal static class LlmPromptBuilder
         ArgumentNullException.ThrowIfNull(input);
         if (input.Frames.Count == 0 || input.ImageFrame < 0 || input.ImageFrame >= input.Frames.Count)
             throw new ArgumentException("Provide statistics for at least one frame, including image A.", nameof(input));
-    }
-
-    private static void AddOutlook(List<PromptBlock> blocks, LlmPromptInput input)
-    {
-        var frames = input.Frames;
-        var a = frames[input.ImageFrame];
-        var outlook = a.Outlook;
-        string likelihood = Invariant($"{outlook.Likelihood}% ({Verdict(outlook.Verdict)})");
-        if (input.Video is not null)
-        {
-            likelihood += $" for image A, the frame at {Clock(a.Seconds ?? 0)}";
-            if (frames.Count > 1)
-            {
-                int low = frames.Min(frame => frame.Outlook.Likelihood), high = frames.Max(frame => frame.Outlook.Likelihood);
-                likelihood += low == high
-                    ? Invariant($", and the same for all {frames.Count} sampled frames")
-                    : Invariant($", and {low}% to {high}% across the {frames.Count} sampled frames");
-            }
-        }
-        blocks.Add(new PromptParagraph($"**Likelihood that post-processing can produce a good, natural-looking result: {likelihood}.**"));
-        blocks.Add(new PromptParagraph("SeaClear's findings for image A:"));
-        blocks.Add(new PromptList(outlook.Reasons));
-        if (input.Video is not null)
-        {
-            int weakest = 0;
-            for (int i = 1; i < frames.Count; i++)
-            {
-                if (frames[i].Outlook.Likelihood < frames[weakest].Outlook.Likelihood)
-                    weakest = i;
-            }
-            var frame = frames[weakest];
-            if (frame.Outlook.Likelihood < outlook.Likelihood)
-            {
-                blocks.Add(new PromptParagraph(Invariant(
-                    $"Weakest sampled frame, {weakest + 1} of {frames.Count} at {Clock(frame.Seconds ?? 0)}: {frame.Outlook.Likelihood}% ({Verdict(frame.Outlook.Verdict)}):")));
-                blocks.Add(new PromptList(frame.Outlook.Reasons));
-            }
-        }
-        if (outlook.Notes.Count > 0)
-        {
-            blocks.Add(new PromptParagraph("Notes:"));
-            blocks.Add(new PromptList(outlook.Notes));
-        }
     }
 
     private static string ImageDescription(LlmPromptInput input)
@@ -568,7 +512,7 @@ internal static class LlmPromptBuilder
             stats.Append('\n').Append(
                 $"  ratios: r_to_g={Ratio(s.RedToGreen)} b_to_g={Ratio(s.BlueToGreen)} corr_rg={Ratio(s.RedGreenCorrelation)} corr_rb={Ratio(s.RedBlueCorrelation)} corr_gb={Ratio(s.GreenBlueCorrelation)} red_dominant_pct={Number(s.RedDominantPercent, 2)}");
             stats.Append('\n').Append(Invariant(
-                $"  seaclear_reading: red_channel={State(s.RedState)} cast={s.Cast.ToString().ToLowerInvariant()} outlook={frame.Outlook.Likelihood}% ({Verdict(frame.Outlook.Verdict)})"));
+                $"  seaclear_reading: red_channel={State(s.RedState)} cast={s.Cast.ToString().ToLowerInvariant()}"));
         }
         stats.Append("\n</channel_stats>");
         blocks.Add(new PromptCode(stats.ToString()));
@@ -662,14 +606,6 @@ internal static class LlmPromptBuilder
     }
 
     private static string Ratio(double value) => double.IsFinite(value) ? Number(value, 3) : "n/a";
-
-    private static string Verdict(RestorationVerdict verdict) => verdict switch
-    {
-        RestorationVerdict.Good => "good",
-        RestorationVerdict.Fair => "fair",
-        RestorationVerdict.Poor => "poor",
-        _ => "very poor"
-    };
 
     private static string State(RedChannelState state) => state.ToString().ToLowerInvariant();
 

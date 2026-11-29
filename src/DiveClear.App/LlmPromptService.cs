@@ -15,7 +15,7 @@ internal enum LlmPromptParts { All, Text, Image }
 /// A gathered LLM prompt. <see cref="Markdown"/> uses "\n" line breaks and leaves the images out, <see cref="ClipboardHtml"/> is
 /// CF_HTML with images A and B embedded, and <see cref="Composite"/> shows image A above image B with their captions.
 /// </summary>
-internal sealed record LlmPrompt(string FileName, string Headline, RestorationOutlook Outlook, string RestorationSummary, string Markdown, string ClipboardHtml,
+internal sealed record LlmPrompt(string FileName, string Headline, string Markdown, string ClipboardHtml,
     BitmapSource Composite, byte[] CompositePng, BitmapSource? PreviewComposite = null);
 
 /// <summary>A gathered prompt and an optional clipboard error.</summary>
@@ -115,8 +115,8 @@ internal static class LlmPromptService
             };
             token.ThrowIfCancellationRequested();
             var document = LlmPromptBuilder.Build(input, additionalDetails: additionalDetails);
-            return new LlmPrompt(input.FileName, LlmPromptBuilder.Headline(input), input.Frames[input.ImageFrame].Outlook,
-                LlmPromptBuilder.RestorationSummary(input), document.ToMarkdown(), PromptDocument.ToClipboardHtml(document.ToHtml(images)), composite,
+            return new LlmPrompt(input.FileName, LlmPromptBuilder.Headline(input),
+                document.ToMarkdown(), PromptDocument.ToClipboardHtml(document.ToHtml(images)), composite,
                 Encode(new PngBitmapEncoder(), composite), preview);
         }, token);
     }
@@ -127,8 +127,7 @@ internal static class LlmPromptService
         var frame = PhotoService.Load(request.Path, preview: true, StatisticsEdge);
         var statistics = ImageStatistics.Calculate(frame.Pixels, frame.Width, frame.Height, token);
         var capture = PhotoService.ReadCaptureInfo(request.Path);
-        var outlook = RestorationOutlook.Assess(statistics, capture.BitsPerChannel, request.PreviouslyEdited);
-        return Measure(request, photo, [new(null, statistics, outlook)], 0, request.Settings, null, capture, token);
+        return Measure(request, photo, [new(null, statistics)], 0, request.Settings, null, capture, token);
     }
 
     private static async Task<Measurement> MeasureVideoAsync(LlmPromptRequest request, VideoInfo video, IProgress<string>? progress,
@@ -185,7 +184,7 @@ internal static class LlmPromptService
         var capture = await details.ConfigureAwait(false);
         var frames = new LlmPromptFrame[times.Length];
         for (int i = 0; i < times.Length; i++)
-            frames[i] = new(times[i], statistics[i], RestorationOutlook.Assess(statistics[i], capture?.BitsPerChannel, request.PreviouslyEdited));
+            frames[i] = new(times[i], statistics[i]);
         var current = request.Keyframes.Count == 0 ? request.Settings
             : new CorrectionTimeline(request.Keyframes).Evaluate(imageSeconds, request.Settings);
         return Measure(request, image!, frames, imageFrame, current, capture, null, token);

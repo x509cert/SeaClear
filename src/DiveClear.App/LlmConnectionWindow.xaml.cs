@@ -34,7 +34,7 @@ public partial class LlmConnectionWindow : Window
             settings = store.Load();
             ConnectionStatus.Text = "Ready. Testing does not save changes; use Save settings to keep them.";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
             or CryptographicException or FormatException or ArgumentException)
         {
             ConnectionStatus.Text = "Could not load saved settings. Defaults are shown; saving will replace the config file.";
@@ -184,8 +184,8 @@ public partial class LlmConnectionWindow : Window
         {
             ConnectionStatus.Text = "Connection test canceled.";
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidOperationException
-            or ArgumentException or TimeoutException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException
+            or InvalidOperationException or ArgumentException or TimeoutException)
         {
             settings = settings.WithProfile(provider, tested with { ConnectionVerified = false });
             string message = ex is HttpRequestException ? "Could not reach the API. Check the URI, network, and TLS certificate."

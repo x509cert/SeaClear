@@ -5,11 +5,6 @@
         WindowState="Maximized" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="#14232D" Foreground="#E8F0F5" FontFamily="Segoe UI" FontSize="13"
         PreviewKeyDown="Window_PreviewKeyDown">
-    <Window.Resources>
-        <SolidColorBrush x:Key="GoodOutlookBrush" Color="#55DD98"/>
-        <SolidColorBrush x:Key="MiddleOutlookBrush" Color="#F6C761"/>
-        <SolidColorBrush x:Key="LowOutlookBrush" Color="#FF6A75"/>
-    </Window.Resources>
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -19,7 +14,7 @@
         </Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,12">
             <TextBlock x:Name="PromptTitle" Text="Restoration" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-            <TextBlock x:Name="PromptHeadline" Foreground="{Binding ElementName=RestorationOutlookLabel, Path=Foreground}" FontWeight="SemiBold" Margin="0,6,0,0" TextWrapping="Wrap"
+            <TextBlock x:Name="PromptHeadline" Foreground="#B8CAD5" Margin="0,6,0,0" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="LlmPromptHeadline"/>
             <TextBlock x:Name="CopyStatus" Foreground="#9EB2BE" Margin="0,6,0,0" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="LlmPromptCopyStatus"/>
@@ -83,27 +78,11 @@
                                    AutomationProperties.AutomationId="LlmPromptAdvice"/>
                     </ScrollViewer>
                 </StackPanel>
-                <Expander x:Name="PromptDetails" Grid.Row="1" Header="View prompt and restoration outlook" Foreground="#E8F0F4" IsExpanded="False">
-                    <Grid Margin="0,8,0,0">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <TextBlock x:Name="RestorationOutlookLabel" Text="Restoration Outlook" TextWrapping="Wrap" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                        <TextBox x:Name="RestorationOutlookText" Grid.Row="1" Height="100" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
-                                 TextWrapping="Wrap" Background="#14212A" Foreground="#E8F0F4"
-                                 BorderBrush="{Binding ElementName=RestorationOutlookLabel, Path=Foreground}" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                 AutomationProperties.LabeledBy="{Binding ElementName=RestorationOutlookLabel}"
-                                 AutomationProperties.Name="Restoration outlook" AutomationProperties.AutomationId="LlmPromptRestorationOutlook"/>
-                        <TextBlock x:Name="PromptTextLabel" Grid.Row="2" Text="Restoration prompt" FontSize="14" FontWeight="SemiBold" Margin="0,12,0,6"/>
-                        <TextBox x:Name="PromptText" Grid.Row="3" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
-                                 TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Background="#14212A" Foreground="#E8F0F4"
-                                 BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                 AutomationProperties.LabeledBy="{Binding ElementName=PromptTextLabel}"
-                                 AutomationProperties.Name="Restoration prompt text" AutomationProperties.AutomationId="LlmPromptText"/>
-                    </Grid>
+                <Expander x:Name="PromptDetails" Grid.Row="1" Header="View prompt" Foreground="#E8F0F4" IsExpanded="False">
+                    <TextBox x:Name="PromptText" Margin="0,8,0,0" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
+                             TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Background="#14212A" Foreground="#E8F0F4"
+                             BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="Restoration prompt text" AutomationProperties.AutomationId="LlmPromptText"/>
                 </Expander>
                 <DockPanel x:Name="ResponseLabel" Grid.Row="2" Margin="0,10,0,6" Visibility="Collapsed">
                     <CheckBox x:Name="RawResponseChoice" DockPanel.Dock="Right" Content="Raw response" IsEnabled="False"

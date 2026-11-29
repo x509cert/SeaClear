@@ -613,6 +613,20 @@ internal static partial class Program
                     .SequenceEqual(new[] { LlmProvider.Claude }), "The failed provider remained available, or a working alternative was lost.");
             }
             finally { dialog.Close(); }
+            using var emptyClient = new HttpClient(new LlmTestHandler((_, _) =>
+                Task.FromResult(LlmReply("""{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}"""))));
+            var emptyDialog = new LlmConnectionWindow(store, new LlmConnectionService(emptyClient));
+            try
+            {
+                emptyDialog.Show();
+                emptyDialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await emptyDialog.TestTask;
+                Check(emptyDialog.ConnectionStatus.Text.Contains("no text response", StringComparison.Ordinal)
+                    && emptyDialog.ConnectionStatus.Text.Contains("max_output_tokens", StringComparison.Ordinal)
+                    && emptyDialog.TestButton.IsEnabled,
+                    "An empty/incomplete response escaped Test Connection's error handling.");
+            }
+            finally { emptyDialog.Close(); }
         });
 
         await TestAsync("AI group configures LLMs without media, supports standalone photos, and reuses its owned dialog", async () =>

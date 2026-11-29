@@ -84,7 +84,7 @@ public partial class IdentifyWindow : Window
             if (saved.ConfiguredProviders().Contains(saved.SelectedProvider))
                 connection = saved;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
             or CryptographicException or FormatException or ArgumentException)
         {
             connectionWarning = "Saved LLM settings could not be loaded. Check the LLM dialog. ";
@@ -208,8 +208,8 @@ public partial class IdentifyWindow : Window
                 IdentificationStatus?.Invoke(CopyStatus.Text);
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidOperationException
-            or ArgumentException or TimeoutException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException
+            or InvalidOperationException or ArgumentException or TimeoutException)
         {
             if (ReferenceEquals(identifying, cancellation))
             {
