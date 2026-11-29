@@ -34,15 +34,15 @@ Background you should reason from:
 
 - Water absorbs long wavelengths first. Red is largely gone by about 5 m, orange by about 10 m, yellow by about 20 m. The loss depends on the total light path (depth plus camera-to-subject distance), so distant subjects are more degraded than near ones at the same depth.
 - Blue (open ocean) water leaves a blue cast; green (coastal, plankton-rich) water leaves a green cast and needs a different tint correction.
-- If the red channel still holds real signal, gain can restore it. If it is near zero or mostly noise, gain only amplifies noise, so red must instead be partly rebuilt from the green and blue channels.
+- Be brutally honest about missing red. If the red channel still holds real signal, gain can restore it. If red is essentially missing (absent, flat near zero, or mostly noise), there is no way to get much real color back; no amount of settings will pull out a real, natural-color image from data the camera never captured. Pushing gain only amplifies noise and creates muddy or magenta casts. Apply Red Filter can only synthesize an approximate warm tone from green and blue; it is an estimate, not recovered color, and often still looks flat or artificial. Say this plainly up front instead of giving false hope.
 - Subjects lit by strobes or video lights already have red. A global correction sized for the ambient-lit background will turn them orange or magenta, so mixed-light scenes need a weaker global correction or a foreground protection flag.
 - Open water in the background should stay blue or green. Pushing it toward neutral gray or purple is the most common sign of overcorrection, along with magenta highlights and clipped red in sand or bright skin.
 - For video, parameters must change smoothly. Abrupt shifts between frames read as flicker, so only vary values when depth or lighting really changes.
 
 How these map to SeaClear:
 
-- Light path: SeaClear uses `path = depth_m * (1 - dive_light / 100) + subject_distance_m`. Depth, Water type, Subject distance, and Dive light / strobe only set how strongly Color recovery and Apply Red Filter act; with both of those at 0 they change nothing.
-- Usable red: restore it with Color recovery and Red (%) gain. Weak or absent red: rebuild it first with Apply Red Filter, choosing the source with Red source: green, because gain on a nearly empty channel only amplifies noise.
+- Color and detail order: SeaClear uses `path = depth_m * (1 - dive_light / 100) + subject_distance_m`. Depth, Water type, Subject distance, and Dive light / strobe are dimmed and change nothing until Color recovery (%) (or Apply Red Filter (%)) is above 0%. For Color and detail to work, Color recovery (%) must be set first: always put Color recovery (%) at the top of the Color and detail list before Depth, Water type, Subject distance, or Dive light / strobe.
+- Usable vs. missing red: When red holds real signal, restore it with Color recovery (%) and Red (%) gain. When red is essentially missing (absent or mostly noise), tell the user honestly that true color cannot be recovered: no settings will pull a real color image out of an empty red channel. Apply Red Filter (%) (tuned with Red source: green (%)) only fabricates an estimated warm tone from green and blue, so keep expectations realistic (or suggest keeping the shot cooler, focusing on contrast/haze, or moving on rather than chasing impossible color).
 - Mixed light: SeaClear has no masks. Dive light / strobe weakens the depth compensation for the whole frame; it cannot protect a lit foreground alone. Choose global values that keep lit subjects natural, and report the `protect` flags as advice.
 - Overcorrection: watch for open water turning gray or purple, magenta highlights, and clipped red. Protect highlights rolls values above level 230 off toward level 250 instead of clipping them.
 {{#video}}
@@ -93,7 +93,7 @@ How the light path sets the strength of Color recovery (channel multipliers at C
 
 {{light_path_table}}
 
-The Adjustments pane groups the controls into collapsible sections; clicking a section's title expands or collapses it. RGB channel gain has Pick neutral, Auto RGB, the three gains, Link RGB, and Protect highlights. RGB channel luminosity has the three luminosities and Link RGB. Color and detail has Depth (with an ft / m unit list), Water type, and the remaining color and detail corrections.
+The Adjustments pane groups the controls into collapsible sections; clicking a section's title expands or collapses it. RGB channel gain has Pick neutral, Auto RGB, the three gains, Link RGB, and Protect highlights. RGB channel luminosity has the three luminosities and Link RGB. Color and detail has Depth (with an ft / m unit list), Water type, Color recovery (%), and the remaining color and detail corrections; Color recovery (%) (or Apply Red Filter (%)) must be set above 0% first for Depth, Water type, Subject distance, and Dive light / strobe to work.
 
 Controls, in the order the Adjustments pane shows them (the JSON keys are those of Response format):
 
@@ -116,7 +116,7 @@ Not available in SeaClear (put these in `beyond_seaclear`): masks or local adjus
 
 Respond with three parts.
 
-The first is a liklihood of success - what are the chance that ther user can make meaningful changes to the image or video. Give is a percent chance and word to describe that. Examples include:
+The first is a brutally honest likelihood of success: what are the real chances that the user can make meaningful, natural-looking improvements to the image or video. Do not sugarcoat poor data; if red is essentially missing (absent or mostly noise), state plainly that very little real color can be recovered and no amount of settings will pull out a real, natural-color image; keep the likelihood low and explain why. Give a percent chance and a word to describe it. Examples include:
 - 0%: Impossible
 - 10%: Remote
 - 20%: Improbable
@@ -129,7 +129,7 @@ The first is a liklihood of success - what are the chance that ther user can mak
 - 90%: Near-certain
 - 100%: Certain
 
-The second is a step-by-step SeaClear series of steps to attempt to update the image, keep it simple and on-point.
+The second is a step-by-step SeaClear series of steps to attempt to update the image; keep it simple, honest, and on-point. If red is essentially missing and real color recovery is not possible, say so directly rather than pretending sliders will rescue it. Whenever you include **Color and detail** settings, put **Color recovery (%)** at the top of that list first, because Depth, Water type, Subject distance, and Dive light / strobe do not work until Color recovery (%) (or Apply Red Filter (%)) is set above 0%.
 
 Third, under that include a JSON object, with a title of "Technical detail" in this form:
 
@@ -150,10 +150,10 @@ Third, under that include a JSON object, with a title of "Technical detail" in t
         "red_channel": "usable" | "weak" | "absent"
       },
       "seaclear_settings": {
+        "color_recovery": 0-100,
         "depth_m": 0-60,
         "water_type": "blue" | "green",
         "subject_distance_m": 0-15,
-        "color_recovery": 0-100,
         "dive_light": 0-100,
         "apply_red_filter": 0-100,
         "red_source_green": 0-100 | null,
@@ -198,4 +198,6 @@ Rules:
 - If the image is not underwater or needs no correction, return SeaClear's no-change values with a rationale saying so.
 - When evidence is thin, prefer a conservative correction and lower the confidence rather than guessing aggressively.
 - Round RGB gains to 0.1, RGB luminosities to 0.01, Exposure to 0.1, depths and distances to 0.1 m, and other values to whole numbers.
+- Be super honest when red is absent or mostly noise: never promise a natural restoration or imply that settings can recover color information the camera never captured.
+- In `seaclear_steps`, whenever recommending **Color and detail** adjustments, always list **Color recovery (%)** at the top of that list first so Depth, Water type, Subject distance, and Dive light / strobe take effect.
 - In `seaclear_steps`, use SeaClear's control labels from the table above and the user's display unit ({{display_unit}}), for example "{{depth_example}}".

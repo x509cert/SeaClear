@@ -328,14 +328,20 @@ internal static partial class Program
                     && dialog.DefaultConnectionText.Text == "Default: OpenAI - openai-test",
                     "An invalid default closed the dialog or changed saved settings.");
                 dialog.ModelText.Text = "claude-sonnet-5-5";
+                dialog.UpdateLayout();
+                Check(dialog.ResponseText.ActualHeight >= 120
+                    && dialog.ProfileFields.Parent is Grid formGrid && formGrid.Parent is Grid,
+                    "The LLM connection dialog had an outer scroll bar or too little room for Response.");
                 dialog.Width = dialog.MinWidth;
+                dialog.Height = dialog.MinHeight;
                 dialog.UpdateLayout();
                 Check(dialog.MakeDefaultButton.TranslatePoint(new Point(dialog.MakeDefaultButton.ActualWidth, 0), dialog).X <= dialog.ActualWidth
+                    && dialog.ResponseText.ActualHeight >= 60
                     && Math.Abs(dialog.TestButton.TranslatePoint(new Point(), dialog).X
                         - dialog.UseImageChoice.TranslatePoint(new Point(), dialog).X) < 1
                     && Math.Abs(dialog.TestButton.TranslatePoint(new Point(), dialog).X
                         - dialog.ResponseText.TranslatePoint(new Point(), dialog).X) < 1,
-                    "Make Default was clipped or the test buttons did not align with Use Image and Response.");
+                    "Make Default was clipped, Response collapsed, or the test buttons did not align with Use Image and Response.");
                 dialog.MakeDefaultButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var saved = store.Load();
                 Check(saved.SelectedProvider == LlmProvider.Claude && saved.Claude.Model == "claude-sonnet-5-5"
@@ -472,7 +478,7 @@ internal static partial class Program
             finally { dialog.Close(); }
         });
 
-        await TestAsync("Connection test Use Image sends a synthesized JPEG by default and supports text-only when unchecked", async () =>
+        await TestAsync("Connection test Use Image sends the SeaClear PNG icon by default and supports text-only when unchecked", async () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm use image", "config.json"));
             store.Save(new()
@@ -483,17 +489,22 @@ internal static partial class Program
                 XAI = new("https://xai.example.test/responses", "grok-4-fast", "demo-xai-key"),
                 Gemini = new("https://gemini.example.test/interactions", "gemini-4-argon", "demo-gemini-key")
             });
-            var receivedImages = new List<(string Host, bool HasImage, int Width, int Height)>();
+            byte[] expectedPng = LlmConnectionService.CreateTestImage();
+            var receivedImages = new List<(string Host, bool HasImage, string? Mime, int Width, int Height, bool MatchesIcon)>();
             using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
             {
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 var root = body.RootElement;
-                string? imageBase64 = null;
+                string? imageBase64 = null, mime = null;
                 if (request.RequestUri!.Host == "claude.example.test")
                 {
                     var content = root.GetProperty("messages")[0].GetProperty("content");
                     if (content.ValueKind == JsonValueKind.Array)
-                        imageBase64 = content[0].GetProperty("source").GetProperty("data").GetString();
+                    {
+                        var source = content[0].GetProperty("source");
+                        mime = source.GetProperty("media_type").GetString();
+                        imageBase64 = source.GetProperty("data").GetString();
+                    }
                 }
                 else if (request.RequestUri.Host == "gemini.example.test")
                 {
@@ -501,22 +512,30 @@ internal static partial class Program
                     if (input.ValueKind == JsonValueKind.Array)
                     {
                         Check(input[0].GetProperty("type").GetString() == "user_input", "Gemini test image did not use a user_input step.");
-                        imageBase64 = input[0].GetProperty("content")[1].GetProperty("data").GetString();
+                        var imagePart = input[0].GetProperty("content")[1];
+                        mime = imagePart.GetProperty("mime_type").GetString();
+                        imageBase64 = imagePart.GetProperty("data").GetString();
                     }
                 }
                 else
                 {
                     var input = root.GetProperty("input");
                     if (input.ValueKind == JsonValueKind.Array)
-                        imageBase64 = input[0].GetProperty("content")[1].GetProperty("image_url").GetString()!.Split(',')[1];
+                    {
+                        string url = input[0].GetProperty("content")[1].GetProperty("image_url").GetString()!;
+                        int comma = url.IndexOf(',');
+                        mime = url["data:".Length..url.IndexOf(';')];
+                        imageBase64 = url[(comma + 1)..];
+                    }
                 }
                 if (imageBase64 is not null)
                 {
-                    var decoded = Decode(Convert.FromBase64String(imageBase64));
-                    receivedImages.Add((request.RequestUri.Host, true, decoded.PixelWidth, decoded.PixelHeight));
+                    byte[] raw = Convert.FromBase64String(imageBase64);
+                    var decoded = Decode(raw);
+                    receivedImages.Add((request.RequestUri.Host, true, mime, decoded.PixelWidth, decoded.PixelHeight, raw.SequenceEqual(expectedPng)));
                 }
                 else
-                    receivedImages.Add((request.RequestUri.Host, false, 0, 0));
+                    receivedImages.Add((request.RequestUri.Host, false, null, 0, 0, false));
                 return LlmReply("""{"content":[{"type":"text","text":"ok"}],"output":[{"content":[{"type":"output_text","text":"ok"}]}],"steps":[{"type":"model_output","content":[{"type":"text","text":"ok"}]}]}""");
             }));
             var dialog = new LlmConnectionWindow(store, new LlmConnectionService(client));
@@ -532,8 +551,19 @@ internal static partial class Program
                     dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await dialog.TestTask;
                 }
-                Check(receivedImages.Count == 4 && receivedImages.All(item => item.HasImage && item.Width == 64 && item.Height == 64),
-                    "Use Image did not send a valid 64x64 synthesized JPEG to every provider.");
+                Check(receivedImages.Count == 4 && receivedImages.All(item => item.HasImage
+                    && item.Mime == "image/png" && item.Width == 512 && item.Height == 512 && item.MatchesIcon),
+                    "Use Image did not send the 512x512 SeaClear PNG icon to every provider.");
+                dialog.UpdateTestImagePopup(new Point(20, 30));
+                Check(dialog.TestImagePopup.IsOpen && dialog.TestImagePreview.Source is System.Windows.Media.Imaging.BitmapSource { PixelWidth: 512, PixelHeight: 512 }
+                    && dialog.TestImagePopup.HorizontalOffset == 38 && dialog.TestImagePopup.VerticalOffset == 48,
+                    "Hovering Response after a successful image test did not open the mouse-following image popup.");
+                dialog.UpdateTestImagePopup(new Point(75, 40));
+                Check(dialog.TestImagePopup.IsOpen && dialog.TestImagePopup.HorizontalOffset == 93 && dialog.TestImagePopup.VerticalOffset == 58,
+                    "Moving the pointer over Response did not move the image popup.");
+                dialog.ResponseText.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0)
+                { RoutedEvent = UIElement.MouseLeaveEvent });
+                Check(!dialog.TestImagePopup.IsOpen, "Leaving Response did not hide the image popup.");
                 dialog.UseImageChoice.IsChecked = false;
                 Check(dialog.TestMessage.Text == LlmConnectionService.TestPrompt,
                     "Unchecking Use Image did not restore the text-only default prompt.");
@@ -541,6 +571,8 @@ internal static partial class Program
                 await dialog.TestTask;
                 Check(receivedImages.Count == 5 && !receivedImages[^1].HasImage,
                     "Unchecking Use Image still sent an image.");
+                dialog.UpdateTestImagePopup(new Point(20, 30));
+                Check(!dialog.TestImagePopup.IsOpen, "Hovering Response after a text-only test opened the image popup.");
                 dialog.UseImageChoice.IsChecked = true;
                 Check(dialog.TestMessage.Text == LlmConnectionService.ImageTestPrompt,
                     "Re-enabling Use Image did not update the prompt to ask about the image.");
@@ -574,6 +606,8 @@ internal static partial class Program
                     && dialog.ConnectionStatus.Text == "OpenAI connection test failed."
                     && store.Load().OpenAI.ConnectionVerified == true,
                     "A failed HTTP test did not write its HTTP warning to Response or saved changes without consent.");
+                dialog.UpdateTestImagePopup(new Point(15, 15));
+                Check(!dialog.TestImagePopup.IsOpen, "A failed HTTP test still opened the image hover popup.");
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(store.Load().OpenAI.ConnectionVerified == false && store.Load().RequestProviders()
                     .SequenceEqual(new[] { LlmProvider.Claude }), "The failed provider remained available, or a working alternative was lost.");

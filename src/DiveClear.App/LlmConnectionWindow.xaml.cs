@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 
 namespace DiveClear.App;
 
@@ -17,6 +19,8 @@ public partial class LlmConnectionWindow : Window
     private LlmProvider provider;
     private bool initializing = true;
     private CancellationTokenSource? testing;
+    private BitmapSource? lastTestedImage;
+    private HwndSource? popupSource;
 
     public LlmConnectionWindow() : this(new LlmConnectionStore(), new LlmConnectionService()) { }
 
@@ -111,6 +115,8 @@ public partial class LlmConnectionWindow : Window
         settings = settings.WithProfile(provider, ReadProfile());
         provider = selected;
         ShowProfile();
+        lastTestedImage = null;
+        HideTestImagePopup();
         ResponseText.Text = "";
         ConnectionStatus.Text = "Editing provider changed. Save settings to keep edits, or Make Default to use this provider and model.";
     }
@@ -156,17 +162,21 @@ public partial class LlmConnectionWindow : Window
         testing = cancellation;
         ProfileFields.IsEnabled = SaveButton.IsEnabled = MakeDefaultButton.IsEnabled = TestButton.IsEnabled = false;
         CancelTestButton.IsEnabled = true;
+        lastTestedImage = null;
+        HideTestImagePopup();
         ResponseText.Text = "";
         ConnectionStatus.Text = $"Waiting for {provider}...";
         var tested = ReadProfile();
+        bool includeImage = UseImageChoice.IsChecked == true;
         try
         {
             long started = Stopwatch.GetTimestamp();
             string response = await service.TestAsync(provider, tested, TestMessage.Text, cancellation.Token,
-                includeImage: UseImageChoice.IsChecked == true);
+                includeImage: includeImage);
             TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
             cancellation.Token.ThrowIfCancellationRequested();
             settings = settings.WithProfile(provider, tested with { ConnectionVerified = true });
+            lastTestedImage = includeImage ? LlmConnectionService.GetTestImageBitmap() : null;
             ResponseText.Text = response;
             ConnectionStatus.Text = $"{provider} responded successfully in {elapsed.TotalSeconds:F1} s. Save settings to keep this connection.";
         }
@@ -208,9 +218,58 @@ public partial class LlmConnectionWindow : Window
                 : LlmConnectionService.TestPrompt;
     }
 
+    internal void UpdateTestImagePopup(Point position)
+    {
+        if (lastTestedImage is null)
+        {
+            HideTestImagePopup();
+            return;
+        }
+        TestImagePreview.Source = lastTestedImage;
+        TestImagePopup.HorizontalOffset = position.X + 18;
+        TestImagePopup.VerticalOffset = position.Y + 18;
+        TestImagePopup.IsOpen = true;
+    }
+
+    private void HideTestImagePopup() => TestImagePopup.IsOpen = false;
+
+    private void ResponseText_MouseMove(object sender, MouseEventArgs e) => UpdateTestImagePopup(e.GetPosition(ResponseText));
+    private void ResponseText_MouseLeave(object sender, MouseEventArgs e) => HideTestImagePopup();
+
+    private void TestImagePopup_Opened(object? sender, EventArgs e)
+    {
+        if (TestImagePopup.Child is { } child)
+        {
+            popupSource = PresentationSource.FromVisual(child) as HwndSource;
+            popupSource?.AddHook(PopupMessage);
+        }
+    }
+
+    private void TestImagePopup_Closed(object? sender, EventArgs e)
+    {
+        if (popupSource is { IsDisposed: false })
+            popupSource.RemoveHook(PopupMessage);
+        popupSource = null;
+    }
+
+    private static nint PopupMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        if (message == 0x0084) // WM_NCHITTEST
+        {
+            handled = true;
+            return -1; // HTTRANSPARENT
+        }
+        return 0;
+    }
+
     private void CancelTest_Click(object sender, RoutedEventArgs e) => testing?.Cancel();
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
-    private void Window_Closed(object? sender, EventArgs e) => testing?.Cancel();
+    private void Window_Deactivated(object? sender, EventArgs e) => HideTestImagePopup();
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        HideTestImagePopup();
+        testing?.Cancel();
+    }
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)

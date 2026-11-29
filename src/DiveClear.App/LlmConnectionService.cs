@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -18,31 +19,30 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
         MaxResponseContentBufferSize = 1024 * 1024
     };
     private static readonly Lazy<byte[]> TestImage = new(CreateTestImage);
+    private static readonly Lazy<BitmapSource> TestImageBitmap = new(() =>
+    {
+        using var stream = new MemoryStream(TestImage.Value, writable: false);
+        var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+        frame.Freeze();
+        return frame;
+    });
     private readonly HttpClient http = client ?? SharedClient;
+
+    internal static BitmapSource GetTestImageBitmap() => TestImageBitmap.Value;
 
     internal static byte[] CreateTestImage()
     {
-        const int width = 64, height = 64;
-        byte[] pixels = new byte[width * height * 3];
-        for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x++)
-            {
-                int dx = x - width / 2, dy = y - height / 2;
-                bool disc = dx * dx + dy * dy <= 18 * 18;
-                int i = (y * width + x) * 3;
-                // BGR24: orange-red disc on a deep ocean-blue background.
-                pixels[i] = disc ? (byte)48 : (byte)96;
-                pixels[i + 1] = disc ? (byte)100 : (byte)61;
-                pixels[i + 2] = disc ? (byte)240 : (byte)11;
-            }
-        var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr24, null, pixels, width * 3);
-        bitmap.Freeze();
-        return LlmPromptService.Encode(new JpegBitmapEncoder { QualityLevel = 90 }, bitmap);
+        var resource = Application.GetResourceStream(new Uri("pack://application:,,,/SeaClear;component/Assets/SeaClear.png"))
+            ?? throw new InvalidOperationException("The SeaClear icon resource is missing.");
+        using var stream = resource.Stream;
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return copy.ToArray();
     }
 
     internal Task<string> TestAsync(LlmProvider provider, LlmConnectionProfile profile, string prompt, CancellationToken token,
         bool includeImage = false) =>
-        SendAsync(provider, profile, prompt, includeImage ? TestImage.Value : null, token);
+        SendAsync(provider, profile, prompt, includeImage ? TestImage.Value : null, token, "image/png");
 
     internal Task<string> IdentifyAsync(LlmProvider provider, LlmConnectionProfile profile, IdentifyPrompt prompt, CancellationToken token) =>
         SendAsync(provider, profile, prompt.Markdown, prompt.ImageJpeg, token);
@@ -54,7 +54,8 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
         return SendAsync(provider, profile, prompt.Markdown, image, token);
     }
 
-    private async Task<string> SendAsync(LlmProvider provider, LlmConnectionProfile profile, string prompt, byte[]? image, CancellationToken token)
+    private async Task<string> SendAsync(LlmProvider provider, LlmConnectionProfile profile, string prompt, byte[]? image,
+        CancellationToken token, string imageMimeType = "image/jpeg")
     {
         var endpoint = profile.Validate(requireKey: true);
         if (string.IsNullOrWhiteSpace(prompt))
@@ -75,7 +76,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                         content = new object[]
                         {
                             new { type = "input_text", text = prompt },
-                            new { type = "input_image", image_url = $"data:image/jpeg;base64,{imageData}", detail = "high" }
+                            new { type = "input_image", image_url = $"data:{imageMimeType};base64,{imageData}", detail = "high" }
                         }
                     }
                 };
@@ -95,7 +96,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                             role = "user",
                             content = imageData is null ? (object)prompt : new object[]
                             {
-                                new { type = "image", source = new { type = "base64", media_type = "image/jpeg", data = imageData } },
+                                new { type = "image", source = new { type = "base64", media_type = imageMimeType, data = imageData } },
                                 new { type = "text", text = prompt }
                             }
                         }
@@ -112,7 +113,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                         content = new object[]
                         {
                             new { type = "text", text = prompt },
-                            new { type = "image", data = imageData, mime_type = "image/jpeg" }
+                            new { type = "image", data = imageData, mime_type = imageMimeType }
                         }
                     }
                 };
