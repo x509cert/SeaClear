@@ -51,6 +51,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private readonly Func<string, Task<string?>> recycleFile;
     private bool playing;
     private bool fullscreenVideoResolution;
+    private int fullscreenEdgeLimit;
     private int rotationDegrees;
     private ComparisonMode comparison;
     private bool seekPending;
@@ -711,10 +712,11 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         CancelSeek();
         bool loadingVideo = VideoService.IsVideo(path);
         bool fullResolution = fullscreenVideoResolution;
+        int edgeLimit = fullscreenEdgeLimit;
         bool loadedSuccessfully = false;
         // Carry forward replaces Auto RGB with the correction shown for the previous asset.
         CorrectionSettings? carried = carryCorrectionForward && hasLoadedMedia ? settings : null;
-        var preloaded = TakePreload(path, fullResolution);
+        var preloaded = TakePreload(path, fullResolution, edgeLimit);
         Status = loadingVideo ? "Loading first video frame..." : "Loading photo...";
         byte[]? correctedPixels = null;
         bool needOriginalHistogram = IsHistogramActive && ShowOriginal;
@@ -735,7 +737,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                         // A failed or canceled preload falls back to a fresh read.
                     }
                 }
-                source ??= await ReadSourceAsync(path, fullResolution, cancellation.Token);
+                source ??= await ReadSourceAsync(path, fullResolution, edgeLimit, cancellation.Token);
                 var frame = source.Frame;
                 var fitted = carried ?? source.AutoSettings;
                 correctedPixels = RentCorrectionBuffer(frame.Pixels.Length);
@@ -1304,14 +1306,26 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     }
 
     private VideoInfo PreviewVideo(VideoInfo source)
-        => fullscreenVideoResolution ? source with { FullResolutionPreview = true } : source;
+        => fullscreenVideoResolution ? source with { FullResolutionPreview = true, PreviewEdgeLimit = fullscreenEdgeLimit } : source;
 
-    internal void SetFullscreenVideoResolution(bool enabled)
+    /// <summary>
+    /// Decodes video previews at source resolution while fullscreen shows them. <paramref name="maximumEdge"/> caps the
+    /// longest decoded edge, normally at the display's pixel size, because larger frames cost time without adding detail; 0
+    /// means no cap.
+    /// </summary>
+    internal void SetFullscreenVideoResolution(bool enabled, int maximumEdge = 0)
     {
-        if (disposed || fullscreenVideoResolution == enabled)
+        maximumEdge = enabled ? Math.Max(0, maximumEdge) : 0;
+        if (disposed || (fullscreenVideoResolution == enabled && fullscreenEdgeLimit == maximumEdge))
             return;
+        bool toggled = fullscreenVideoResolution != enabled;
+        var previousSize = video is null ? default : PreviewVideo(video).PreviewSize;
         fullscreenVideoResolution = enabled;
+        fullscreenEdgeLimit = maximumEdge;
         if (video is null || IsBusy)
+            return;
+        // A different cap that still yields the same frame size needs no new frames.
+        if (!toggled && PreviewVideo(video).PreviewSize == previousSize)
             return;
         bool resume = IsPlaying || resumeAfterSeek;
         double position = IsSeeking ? videoPosition : framePosition;

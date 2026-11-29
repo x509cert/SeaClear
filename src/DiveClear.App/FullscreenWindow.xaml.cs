@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace DiveClear.App;
 
@@ -28,13 +29,29 @@ public partial class FullscreenWindow : Window
         Loaded += (_, _) =>
         {
             editor.SetFullscreenOriginal(ShowOriginal);
-            editor.SetFullscreenVideoResolution(true);
+            ApplyVideoResolution();
+        };
+        SizeChanged += (_, _) =>
+        {
+            if (IsLoaded)
+                ApplyVideoResolution();
         };
         Closed += (_, _) =>
         {
             editor.SetFullscreenOriginal(null);
             editor.SetFullscreenVideoResolution(false);
         };
+    }
+
+    /// <summary>Video frames are never decoded below this long edge in fullscreen, whatever the display size.</summary>
+    internal const int MinimumVideoEdge = 1920;
+
+    // Frames larger than the display cost decoding, correction, and upload time without showing more detail.
+    private void ApplyVideoResolution()
+    {
+        var toDevice = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
+        double edge = Math.Max(ActualWidth * toDevice.M11, ActualHeight * toDevice.M22);
+        editor.SetFullscreenVideoResolution(true, Math.Max(MinimumVideoEdge, (int)Math.Ceiling(edge)));
     }
 
     private void ToggleOriginal_Click(object sender, RoutedEventArgs e)

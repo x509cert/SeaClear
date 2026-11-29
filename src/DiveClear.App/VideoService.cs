@@ -16,6 +16,8 @@ public sealed record VideoInfo(string Path, int Width, int Height, double Durati
     internal string Codec { get; init; } = "";
     internal string PixelFormat { get; init; } = "";
     internal bool FullResolutionPreview { get; init; }
+    /// <summary>With <see cref="FullResolutionPreview"/>, the longest edge to decode, such as the display's; 0 for no limit.</summary>
+    internal int PreviewEdgeLimit { get; init; }
     public bool PreviouslyEditedBySeaClear { get; init; }
     internal CaptureTime? CaptureTime { get; init; }
     public double TrimStartSeconds { get; init; }
@@ -26,12 +28,24 @@ public sealed record VideoInfo(string Path, int Width, int Height, double Durati
     public double LastFrameSeconds => Math.Max(TrimStartSeconds, EndSeconds - 1 / FrameRate);
     public string RateText => FrameRate.ToString("0.########", CultureInfo.InvariantCulture);
     public double PlaybackRate => Math.Min(30, FrameRate);
+    // The source size, scaled down to PreviewEdgeLimit when the source is larger.
+    private (int Width, int Height) FullPreviewSize
+    {
+        get
+        {
+            double scale = PreviewEdgeLimit > 0 ? Math.Min(1, (double)PreviewEdgeLimit / Math.Max(Width, Height)) : 1;
+            return scale < 1
+                ? (Math.Max(1, (int)Math.Round(Width * scale)), Math.Max(1, (int)Math.Round(Height * scale)))
+                : (Width, Height);
+        }
+    }
+
     public (int Width, int Height) PlaybackSize
     {
         get
         {
             if (FullResolutionPreview)
-                return (Width, Height);
+                return FullPreviewSize;
             double scale = Math.Min(1, 640.0 / Math.Max(Width, Height));
             return (Math.Max(1, (int)Math.Round(Width * scale)), Math.Max(1, (int)Math.Round(Height * scale)));
         }
@@ -42,7 +56,7 @@ public sealed record VideoInfo(string Path, int Width, int Height, double Durati
         get
         {
             if (FullResolutionPreview)
-                return (Width, Height);
+                return FullPreviewSize;
             double scale = Math.Min(1, (double)PhotoService.PreviewSize / Math.Max(Width, Height));
             return (Math.Max(1, (int)Math.Round(Width * scale)), Math.Max(1, (int)Math.Round(Height * scale)));
         }

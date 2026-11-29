@@ -111,6 +111,22 @@ internal static partial class Program
                 && Format(25 * 3600, 10, VideoExportPhase.Rendering, 0.5, false) == "Elapsed 25:00:00",
                 "Unknown, finalizing, completed, or long-running exports displayed incorrect timing.");
         });
+        Test("A fullscreen preview cap scales larger videos to the display and leaves other sizes alone", () =>
+        {
+            var video = new VideoInfo("clip.mp4", 3840, 2160, 10, 30) { FullResolutionPreview = true };
+            Check(video.PreviewSize == (3840, 2160) && video.PlaybackSize == (3840, 2160),
+                "An uncapped fullscreen preview was not decoded at source size.");
+            var capped = video with { PreviewEdgeLimit = 1920 };
+            Check(capped.PreviewSize == (1920, 1080) && capped.PlaybackSize == (1920, 1080),
+                "A capped fullscreen preview did not fit the display's long edge.");
+            var portrait = video with { Width = 2160, Height = 3840, PreviewEdgeLimit = 2560 };
+            Check(portrait.PreviewSize == (1440, 2560) && portrait.PlaybackSize == (1440, 2560),
+                "A capped portrait preview lost its aspect ratio.");
+            var small = video with { Width = 1280, Height = 720, PreviewEdgeLimit = 1920 };
+            Check(small.PreviewSize == (1280, 720) && small.PlaybackSize == (1280, 720), "A cap enlarged a smaller video.");
+            var editor = video with { FullResolutionPreview = false, PreviewEdgeLimit = 100 };
+            Check(editor.PreviewSize == (1600, 900) && editor.PlaybackSize == (640, 360), "The cap changed the editor's own preview sizes.");
+        });
         Test("Export correction rejects a GPU mismatch or partial device failure and permanently falls back", () =>
         {
             byte[] source = new byte[33 * 4], destination = new byte[source.Length];

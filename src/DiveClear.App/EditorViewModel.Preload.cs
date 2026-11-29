@@ -8,7 +8,7 @@ public sealed partial class EditorViewModel
     private sealed record LoadedSource(PhotoFrame Frame, VideoInfo? Video, CorrectionSettings AutoSettings, string Metadata,
         int SourceWidth, int SourceHeight, bool PreviouslyEditedBySeaClear);
 
-    private sealed record PreloadEntry(string Path, bool FullResolution, DateTime LastWriteUtc, long Length,
+    private sealed record PreloadEntry(string Path, bool FullResolution, int EdgeLimit, DateTime LastWriteUtc, long Length,
         CancellationTokenSource Cancellation, Task<LoadedSource> Task);
 
     private PreloadEntry? preload;
@@ -18,12 +18,12 @@ public sealed partial class EditorViewModel
     internal int PreloadsUsed => preloadsUsed;
     internal string? PreloadingPath => preload?.Path;
 
-    private static async Task<LoadedSource> ReadSourceAsync(string path, bool fullResolution, CancellationToken token)
+    private static async Task<LoadedSource> ReadSourceAsync(string path, bool fullResolution, int edgeLimit, CancellationToken token)
     {
         VideoInfo? info = VideoService.IsVideo(path) ? await VideoService.ProbeAsync(path, token) : null;
         // A photo's preview and header details come from one decoder.
         var (frame, photoDetails) = info is null ? PhotoService.LoadPreview(path)
-            : (await VideoService.ReadFrameAsync(fullResolution ? info with { FullResolutionPreview = true } : info,
+            : (await VideoService.ReadFrameAsync(fullResolution ? info with { FullResolutionPreview = true, PreviewEdgeLimit = edgeLimit } : info,
                 0, preview: true, token), default);
         var fitted = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height, CorrectionSettings.Neutral, token);
         string details = info is null ? photoDetails.Description
@@ -40,8 +40,9 @@ public sealed partial class EditorViewModel
             return;
         string path = MediaItems[index].Path;
         bool fullResolution = fullscreenVideoResolution;
+        int edgeLimit = fullscreenEdgeLimit;
         if (preload is { } existing && string.Equals(existing.Path, path, StringComparison.OrdinalIgnoreCase)
-            && existing.FullResolution == fullResolution)
+            && existing.FullResolution == fullResolution && existing.EdgeLimit == edgeLimit)
             return;
         CancelPreload();
         FileInfo file;
@@ -53,14 +54,14 @@ public sealed partial class EditorViewModel
         }
         catch (Exception ex) when (IsPhotoError(ex)) { return; }
         var cancellation = new CancellationTokenSource();
-        var task = Task.Run(() => ReadSourceAsync(path, fullResolution, cancellation.Token), cancellation.Token);
+        var task = Task.Run(() => ReadSourceAsync(path, fullResolution, edgeLimit, cancellation.Token), cancellation.Token);
         // Observe failures; a faulted preload is simply ignored by the next open.
         _ = task.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-        preload = new(path, fullResolution, file.LastWriteTimeUtc, file.Length, cancellation, task);
+        preload = new(path, fullResolution, edgeLimit, file.LastWriteTimeUtc, file.Length, cancellation, task);
     }
 
     // Returns the preload for this exact file and preview size, or cancels a preload for anything else.
-    private Task<LoadedSource>? TakePreload(string path, bool fullResolution)
+    private Task<LoadedSource>? TakePreload(string path, bool fullResolution, int edgeLimit)
     {
         var entry = preload;
         if (entry is null)
@@ -70,7 +71,7 @@ public sealed partial class EditorViewModel
         {
             var file = new FileInfo(path);
             if (string.Equals(entry.Path, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)
-                && entry.FullResolution == fullResolution && file.Exists
+                && entry.FullResolution == fullResolution && entry.EdgeLimit == edgeLimit && file.Exists
                 && file.LastWriteTimeUtc == entry.LastWriteUtc && file.Length == entry.Length)
             {
                 Interlocked.Increment(ref preloadsUsed);
