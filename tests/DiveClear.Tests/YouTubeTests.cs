@@ -96,6 +96,13 @@ internal static partial class Program
                         "Channel lookup did not send bearer access token.");
                     return LlmReply("""{"items":[{"snippet":{"title":"Austin Scuba Clips"}}]}""");
                 }
+                if (request.RequestUri == new Uri(YouTubeUploadService.UserInfoEndpoint))
+                {
+                    Check(request.Headers.Authorization?.Scheme == "Bearer"
+                        && request.Headers.Authorization.Parameter == "demo-access-token",
+                        "Userinfo lookup did not send bearer access token.");
+                    return LlmReply("""{"email":"diver@example.test"}""");
+                }
                 throw new InvalidOperationException($"Unexpected URI: {request.RequestUri}");
             }));
 
@@ -124,6 +131,8 @@ internal static partial class Program
             Check(signedIn.IsSignedIn
                 && signedIn.RefreshToken == "demo-refresh-token"
                 && signedIn.ChannelTitle == "Austin Scuba Clips"
+                && signedIn.AccountEmail == "diver@example.test"
+                && signedIn.AccountLabel == "Austin Scuba Clips (diver@example.test)"
                 && signedIn.DefaultPrivacy == YouTubePrivacy.Unlisted,
                 $"Sign-in returned unexpected settings: {signedIn}");
 
@@ -191,7 +200,8 @@ internal static partial class Program
 
             var progressEvents = new List<YouTubeUploadProgress>();
             var service = new YouTubeUploadService(apiClient, chunkSize: 64);
-            var creds = new YouTubeConnectionSettings("demo-client-id", "demo-client-secret", "demo-refresh-token", "Dive Channel");
+            var creds = new YouTubeConnectionSettings("demo-client-id", "demo-client-secret", "demo-refresh-token", "Dive Channel",
+                AccountEmail: "diver@example.test");
             var result = await service.UploadAsync(
                 creds,
                 videoPath,
@@ -202,10 +212,11 @@ internal static partial class Program
             Check(chunkCalls == 3 && received.ToArray().SequenceEqual(payload)
                 && result.VideoId == "abc123XYZ"
                 && result.WatchUrl == "https://youtu.be/abc123XYZ"
-                && result.StudioUrl == "https://studio.youtube.com/video/abc123XYZ/edit"
+                && result.OpenWatchUrl == "https://www.youtube.com/watch?v=abc123XYZ&authuser=diver%40example.test"
+                && result.StudioUrl == "https://studio.youtube.com/video/abc123XYZ/edit?authuser=diver%40example.test"
                 && result.EffectivePrivacy == "private"
                 && progressEvents.First().BytesSent == 0 && progressEvents.Last().BytesSent == 150,
-                "Multi-chunk upload did not stream exact bytes, report progress, or parse video metadata.");
+                "Multi-chunk upload did not stream exact bytes, report progress, or build authuser-scoped Studio/watch URLs.");
 
             // API error redacts secrets and handles invalid_grant cleanly.
             using var revokedClient = new HttpClient(new LlmTestHandler((_, _) =>
@@ -295,15 +306,22 @@ internal static partial class Program
                     && photoSaveDialog.QueueYouTubeChoice.Visibility == Visibility.Collapsed,
                     "ExportNameWindow did not scope or enable the YouTube queue checkbox properly.");
 
-                // Open the Activity window and verify its per-video Post to YouTube button is present.
+                // Open the Activity window and verify it is wide enough that all action buttons stay on one row.
                 window.ToggleFileActivity();
                 var activity = window.ActivityWindow!;
                 activity.UpdateLayout();
+                Check(activity.ActualWidth >= 800, $"FileActivityWindow was too narrow: {activity.ActualWidth}.");
                 var activityPostButtons = FindVisuals<Button>(activity)
                     .Where(button => AutomationProperties.GetAutomationId(button) == "ActivityPostToYouTube")
                     .ToArray();
                 Check(activityPostButtons.Count(button => button.IsVisible && button.IsEnabled) == 2,
                     "Activity window did not show enabled Post to YouTube buttons for both videos.");
+                var firstPostBtn = activityPostButtons[0];
+                var buttonRow = (StackPanel)System.Windows.Media.VisualTreeHelper.GetParent(firstPostBtn);
+                double rowTop = firstPostBtn.TranslatePoint(new Point(), activity).Y;
+                Check(buttonRow.Children.OfType<Button>().Where(b => b.IsVisible)
+                    .All(b => Math.Abs(b.TranslatePoint(new Point(), activity).Y - rowTop) < 1),
+                    "FileActivityWindow wrapped action buttons onto a second line.");
 
                 postButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(window.YouTubeWindow is not null, "Post to YouTube button did not open the YouTube uploads dialog.");
@@ -338,6 +356,105 @@ internal static partial class Program
             {
                 gate.TrySetResult();
                 window.Close();
+            }
+        });
+
+        await TestAsync("Keep & YouTube queues unedited video, Undo cancels its upload safely, and exit warns while uploads are active", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "yt-keep-original-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string videoPath = Path.Combine(folder, "dive-unedited.mp4");
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-f", "lavfi", "-i", "color=c=#186090:s=160x90:r=10:d=0.5", "-pix_fmt", "yuv420p", videoPath]);
+            string photoPath = Path.Combine(folder, "reef.png");
+            File.Copy(CreateFixture("yt-keep-photo.png", 32, 24), photoPath);
+
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "yt keep config", "config.json"));
+            store.SaveYouTube(new YouTubeConnectionSettings("demo-client", "demo-secret", "demo-refresh", "Dive Channel",
+                YouTubePrivacy.Unlisted, "Unedited clip", "scuba"));
+
+            var blockUpload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var apiClient = new HttpClient(new LlmTestHandler(async (request, token) =>
+            {
+                if (request.RequestUri == new Uri(YouTubeUploadService.TokenEndpoint))
+                {
+                    await blockUpload.Task.WaitAsync(token);
+                    return LlmReply("""{"access_token":"tok"}""");
+                }
+                return LlmReply("""{"id":"v1","status":{"privacyStatus":"unlisted"}}""");
+            }));
+
+            var window = new MainWindow
+            {
+                ConnectionStore = store,
+                YouTubeService = new YouTubeUploadService(apiClient, chunkSize: 1024)
+            };
+            try
+            {
+                window.Show();
+                await window.Editor.OpenFolderAsync(folder);
+                await WaitForPreview(window.Editor);
+
+                var keepYouTubeButton = (Button)window.FindName("KeepAsIsYouTubeButton");
+                // Select photo first -> Keep & YouTube is hidden.
+                if (window.Editor.IsVideo)
+                    await window.Editor.SelectMediaAsync(1);
+                await WaitForPreview(window.Editor);
+                window.UpdateLayout();
+                Check(!window.Editor.IsVideo && keepYouTubeButton.Visibility == Visibility.Collapsed,
+                    "Keep & YouTube button was visible for a photo.");
+
+                // Select video -> Keep & YouTube is visible; clicking moves to Unchanged and queues upload.
+                await window.Editor.SelectMediaAsync(window.Editor.MediaItems.IndexOf(
+                    window.Editor.MediaItems.Single(item => item.IsVideo)));
+                await WaitForPreview(window.Editor);
+                window.UpdateLayout();
+                Check(window.Editor.IsVideo && keepYouTubeButton.Visibility == Visibility.Visible,
+                    "Keep & YouTube button was not visible for a video.");
+
+                await window.Editor.ReviewAsync(ReviewAction.KeepAsIs, queueForYouTube: true);
+                string unchangedPath = Path.Combine(folder, "Unchanged", "dive-unedited.mp4");
+                Check(File.Exists(unchangedPath) && !File.Exists(videoPath)
+                    && window.Editor.YouTubeQueue.HasActiveUploads && window.Editor.YouTubeQueue.ActiveCount == 1,
+                    "Keep & YouTube did not move the unedited video to Unchanged and enqueue it.");
+
+                // Closing SeaClear while an upload is active prompts; declining keeps SeaClear and the upload alive.
+                int promptCalls = 0;
+                bool allowExit = false;
+                window.ConfirmCancelYouTubeUploads = () =>
+                {
+                    promptCalls++;
+                    return allowExit;
+                };
+                window.Close();
+                await Task.Delay(30);
+                Check(promptCalls == 1 && window.IsVisible && window.Editor.YouTubeQueue.HasActiveUploads,
+                    "Declining the YouTube exit warning closed SeaClear or canceled the upload.");
+
+                // Undo cancels the pending upload cleanly and restores the video to its original folder.
+                await window.Editor.UndoReviewAsync();
+                Check(File.Exists(videoPath) && !File.Exists(unchangedPath)
+                    && !window.Editor.YouTubeQueue.HasActiveUploads
+                    && window.Editor.YouTubeQueue.Jobs[0].State == YouTubeUploadJobState.Canceled,
+                    "Undo did not cancel the pending YouTube upload and restore the unedited video.");
+
+                // Re-queue to verify confirming exit cancels unfinished uploads and closes cleanly.
+                await window.Editor.ReviewAsync(ReviewAction.KeepAsIs, queueForYouTube: true);
+                Check(window.Editor.YouTubeQueue.HasActiveUploads, "Re-queueing unedited video failed.");
+                allowExit = true;
+                window.Close();
+                await WaitUntil(() => !window.IsVisible, "Confirming the YouTube exit warning did not close SeaClear.");
+                Check(promptCalls == 2 && !window.Editor.YouTubeQueue.HasActiveUploads,
+                    "Confirming exit did not cancel active YouTube uploads.");
+            }
+            finally
+            {
+                blockUpload.TrySetResult();
+                if (window.IsVisible)
+                {
+                    window.ConfirmCancelYouTubeUploads = null;
+                    window.Close();
+                }
             }
         });
     }

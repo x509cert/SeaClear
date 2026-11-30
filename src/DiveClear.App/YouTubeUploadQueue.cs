@@ -40,6 +40,7 @@ public sealed class YouTubeUploadJob : INotifyPropertyChanged
     public string StatusText => statusText;
     internal YouTubeUploadResult? Result => result;
     public string? WatchUrl => result?.WatchUrl;
+    public string? OpenWatchUrl => result?.OpenWatchUrl;
     public string? StudioUrl => result?.StudioUrl;
     public bool IsPending => state is YouTubeUploadJobState.Queued or YouTubeUploadJobState.Uploading;
     public bool IsUploading => state == YouTubeUploadJobState.Uploading;
@@ -67,7 +68,7 @@ public sealed class YouTubeUploadJob : INotifyPropertyChanged
         foreach (string name in new[]
         {
             nameof(State), nameof(ProgressPercent), nameof(StatusText), nameof(StateLabel),
-            nameof(WatchUrl), nameof(StudioUrl), nameof(IsPending), nameof(IsUploading),
+            nameof(WatchUrl), nameof(OpenWatchUrl), nameof(StudioUrl), nameof(IsPending), nameof(IsUploading),
             nameof(IsSucceeded), nameof(CanCancel), nameof(CanRetry)
         })
             PropertyChanged?.Invoke(this, new(name));
@@ -83,6 +84,7 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
     private readonly Dictionary<string, YouTubeUploadResult> uploadedByPath = new(StringComparer.OrdinalIgnoreCase);
     private YouTubeUploadJob? activeJob;
     private CancellationTokenSource? activeCancellation;
+    private TaskCompletionSource? activeJobFinished;
     private Task workerTask = Task.CompletedTask;
     private string statusSummary = "";
     private bool disposed;
@@ -163,6 +165,30 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
         }
     }
 
+    internal async Task CancelByPathAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        string full = Path.GetFullPath(path);
+        Task? activeWait = null;
+        foreach (var job in Jobs.ToArray())
+        {
+            if (!job.IsPending || !string.Equals(job.VideoPath, full, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (ReferenceEquals(activeJob, job))
+            {
+                activeWait = activeJobFinished?.Task;
+                activeCancellation?.Cancel();
+            }
+            else
+            {
+                CancelJob(job);
+            }
+        }
+        if (activeWait is not null)
+            await activeWait;
+    }
+
     internal void RetryJob(YouTubeUploadJob job)
     {
         if (!job.CanRetry || disposed)
@@ -206,8 +232,10 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
                 continue;
 
             using var cancellation = new CancellationTokenSource();
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             activeJob = job;
             activeCancellation = cancellation;
+            activeJobFinished = finished;
             job.Update(YouTubeUploadJobState.Uploading, "Starting YouTube upload...", 0);
             NotifyCounts();
             UpdateSummary();
@@ -256,6 +284,8 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
             {
                 activeJob = null;
                 activeCancellation = null;
+                activeJobFinished = null;
+                finished.TrySetResult();
                 NotifyCounts();
                 if (ActiveCount > 0)
                     UpdateSummary();

@@ -214,6 +214,7 @@ public partial class YouTubeUploadWindow : Window
             ClientSecret = clientSecret,
             RefreshToken = clientChanged ? "" : settings.RefreshToken,
             ChannelTitle = clientChanged ? "" : settings.ChannelTitle,
+            AccountEmail = clientChanged ? "" : settings.AccountEmail,
             DefaultPrivacy = defaultPrivacy,
             DefaultDescription = defaultDescription,
             DefaultTags = defaultTags
@@ -224,9 +225,8 @@ public partial class YouTubeUploadWindow : Window
     {
         if (settings.IsSignedIn)
         {
-            string channel = string.IsNullOrWhiteSpace(settings.ChannelTitle) ? "Connected YouTube account" : settings.ChannelTitle;
             AccountStatusText.Foreground = ReadyBrush;
-            AccountStatusText.Text = $"Channel: {channel}";
+            AccountStatusText.Text = $"Channel: {settings.AccountLabel}";
         }
         else if (settings.HasOAuthClient)
         {
@@ -366,12 +366,12 @@ public partial class YouTubeUploadWindow : Window
             store.SaveYouTube(signedIn);
             settings = signedIn;
             UpdateAccountStatus();
-            ShowAccountMessage($"Connected to YouTube as {settings.ChannelTitle}.", ReadyBrush);
+            ShowAccountMessage($"Connected to YouTube as {settings.AccountLabel}.", ReadyBrush);
             if (!accountOnly)
             {
                 AccountPanel.Visibility = Visibility.Collapsed;
                 AccountToggleButton.IsChecked = false;
-                SetStatus($"Signed in as {settings.ChannelTitle}. Ready to queue uploads.", ReadyBrush);
+                SetStatus($"Signed in as {settings.AccountLabel}. Ready to queue uploads.", ReadyBrush);
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -397,7 +397,7 @@ public partial class YouTubeUploadWindow : Window
     {
         try
         {
-            var cleared = CaptureEditedSettings() with { RefreshToken = "", ChannelTitle = "" };
+            var cleared = CaptureEditedSettings() with { RefreshToken = "", ChannelTitle = "", AccountEmail = "" };
             store.SaveYouTube(cleared);
             settings = cleared;
             UpdateAccountStatus();
@@ -481,7 +481,7 @@ public partial class YouTubeUploadWindow : Window
 
     private void OpenWatch_Click(object sender, RoutedEventArgs e)
     {
-        if (JobOf(sender)?.WatchUrl is { } url)
+        if (JobOf(sender)?.OpenWatchUrl is { } url)
             TryOpenUrl(url);
     }
 

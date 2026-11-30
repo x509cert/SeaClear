@@ -76,6 +76,7 @@ public partial class HelpWindow : Window
             new(["←", "→"], "Previous or next item"),
             new(["Enter"], "Save edited"),
             new(["Space"], "Keep original"),
+            new(["Shift+Space"], "Keep original video and queue for YouTube"),
             new(["Del"], "Send the source to the Recycle Bin"),
             new(["Ctrl+Shift+Z"], "Undo the last decision"),
             new(["S"], "Star or unstar the item"),

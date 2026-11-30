@@ -1088,7 +1088,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         };
     }
 
-    public Task ReviewAsync(ReviewAction action) => ReviewCoreAsync(action, null);
+    public Task ReviewAsync(ReviewAction action, bool queueForYouTube = false) => ReviewCoreAsync(action, null, queueForYouTube);
 
     internal Task ArchiveExportedAsync(SavedExport saved)
     {
@@ -1097,10 +1097,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Status = $"Export saved to {saved.Path}. Original not archived: the selected source or exported file has changed.";
             return Task.CompletedTask;
         }
-        return ReviewCoreAsync(ReviewAction.KeepCorrected, saved.Path);
+        return ReviewCoreAsync(ReviewAction.KeepCorrected, saved.Path, false);
     }
 
-    private async Task ReviewCoreAsync(ReviewAction action, string? existingExport)
+    private async Task ReviewCoreAsync(ReviewAction action, string? existingExport, bool queueForYouTube)
     {
         if (!Enum.IsDefined(action))
             throw new ArgumentOutOfRangeException(nameof(action));
@@ -1115,6 +1115,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         string? savedPath = existingExport;
         string? movedPath = null;
         string? recycledSource = null;
+        string savedYouTubeNote = "";
         bool completed = false;
         using var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
@@ -1192,6 +1193,20 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 ActivityLog.Record(action == ReviewAction.KeepCorrected ? FileActivityKind.ArchivedOriginal : FileActivityKind.KeptUnchanged,
                     movedPath, source, originalThumbnail);
             }
+            string youTubeNote = "";
+            if (action == ReviewAction.KeepAsIs && queueForYouTube && sourceVideo is not null && movedPath is not null)
+            {
+                try
+                {
+                    YouTubeQueue.EnqueueWithDefaults(movedPath);
+                    youTubeNote = " Queued for YouTube upload.";
+                }
+                catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+                    or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException or InvalidDataException)
+                {
+                    youTubeNote = $" Could not queue for YouTube: {ex.Message}";
+                }
+            }
             completed = true;
             PushReviewUndo(new(action, source, movedPath, savedPath, recycledSource, starred));
             selectedMediaIndex = -1;
@@ -1200,6 +1215,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 MediaItems.RemoveAt(index);
             ClearMedia();
             NotifyFolder();
+            savedYouTubeNote = youTubeNote;
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
         {
@@ -1228,7 +1244,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         string result = action switch
         {
             ReviewAction.Delete => "Original moved to the Recycle Bin.",
-            ReviewAction.KeepAsIs => $"Original moved unchanged to {movedPath}.",
+            ReviewAction.KeepAsIs => $"Original moved unchanged to {movedPath}.{savedYouTubeNote}",
             _ => $"{SavedFileStatus(savedPath!)} Original moved to {movedPath}."
         };
         if (MediaItems.Count > 0)

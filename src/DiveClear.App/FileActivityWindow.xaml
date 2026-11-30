@@ -2,7 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:DiveClear.App"
-        Title="SeaClear file activity" Icon="Assets/SeaClear.ico" Width="620" Height="760" MinWidth="500" MinHeight="420"
+        Title="SeaClear file activity" Icon="Assets/SeaClear.ico" Width="840" Height="760" MinWidth="680" MinHeight="420"
+        MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width}"
         MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="#0C171F" Foreground="#E8F0F4" FontFamily="Segoe UI"
@@ -149,8 +150,8 @@
                                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding Folder}"/>
                                         <DockPanel Margin="0,8,0,0">
                                             <TextBlock x:Name="StateText" DockPanel.Dock="Right" Text="{Binding StateLabel}" FontSize="10"
-                                                       Foreground="#4DDCC3" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                                            <WrapPanel>
+                                                       Foreground="#4DDCC3" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                            <StackPanel Orientation="Horizontal">
                                                 <Button Content="View" Click="View_Click" Style="{StaticResource EntryAction}"
                                                         IsEnabled="{Binding CanView}"
                                                         ToolTip="View this file in a small window; recycled files stay in the Recycle Bin"
@@ -174,7 +175,7 @@
                                                           StrokeLineJoin="Round"
                                                           Data="M 0,2 L 0,13 L 18,13 L 18,4 L 8,4 L 6,2 Z"/>
                                                 </Button>
-                                            </WrapPanel>
+                                            </StackPanel>
                                         </DockPanel>
                                     </StackPanel>
                                 </Grid>

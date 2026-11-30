@@ -49,6 +49,7 @@ internal readonly record struct YouTubeUploadProgress(long BytesSent, long Total
 internal sealed record YouTubeUploadResult(
     string VideoId,
     string WatchUrl,
+    string OpenWatchUrl,
     string StudioUrl,
     YouTubePrivacy RequestedPrivacy,
     string EffectivePrivacy);
@@ -62,8 +63,9 @@ internal sealed class YouTubeUploadService(
     internal const string AuthorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth";
     internal const string TokenEndpoint = "https://oauth2.googleapis.com/token";
     internal const string ChannelsEndpoint = "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true";
+    internal const string UserInfoEndpoint = "https://www.googleapis.com/oauth2/v2/userinfo";
     internal const string ResumableUploadEndpoint = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
-    internal const string Scopes = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
+    internal const string Scopes = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/userinfo.email";
 
     internal static readonly TimeSpan AuthTimeout = TimeSpan.FromMinutes(5);
     internal static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(2);
@@ -115,12 +117,14 @@ internal sealed class YouTubeUploadService(
             throw new InvalidDataException("Google did not return a refresh token. Remove SeaClear from your Google account permissions and sign in again.");
 
         string channelTitle = await TryFetchChannelTitleAsync(accessToken, token);
+        string accountEmail = await TryFetchAccountEmailAsync(accessToken, token);
         return current with
         {
             ClientId = clientId,
             ClientSecret = clientSecret,
             RefreshToken = effectiveRefreshToken,
-            ChannelTitle = string.IsNullOrWhiteSpace(channelTitle) ? "Connected YouTube account" : channelTitle
+            ChannelTitle = string.IsNullOrWhiteSpace(channelTitle) ? "Connected YouTube account" : channelTitle,
+            AccountEmail = accountEmail
         };
     }
 
@@ -193,7 +197,7 @@ internal sealed class YouTubeUploadService(
                 if (!response.IsSuccessStatusCode)
                     throw CreateApiError("YouTube rejected the video upload.", response.StatusCode, body, settings.ClientSecret, settings.RefreshToken, accessToken);
 
-                return ParseUploadResult(body, metadata.Privacy);
+                return ParseUploadResult(body, metadata.Privacy, settings.AccountEmail);
             }
         }
 
@@ -321,6 +325,30 @@ internal sealed class YouTubeUploadService(
         return "";
     }
 
+    private async Task<string> TryFetchAccountEmailAsync(string accessToken, CancellationToken token)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, UserInfoEndpoint);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(RequestTimeout);
+            using var response = await SendWithTimeoutAsync(request, limit.Token, token, "Reading Google account email timed out.");
+            if (!response.IsSuccessStatusCode)
+                return "";
+            string body = await response.Content.ReadAsStringAsync(limit.Token);
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("email", out var email) && email.ValueKind == JsonValueKind.String)
+                return email.GetString()?.Trim() ?? "";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TimeoutException)
+        {
+            // Account email is optional; sign-in still succeeded.
+        }
+        return "";
+    }
+
     private async Task<Uri> StartResumableSessionAsync(
         string accessToken, YouTubeUploadMetadata metadata, long fileLength, string mimeType, CancellationToken token)
     {
@@ -360,7 +388,7 @@ internal sealed class YouTubeUploadService(
         return location;
     }
 
-    private static YouTubeUploadResult ParseUploadResult(string body, YouTubePrivacy requestedPrivacy)
+    private static YouTubeUploadResult ParseUploadResult(string body, YouTubePrivacy requestedPrivacy, string? accountEmail)
     {
         using var document = JsonDocument.Parse(body);
         if (document.RootElement.ValueKind != JsonValueKind.Object
@@ -377,10 +405,19 @@ internal sealed class YouTubeUploadService(
             effectivePrivacy = privacyProp.GetString()!.Trim().ToLowerInvariant();
 
         string encodedId = Uri.EscapeDataString(videoId);
+        string watchUrl = $"https://youtu.be/{encodedId}";
+        string email = (accountEmail ?? "").Trim();
+        string openWatchUrl = email.Length > 0
+            ? $"https://www.youtube.com/watch?v={encodedId}&authuser={Uri.EscapeDataString(email)}"
+            : watchUrl;
+        string studioUrl = email.Length > 0
+            ? $"https://studio.youtube.com/video/{encodedId}/edit?authuser={Uri.EscapeDataString(email)}"
+            : $"https://studio.youtube.com/video/{encodedId}/edit";
         return new YouTubeUploadResult(
             videoId,
-            $"https://youtu.be/{encodedId}",
-            $"https://studio.youtube.com/video/{encodedId}/edit",
+            watchUrl,
+            openWatchUrl,
+            studioUrl,
             requestedPrivacy,
             effectivePrivacy);
     }

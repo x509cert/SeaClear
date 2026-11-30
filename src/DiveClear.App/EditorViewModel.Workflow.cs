@@ -114,6 +114,10 @@ public sealed partial class EditorViewModel
             }
             else
             {
+                if (entry.MovedPath is not null)
+                    await YouTubeQueue.CancelByPathAsync(entry.MovedPath);
+                if (entry.SavedPath is not null)
+                    await YouTubeQueue.CancelByPathAsync(entry.SavedPath);
                 File.Move(entry.MovedPath!, entry.Source, overwrite: false);
                 restored = entry.Source;
                 if (entry.SavedPath is not null && File.Exists(entry.SavedPath))

@@ -817,6 +817,12 @@
                             IsEnabled="{Binding CanReview}"
                             ToolTip="Move the unchanged original to Unchanged without creating an Original-folder copy, then review the next item"
                             AutomationProperties.AutomationId="KeepAsIs"/>
+                    <Button x:Name="KeepAsIsYouTubeButton" Content="Keep &amp; YouTube (Shift+Space)" Click="KeepAsIsYouTube_Click"
+                            Margin="8,0,0,0" Padding="12,6" Foreground="#4DDCC3"
+                            Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                            IsEnabled="{Binding CanReview}"
+                            ToolTip="Move the unchanged original video to Unchanged, queue it for background YouTube upload using your trip defaults, and review the next item"
+                            AutomationProperties.AutomationId="KeepAsIsYouTube"/>
                     <Button x:Name="UndoReviewButton" Content="Undo" Click="UndoReview_Click" Margin="8,0,0,0" Padding="12,6"
                             IsEnabled="{Binding CanUndoReview}" ToolTip="{Binding UndoReviewToolTip}"
                             ToolTipService.ShowOnDisabled="True"

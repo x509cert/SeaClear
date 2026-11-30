@@ -27,6 +27,8 @@ public partial class MainWindow : Window
     private bool exportExitConfirmed;
     private bool exportExitPromptOpen;
     private bool backgroundExportsPromptOpen;
+    private bool youTubeExitConfirmed;
+    private bool youTubeExitPromptOpen;
     private BurstWindow? burstWindow;
     private BackgroundExportsWindow? exportQueueWindow;
     internal BackgroundExportsWindow? ExportQueueWindow => exportQueueWindow;
@@ -68,14 +70,29 @@ public partial class MainWindow : Window
     /// </summary>
     internal Func<bool>? ConfirmCancelExport { get; set; }
 
+    /// <summary>
+    /// Asks whether to cancel unfinished YouTube uploads and exit. Null, as in automated tests, closes at once without asking.
+    /// </summary>
+    internal Func<bool>? ConfirmCancelYouTubeUploads { get; set; }
+
     public MainWindow(EditorViewModel editor)
     {
         Editor = editor;
         InitializeComponent();
         if (App.IsInteractive)
+        {
             ConfirmCancelExport = () => MessageBox.Show(this,
                 "An export is still running. Cancel it and exit SeaClear?\n\nThe original stays unchanged and the unfinished export is removed.",
                 "SeaClear", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+            ConfirmCancelYouTubeUploads = () =>
+            {
+                int active = Editor.YouTubeQueue.ActiveCount;
+                string subject = active == 1 ? "1 YouTube upload is" : $"{active} YouTube uploads are";
+                return MessageBox.Show(this,
+                    $"{subject} still uploading or queued.\n\nCancel unfinished uploads and exit SeaClear? Already-finished videos stay on YouTube, and your local video files stay untouched.",
+                    "SeaClear", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+            };
+        }
         SourceInitialized += MediaRibbonWindow_SourceInitialized;
         MediaTitleStrip.SizeChanged += (_, _) => ReserveMissingRedSpace();
         MediaToolbar.SizeChanged += (_, _) => ReserveMissingRedSpace();
@@ -171,28 +188,46 @@ public partial class MainWindow : Window
             Close();
             return;
         }
-        if (!Editor.HasBackgroundExports || backgroundExportsStopped)
+        if (Editor.HasBackgroundExports && !backgroundExportsStopped)
         {
-            isClosing = true;
+            e.Cancel = true;
+            if (backgroundExportsPromptOpen)
+                return;
+            bool exit;
+            backgroundExportsPromptOpen = true;
+            try
+            {
+                exit = new BackgroundExportsWindow(Editor, exitPrompt: true) { Owner = this }.ShowDialog() == true;
+            }
+            finally { backgroundExportsPromptOpen = false; }
+            if (!exit)
+                return;
+            backgroundExportsStopped = true;
+            if (Editor.HasBackgroundExports)
+                Editor.CancelBackgroundExports();
+            await Editor.BackgroundExportsCompleted;
+            Close();
             return;
         }
-        e.Cancel = true;
-        if (backgroundExportsPromptOpen)
-            return;
-        bool exit;
-        backgroundExportsPromptOpen = true;
-        try
+        if (Editor.YouTubeQueue.HasActiveUploads && !youTubeExitConfirmed && ConfirmCancelYouTubeUploads is { } confirmYouTube)
         {
-            exit = new BackgroundExportsWindow(Editor, exitPrompt: true) { Owner = this }.ShowDialog() == true;
-        }
-        finally { backgroundExportsPromptOpen = false; }
-        if (!exit)
+            e.Cancel = true;
+            if (youTubeExitPromptOpen)
+                return;
+            youTubeExitPromptOpen = true;
+            try
+            {
+                if (!confirmYouTube())
+                    return;
+            }
+            finally { youTubeExitPromptOpen = false; }
+            youTubeExitConfirmed = true;
+            Editor.YouTubeQueue.CancelAll();
+            await Editor.YouTubeQueue.Completion;
+            Close();
             return;
-        backgroundExportsStopped = true;
-        if (Editor.HasBackgroundExports)
-            Editor.CancelBackgroundExports();
-        await Editor.BackgroundExportsCompleted;
-        Close();
+        }
+        isClosing = true;
     }
 
     private void ToggleMediaRibbon_Click(object sender, RoutedEventArgs e)
@@ -817,7 +852,7 @@ public partial class MainWindow : Window
             {
                 var yt = ConnectionStore.Load().YouTube;
                 youTubeSignedIn = yt.IsSignedIn;
-                youTubeChannel = string.IsNullOrWhiteSpace(yt.ChannelTitle) ? null : yt.ChannelTitle;
+                youTubeChannel = yt.IsSignedIn ? yt.AccountLabel : null;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
                 or System.Security.Cryptography.CryptographicException or InvalidDataException or ArgumentException or FormatException)
@@ -1257,6 +1292,24 @@ public partial class MainWindow : Window
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
     private async void Delete_Click(object sender, RoutedEventArgs e) => await Editor.ReviewAsync(ReviewAction.Delete);
     private async void KeepAsIs_Click(object sender, RoutedEventArgs e) => await Editor.ReviewAsync(ReviewAction.KeepAsIs);
+
+    private async void KeepAsIsYouTube_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Editor.CanReview || !Editor.IsVideo)
+            return;
+        bool signedIn = false;
+        try { signedIn = ConnectionStore.Load().YouTube.IsSignedIn; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+            or System.Security.Cryptography.CryptographicException or InvalidDataException or ArgumentException or FormatException)
+        {
+        }
+        if (!signedIn)
+        {
+            ShowYouTubeUpload(null);
+            return;
+        }
+        await Editor.ReviewAsync(ReviewAction.KeepAsIs, queueForYouTube: true);
+    }
     private async void KeepCorrected_Click(object sender, RoutedEventArgs e)
     {
         if (Editor.CanReview)
@@ -1484,6 +1537,17 @@ public partial class MainWindow : Window
             if (!e.IsRepeat)
                 Editor.ToggleStar();
             e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Shift && e.Key == Key.Space
+            && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox or Slider
+                or System.Windows.Controls.Primitives.ToggleButton))
+        {
+            if (Editor.IsVideo)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat && Editor.CanReview)
+                    KeepAsIsYouTube_Click(this, new RoutedEventArgs());
+            }
         }
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Delete or Key.Space or Key.Enter
             && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox or Slider

@@ -16,10 +16,20 @@ internal sealed record YouTubeConnectionSettings(
     string ChannelTitle = "",
     YouTubePrivacy DefaultPrivacy = YouTubePrivacy.Unlisted,
     string DefaultDescription = "",
-    string DefaultTags = "")
+    string DefaultTags = "",
+    string AccountEmail = "")
 {
     internal bool HasOAuthClient => !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret);
     internal bool IsSignedIn => HasOAuthClient && !string.IsNullOrWhiteSpace(RefreshToken);
+
+    internal string AccountLabel
+    {
+        get
+        {
+            string channel = string.IsNullOrWhiteSpace(ChannelTitle) ? "Connected YouTube account" : ChannelTitle.Trim();
+            return string.IsNullOrWhiteSpace(AccountEmail) ? channel : $"{channel} ({AccountEmail.Trim()})";
+        }
+    }
 
     internal void Validate(bool requireClient = false, bool requireSignIn = false)
     {
@@ -27,6 +37,7 @@ internal sealed record YouTubeConnectionSettings(
         ValidateSingleLine(ClientSecret, "Google OAuth Client Secret");
         ValidateSingleLine(RefreshToken, "YouTube refresh token");
         ValidateSingleLine(ChannelTitle, "YouTube channel title");
+        ValidateSingleLine(AccountEmail, "YouTube account email");
         ValidateSingleLine(DefaultTags, "Default YouTube tags");
         if (DefaultDescription is null)
             throw new ArgumentException("Default YouTube description cannot be null.");
@@ -143,7 +154,7 @@ internal sealed class LlmConnectionStore(string? path = null)
     private sealed record StoredProfile(string Uri, string Model, string EncryptedAccessKey, bool? ConnectionVerified = null);
     private sealed record StoredYouTube(string ClientId, string EncryptedClientSecret, string EncryptedRefreshToken,
         string ChannelTitle = "", string DefaultPrivacy = "Unlisted",
-        string DefaultDescription = "", string DefaultTags = "");
+        string DefaultDescription = "", string DefaultTags = "", string AccountEmail = "");
     private sealed record StoredSettings(string SelectedProvider, StoredProfile OpenAI, StoredProfile Claude,
         StoredProfile? XAI = null, StoredProfile? Gemini = null, StoredYouTube? YouTube = null);
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -178,7 +189,8 @@ internal sealed class LlmConnectionStore(string? path = null)
                 youtube.ChannelTitle ?? "",
                 privacy,
                 youtube.DefaultDescription ?? "",
-                youtube.DefaultTags ?? "");
+                youtube.DefaultTags ?? "",
+                youtube.AccountEmail ?? "");
             result.Validate(requireClient: false, requireSignIn: false);
             return result;
         }
@@ -211,7 +223,8 @@ internal sealed class LlmConnectionStore(string? path = null)
             yt.ChannelTitle.Trim(),
             yt.DefaultPrivacy.ToString(),
             yt.DefaultDescription.Trim(),
-            yt.DefaultTags.Trim());
+            yt.DefaultTags.Trim(),
+            yt.AccountEmail.Trim());
         var stored = new StoredSettings(settings.SelectedProvider.ToString(), Write(settings.OpenAI), Write(settings.Claude),
             Write(settings.XAI), Write(settings.Gemini), storedYouTube);
         string directory = Path.GetDirectoryName(Path.GetFullPath(FilePath))!;
