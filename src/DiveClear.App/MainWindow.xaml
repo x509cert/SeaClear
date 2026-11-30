@@ -1296,6 +1296,8 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="#9EB2BE" FontSize="12"
                            TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" AutomationProperties.AutomationId="Status"/>
@@ -1324,6 +1326,26 @@
                                 VerticalAlignment="Center"
                                 Visibility="{Binding HasBackgroundExports, Converter={StaticResource BoolVisibility}}">
                             <TextBlock Text="{Binding BackgroundExportCount}" Foreground="#0C171F" FontSize="9" FontWeight="Bold"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </StackPanel>
+                </Button>
+                <TextBlock x:Name="YouTubeQueueText" Grid.Column="6" Text="{Binding YouTubeQueue.StatusSummary}" VerticalAlignment="Center"
+                           Foreground="#4DDCC3" FontSize="11" Margin="12,0,0,0" MaxWidth="360" TextTrimming="CharacterEllipsis"
+                           Visibility="{Binding YouTubeQueue.HasStatus, Converter={StaticResource BoolVisibility}}"
+                           ToolTip="{Binding YouTubeQueue.StatusSummary}" AutomationProperties.AutomationId="YouTubeQueueStatus"/>
+                <Button x:Name="PostToYouTubeButton" Grid.Column="7" Click="PostToYouTube_Click"
+                        Visibility="{Binding ShowYouTubeBarButton, Converter={StaticResource BoolVisibility}}"
+                        VerticalAlignment="Center" Padding="10,3" FontSize="11" Margin="8,0,0,0"
+                        Background="#213542" Foreground="#4DDCC3" FontWeight="SemiBold"
+                        ToolTip="{Binding ActivityLog.PostToYouTubeToolTip}"
+                        AutomationProperties.Name="Post to YouTube" AutomationProperties.AutomationId="PostToYouTube">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Post to YouTube" VerticalAlignment="Center"/>
+                        <Border Background="#4DDCC3" CornerRadius="7" MinWidth="14" Height="14" Padding="3,0" Margin="6,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding YouTubeQueue.HasActiveUploads, Converter={StaticResource BoolVisibility}}">
+                            <TextBlock Text="{Binding YouTubeQueue.ActiveCount}" Foreground="#0C171F" FontSize="9" FontWeight="Bold"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                     </StackPanel>

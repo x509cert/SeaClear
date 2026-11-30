@@ -1,0 +1,262 @@
+<Window x:Class="DiveClear.App.YouTubeUploadWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:DiveClear.App"
+        Title="SeaClear | YouTube uploads" Icon="Assets/SeaClear.ico" Width="760" Height="740"
+        MinWidth="580" MinHeight="480"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#14232D" Foreground="#E8F0F4" FontFamily="Segoe UI" FontSize="13"
+        Closed="Window_Closed" PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#0E1A22"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="CaretBrush" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#3A5566"/>
+            <Setter Property="Padding" Value="6,4"/>
+        </Style>
+        <Style TargetType="PasswordBox">
+            <Setter Property="Background" Value="#0E1A22"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="CaretBrush" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#3A5566"/>
+            <Setter Property="Padding" Value="6,4"/>
+        </Style>
+        <Style TargetType="Label">
+            <Setter Property="Foreground" Value="#E8F0F4"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,0,12,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="11,5"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="18,14,18,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock x:Name="HeadingText" Text="YouTube uploads" FontSize="19" FontWeight="SemiBold"
+                           AutomationProperties.AutomationId="YouTubeHeading"/>
+                <TextBlock x:Name="AccountStatusText" Margin="0,4,0,0" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"
+                           AutomationProperties.AutomationId="YouTubeAccountStatus"/>
+            </StackPanel>
+            <ToggleButton x:Name="AccountToggleButton" Grid.Column="1" VerticalAlignment="Center" Padding="10,5"
+                          Background="#1B2E3A" Foreground="#7FD4FF" BorderBrush="#355061" FontSize="12"
+                          Content="Account / Switch..." Click="AccountToggle_Click"
+                          ToolTip="Show or hide Google OAuth credentials and YouTube channel sign-in"
+                          AutomationProperties.AutomationId="YouTubeAccountToggle"/>
+        </Grid>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <Border x:Name="AccountPanel" Visibility="Collapsed" Background="#101D26" BorderBrush="#263B48" BorderThickness="1"
+                        CornerRadius="6" Padding="14,12" Margin="0,0,0,12"
+                        AutomationProperties.AutomationId="YouTubeAccountPanel">
+                    <StackPanel>
+                        <TextBlock Text="YouTube account &amp; OAuth credentials" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,4"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="11.5" Margin="0,0,0,10"
+                                   Text="Create a Desktop app OAuth 2.0 Client ID in Google Cloud Console with YouTube Data API v3 enabled. Client Secret and refresh token are encrypted for your Windows user alongside your LLM keys in config.json."/>
+                        <Grid x:Name="CredentialFields">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Label Content="Client _ID" Target="{Binding ElementName=ClientIdText}"/>
+                            <TextBox x:Name="ClientIdText" Grid.Column="1"
+                                     AutomationProperties.Name="Google OAuth Client ID" AutomationProperties.AutomationId="YouTubeClientId"/>
+                            <Label Grid.Row="1" Content="Client _Secret" Target="{Binding ElementName=ClientSecretBox}"/>
+                            <PasswordBox x:Name="ClientSecretBox" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"
+                                         AutomationProperties.Name="Google OAuth Client Secret" AutomationProperties.AutomationId="YouTubeClientSecret"/>
+                        </Grid>
+                        <WrapPanel Margin="0,10,0,0">
+                            <Button x:Name="SignInButton" Content="Sign in with Google" Click="SignIn_Click" Margin="0,0,8,0"
+                                    Background="#4DDCC3" Foreground="#10252B" FontWeight="SemiBold"
+                                    AutomationProperties.AutomationId="YouTubeSignIn"/>
+                            <Button x:Name="CancelSignInButton" Content="Cancel sign-in" Click="CancelSignIn_Click" Margin="0,0,8,0" IsEnabled="False"
+                                    AutomationProperties.AutomationId="YouTubeCancelSignIn"/>
+                            <Button x:Name="SignOutButton" Content="Sign out" Click="SignOut_Click" Margin="0,0,8,0"
+                                    AutomationProperties.AutomationId="YouTubeSignOut"/>
+                            <Button x:Name="SaveCredentialsButton" Content="Save credentials" Click="SaveCredentials_Click"
+                                    AutomationProperties.AutomationId="YouTubeSaveCredentials"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="AccountMessageText" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="12" Foreground="#9EB2BE"
+                                   Visibility="Collapsed" AutomationProperties.AutomationId="YouTubeAccountMessage"/>
+                    </StackPanel>
+                </Border>
+
+                <Expander x:Name="TripDefaultsExpander" Header="Trip defaults (description, tags, visibility)"
+                          Foreground="#E8F0F4" Background="#101D26" BorderBrush="#263B48" BorderThickness="1"
+                          Padding="14,10" Margin="0,0,0,12"
+                          AutomationProperties.AutomationId="YouTubeTripDefaultsExpander">
+                    <StackPanel Margin="0,8,0,0">
+                        <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="11.5" Margin="0,0,0,8"
+                                   Text="Set these once per dive trip. They pre-fill new uploads and are used automatically when queueing from Save edited or Queue all remaining."/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Label Content="Default _visibility" Target="{Binding ElementName=DefaultPrivacyChoice}"/>
+                            <ComboBox x:Name="DefaultPrivacyChoice" Grid.Column="1" Width="150" HorizontalAlignment="Left"
+                                      AutomationProperties.Name="Default YouTube visibility" AutomationProperties.AutomationId="YouTubeDefaultPrivacy"/>
+                            <Label Grid.Row="1" Content="Default ta_gs" Target="{Binding ElementName=DefaultTagsText}"/>
+                            <TextBox x:Name="DefaultTagsText" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"
+                                     ToolTip="Comma-separated tags reused across clips (for example: scuba, underwater, cozumel)"
+                                     AutomationProperties.Name="Default YouTube tags" AutomationProperties.AutomationId="YouTubeDefaultTags"/>
+                            <Label Grid.Row="2" Content="Default _description" Target="{Binding ElementName=DefaultDescriptionText}"
+                                   VerticalAlignment="Top" Margin="0,10,12,0"/>
+                            <TextBox x:Name="DefaultDescriptionText" Grid.Row="2" Grid.Column="1" Margin="0,6,0,0"
+                                     MinHeight="48" MaxHeight="100" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                                     AutomationProperties.Name="Default YouTube description" AutomationProperties.AutomationId="YouTubeDefaultDescription"/>
+                        </Grid>
+                        <WrapPanel Margin="0,10,0,0">
+                            <Button x:Name="SaveTripDefaultsButton" Content="Save trip defaults" Click="SaveTripDefaults_Click"
+                                    AutomationProperties.AutomationId="YouTubeSaveTripDefaults"/>
+                            <TextBlock x:Name="TripDefaultsStatus" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="12" Foreground="#4DDCC3"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Expander>
+
+                <Border x:Name="ComposeSection" Background="#101D26" BorderBrush="#263B48" BorderThickness="1"
+                        CornerRadius="6" Padding="14,12" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="Queue a video from this session" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,8"/>
+                        <Grid x:Name="VideoFields">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Label Content="_Video" Target="{Binding ElementName=VideoChoice}"/>
+                            <ComboBox x:Name="VideoChoice" Grid.Column="1" SelectionChanged="VideoChoice_SelectionChanged"
+                                      DisplayMemberPath="Label"
+                                      AutomationProperties.Name="Session video to upload" AutomationProperties.AutomationId="YouTubeVideoChoice"/>
+                            <Label Grid.Row="1" Content="_Title" Target="{Binding ElementName=TitleText}"/>
+                            <TextBox x:Name="TitleText" Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" MaxLength="100"
+                                     AutomationProperties.Name="YouTube video title" AutomationProperties.AutomationId="YouTubeTitle"/>
+                            <Label Grid.Row="2" Content="_Description" Target="{Binding ElementName=DescriptionText}"
+                                   VerticalAlignment="Top" Margin="0,12,12,0"/>
+                            <TextBox x:Name="DescriptionText" Grid.Row="2" Grid.Column="1" Margin="0,8,0,0"
+                                     MinHeight="56" MaxHeight="120" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                                     AutomationProperties.Name="YouTube video description" AutomationProperties.AutomationId="YouTubeDescription"/>
+                            <Label Grid.Row="3" Content="Ta_gs" Target="{Binding ElementName=TagsText}"/>
+                            <TextBox x:Name="TagsText" Grid.Row="3" Grid.Column="1" Margin="0,8,0,0"
+                                     ToolTip="Optional comma-separated tags (for example: scuba, underwater, diving)"
+                                     AutomationProperties.Name="YouTube video tags" AutomationProperties.AutomationId="YouTubeTags"/>
+                            <Label Grid.Row="4" Content="_Visibility" Target="{Binding ElementName=PrivacyChoice}"/>
+                            <WrapPanel Grid.Row="4" Grid.Column="1" Margin="0,8,0,0" VerticalAlignment="Center">
+                                <ComboBox x:Name="PrivacyChoice" Width="150"
+                                          AutomationProperties.Name="YouTube video visibility" AutomationProperties.AutomationId="YouTubePrivacy"/>
+                                <CheckBox x:Name="MadeForKidsChoice" Content="Made for kids" IsChecked="False"
+                                          Foreground="#E8F0F4" VerticalAlignment="Center" Margin="16,0,0,0"
+                                          AutomationProperties.AutomationId="YouTubeMadeForKids"/>
+                            </WrapPanel>
+                            <TextBlock Grid.Row="5" Grid.Column="1" Margin="0,6,0,0" Foreground="#8FA5B3" FontSize="11" TextWrapping="Wrap"
+                                       Text="Unverified Google Cloud projects keep API uploads Private until audited; change visibility anytime in YouTube Studio."/>
+                        </Grid>
+                        <WrapPanel Margin="0,12,0,0">
+                            <Button x:Name="QueueButton" Content="Add to upload queue" Click="Queue_Click" Margin="0,0,8,0"
+                                    Background="#4DDCC3" Foreground="#10252B" FontWeight="SemiBold"
+                                    AutomationProperties.AutomationId="YouTubeUpload"/>
+                            <Button x:Name="QueueAllButton" Content="Queue all remaining" Click="QueueAll_Click"
+                                    ToolTip="Queue every un-uploaded exported or kept video from this session using your trip defaults"
+                                    AutomationProperties.AutomationId="YouTubeQueueAll"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="StatusText" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="12"
+                                   AutomationProperties.AutomationId="YouTubeStatus"/>
+                    </StackPanel>
+                </Border>
+
+                <StackPanel x:Name="QueueSection">
+                    <DockPanel Margin="0,0,0,8">
+                        <Button x:Name="CancelAllButton" DockPanel.Dock="Right" Content="Cancel pending" Click="CancelAll_Click"
+                                Padding="8,3" FontSize="11" Foreground="#F6C761"
+                                AutomationProperties.AutomationId="YouTubeCancelAll"/>
+                        <TextBlock x:Name="QueueHeaderText" Text="Upload queue" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock x:Name="QueueEmptyText" Text="No uploads queued yet. Add a video above or check 'Queue for YouTube upload after export' when saving a video."
+                               Foreground="#8FA5B3" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <ItemsControl x:Name="QueueList" AutomationProperties.AutomationId="YouTubeQueueList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:YouTubeUploadJob}">
+                                <Border Background="#101D26" BorderBrush="#263B48" BorderThickness="1" CornerRadius="6"
+                                        Padding="12,10" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Right" Background="#1B2E3A" BorderBrush="#355061" BorderThickness="1"
+                                                    CornerRadius="9" Padding="8,1" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                <TextBlock Text="{Binding StateLabel}" FontSize="10" FontWeight="Bold" Foreground="#4DDCC3"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13.5"
+                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding VideoPath}"/>
+                                        </DockPanel>
+                                        <TextBlock Foreground="#8FA5B3" FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis">
+                                            <Run Text="{Binding FileName, Mode=OneWay}"/>
+                                            <Run Text=" · "/>
+                                            <Run Text="{Binding FileSizeLabel, Mode=OneWay}"/>
+                                            <Run Text=" · "/>
+                                            <Run Text="{Binding PrivacyLabel, Mode=OneWay}"/>
+                                        </TextBlock>
+                                        <ProgressBar Height="6" Margin="0,8,0,0" Minimum="0" Maximum="100" Value="{Binding ProgressPercent, Mode=OneWay}"
+                                                     Visibility="{Binding IsUploading, Converter={StaticResource BoolVisibility}}"
+                                                     Foreground="#4DDCC3" Background="#0E1A22" BorderBrush="#263B48"/>
+                                        <TextBlock Text="{Binding StatusText}" Margin="0,6,0,0" FontSize="11.5" Foreground="#B8CAD5" TextWrapping="Wrap"/>
+                                        <WrapPanel Margin="0,8,0,0">
+                                            <Button Content="Cancel" Click="CancelJob_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
+                                                    Visibility="{Binding CanCancel, Converter={StaticResource BoolVisibility}}"/>
+                                            <Button Content="Retry" Click="RetryJob_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
+                                                    Visibility="{Binding CanRetry, Converter={StaticResource BoolVisibility}}"/>
+                                            <Button Content="Open on YouTube" Click="OpenWatch_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
+                                                    Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
+                                            <Button Content="YouTube Studio" Click="OpenStudio_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
+                                                    Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
+                                            <Button Content="Copy link" Click="CopyLink_Click" Padding="9,3" FontSize="11"
+                                                    Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="FooterNoteText" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Foreground="#9EB2BE" FontSize="11.5" Margin="0,0,12,0"/>
+            <Button Grid.Column="1" Content="Close" IsCancel="True" Click="Close_Click"/>
+        </Grid>
+    </Grid>
+</Window>

@@ -140,6 +140,9 @@
             <TextBlock x:Name="ConfigPathText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#9EB2BE" FontSize="12"
                        Margin="0,0,12,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
             <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="YouTubeAccountButton" Content="YouTube account..." Click="YouTubeAccount_Click" Margin="0,0,6,0"
+                        ToolTip="Configure Google OAuth credentials and YouTube sign-in stored alongside your LLM keys"
+                        AutomationProperties.AutomationId="LlmYouTubeAccount"/>
                 <Button x:Name="SaveButton" Content="Save settings" IsDefault="True" Click="Save_Click" Margin="0,0,6,0"
                         AutomationProperties.AutomationId="LlmSave"/>
                 <Button Content="Close" IsCancel="True" Click="Close_Click"/>

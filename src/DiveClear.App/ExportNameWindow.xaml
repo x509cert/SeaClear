@@ -29,6 +29,10 @@
                            TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,10,0,0"/>
                 <TextBlock x:Name="BackgroundNote" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#F2B544" Margin="0,8,0,0"
                            Text="For videos, Archive opens the next item right away and encodes this one in the background. Progress appears in the status bar; the original moves to Original only after its save succeeds."/>
+                <CheckBox x:Name="QueueYouTubeChoice" Visibility="Collapsed" Margin="0,12,0,0"
+                          Content="Queue for YouTube upload after export" Foreground="#4DDCC3" FontWeight="SemiBold"
+                          ToolTipService.ShowOnDisabled="True"
+                          AutomationProperties.AutomationId="ExportQueueYouTube"/>
                 <TextBlock x:Name="NameError" TextWrapping="Wrap" Foreground="#FFB5A7" Margin="0,10,0,0"
                            AutomationProperties.AutomationId="ExportNameError"/>
             </StackPanel>

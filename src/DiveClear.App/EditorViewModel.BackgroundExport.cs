@@ -8,7 +8,7 @@ public sealed partial class EditorViewModel
 {
     private sealed record BackgroundExportJob(MediaItem Item, string Source, VideoInfo Video, CorrectionSettings Settings,
         int Rotation, VideoExportOptions Options, string Destination, string Resolution,
-        BitmapSource? EditedThumbnail, BitmapSource? OriginalThumbnail)
+        BitmapSource? EditedThumbnail, BitmapSource? OriginalThumbnail, bool QueueForYouTube = false)
     {
         /// <summary>The corrected, rotated first frame of the exported range; null if it cannot be read.</summary>
         public Task<BitmapSource?> OpeningFrame { get; init; } = Task.FromResult<BitmapSource?>(null);
@@ -88,7 +88,7 @@ public sealed partial class EditorViewModel
     /// Queues the current video for export to a versioned name beside <paramref name="destination"/> and opens the next item.
     /// The original moves to Original only after its export succeeds; a failed or canceled export returns it to the ribbon.
     /// </summary>
-    internal async Task<bool> QueueBackgroundExportAsync(string destination)
+    internal async Task<bool> QueueBackgroundExportAsync(string destination, bool queueForYouTube = false)
     {
         if (!CanReview || video is null || sourcePath is null || disposed)
             return false;
@@ -103,7 +103,8 @@ public sealed partial class EditorViewModel
         var exportSettings = settings;
         int exportRotation = rotationDegrees;
         var job = new BackgroundExportJob(item, source, video, settings, rotationDegrees, options,
-            Path.GetFullPath(destination), ExportResolutionLabel, editedThumbnail, FileActivityLog.Snapshot(originalBitmap, rotationDegrees))
+            Path.GetFullPath(destination), ExportResolutionLabel, editedThumbnail, FileActivityLog.Snapshot(originalBitmap, rotationDegrees),
+            queueForYouTube)
         {
             OpeningFrame = Task.Run(() => ReadOpeningFrameAsync(exportVideo, exportSettings, options.Corrections, exportRotation))
         };
@@ -177,6 +178,20 @@ public sealed partial class EditorViewModel
                 cancellation.Token.ThrowIfCancellationRequested();
                 string saved = ExportFileNames.Publish(temporary, job.Destination, job.Resolution);
                 ActivityLog.Record(FileActivityKind.SavedEdit, saved, job.Source, job.EditedThumbnail);
+                string ytNote = "";
+                if (job.QueueForYouTube && !disposed)
+                {
+                    try
+                    {
+                        YouTubeQueue.EnqueueWithDefaults(saved);
+                        ytNote = " Queued for YouTube upload.";
+                    }
+                    catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+                        or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException or InvalidDataException)
+                    {
+                        ytNote = $" Could not queue for YouTube: {ex.Message}";
+                    }
+                }
                 string moved;
                 try
                 {
@@ -192,7 +207,7 @@ public sealed partial class EditorViewModel
                 bool starred = StarStore.Transfer(job.Source, saved);
                 ActivityLog.Record(FileActivityKind.ArchivedOriginal, moved, job.Source, job.OriginalThumbnail);
                 PushReviewUndo(new(ReviewAction.KeepCorrected, job.Source, moved, saved, null, starred));
-                BackgroundExportStatus = $"Background: {SavedFileStatus(saved)} Original moved to Original.";
+                BackgroundExportStatus = $"Background: {SavedFileStatus(saved)} Original moved to Original.{ytNote}";
             }
             catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
             {

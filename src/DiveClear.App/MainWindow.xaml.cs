@@ -474,7 +474,7 @@ public partial class MainWindow : Window
             ActivityWindow.Close();
             return;
         }
-        ActivityWindow = new FileActivityWindow(Editor, info => StartExternalProcess(info)) { Owner = this };
+        ActivityWindow = new FileActivityWindow(Editor, info => StartExternalProcess(info), ShowYouTubeUpload) { Owner = this };
         ActivityWindow.Closed += (_, _) => ActivityWindow = null;
         ActivityWindow.Show();
     }
@@ -537,8 +537,41 @@ public partial class MainWindow : Window
 
     private void About_Click(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
 
-    internal LlmConnectionStore ConnectionStore { get; set; } = new();
+    internal LlmConnectionStore ConnectionStore
+    {
+        get => Editor.YouTubeQueue.Store;
+        set => Editor.YouTubeQueue.Store = value;
+    }
     internal LlmConnectionWindow? ConnectionWindow { get; private set; }
+    internal YouTubeUploadService YouTubeService
+    {
+        get => Editor.YouTubeQueue.Service;
+        set => Editor.YouTubeQueue.Service = value;
+    }
+    internal YouTubeUploadWindow? YouTubeWindow { get; private set; }
+
+    private void PostToYouTube_Click(object sender, RoutedEventArgs e)
+    {
+        Editor.ActivityLog.Refresh();
+        ShowYouTubeUpload(Editor.ActivityLog.LatestPublishableVideo?.Path);
+    }
+
+    internal void ShowYouTubeUpload(string? videoPath)
+    {
+        if (YouTubeWindow is not null)
+        {
+            if (YouTubeWindow.WindowState == WindowState.Minimized)
+                YouTubeWindow.WindowState = WindowState.Normal;
+            if (videoPath is not null)
+                YouTubeWindow.SelectVideo(videoPath);
+            YouTubeWindow.Activate();
+            return;
+        }
+        var window = new YouTubeUploadWindow(Editor, videoPath, ConnectionStore, YouTubeService) { Owner = this };
+        YouTubeWindow = window;
+        window.Closed += (_, _) => YouTubeWindow = null;
+        window.Show();
+    }
 
     private void LlmConnection_Click(object sender, RoutedEventArgs e) => ShowLlmConnection();
 
@@ -776,9 +809,25 @@ public partial class MainWindow : Window
     {
         if (!Editor.CanEdit || !IsLoaded)
             return;
+        bool youTubeSignedIn = false;
+        string? youTubeChannel = null;
+        if (Editor.IsVideo)
+        {
+            try
+            {
+                var yt = ConnectionStore.Load().YouTube;
+                youTubeSignedIn = yt.IsSignedIn;
+                youTubeChannel = string.IsNullOrWhiteSpace(yt.ChannelTitle) ? null : yt.ChannelTitle;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+                or System.Security.Cryptography.CryptographicException or InvalidDataException or ArgumentException or FormatException)
+            {
+            }
+        }
         var dialog = new ExportNameWindow(destination, SaveEditedButton,
             Editor.IsVideo ? Editor.ExportFormat : null,
-            Editor.ExportResolution, Editor.SourceVideo, Editor.ExportFade)
+            Editor.ExportResolution, Editor.SourceVideo, Editor.ExportFade,
+            youTubeSignedIn, youTubeChannel)
         { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
@@ -787,12 +836,23 @@ public partial class MainWindow : Window
         // Archiving a video moves on immediately; the export finishes in the background.
         if (dialog.ArchiveAndMoveOn && Editor.IsVideo)
         {
-            await Editor.QueueBackgroundExportAsync(dialog.Destination);
+            await Editor.QueueBackgroundExportAsync(dialog.Destination, queueForYouTube: dialog.QueueForYouTube);
             return;
         }
         var saved = await Editor.ExportVersionedAsync(dialog.Destination);
-        if (saved is not null && dialog.ArchiveAndMoveOn)
-            await Editor.ArchiveExportedAsync(saved);
+        if (saved is not null)
+        {
+            if (dialog.QueueForYouTube && Editor.IsVideo)
+            {
+                try { Editor.YouTubeQueue.EnqueueWithDefaults(saved.Path); }
+                catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+                    or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException or InvalidDataException)
+                {
+                }
+            }
+            if (dialog.ArchiveAndMoveOn)
+                await Editor.ArchiveExportedAsync(saved);
+        }
     }
 
     internal bool ConfigureVideoExportOptions(bool force = false)

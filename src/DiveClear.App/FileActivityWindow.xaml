@@ -161,6 +161,11 @@
                                                 <Button Content="Recycle" Click="Recycle_Click" Style="{StaticResource EditorAction}"
                                                         Foreground="#FF8C95" ToolTip="Move this file to the Recycle Bin"
                                                         AutomationProperties.AutomationId="ActivityRecycle"/>
+                                                <Button Content="{Binding YouTubeActionLabel}" Click="PostToYouTube_Click" Style="{StaticResource EntryAction}"
+                                                        Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                                                        IsEnabled="{Binding CanPostToYouTube}"
+                                                        Foreground="#4DDCC3" ToolTip="{Binding YouTubeToolTip}"
+                                                        AutomationProperties.AutomationId="ActivityPostToYouTube"/>
                                                 <Button Click="ShowInFolder_Click" Style="{StaticResource EntryAction}" Padding="7,4"
                                                         IsEnabled="True" ToolTip="{Binding LocationLabel}"
                                                         AutomationProperties.Name="{Binding LocationLabel}"

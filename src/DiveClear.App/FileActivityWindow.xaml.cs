@@ -10,11 +10,13 @@ public partial class FileActivityWindow : Window
 {
     private readonly EditorViewModel editor;
     private readonly Action<ProcessStartInfo> startProcess;
+    private readonly Action<string>? postToYouTube;
 
-    public FileActivityWindow(EditorViewModel editor, Action<ProcessStartInfo> startProcess)
+    public FileActivityWindow(EditorViewModel editor, Action<ProcessStartInfo> startProcess, Action<string>? postToYouTube = null)
     {
         this.editor = editor;
         this.startProcess = startProcess;
+        this.postToYouTube = postToYouTube;
         InitializeComponent();
         DataContext = editor;
         Activated += (_, _) => editor.ActivityLog.Refresh();
@@ -83,6 +85,19 @@ public partial class FileActivityWindow : Window
     {
         if (EntryOf(sender) is { } entry)
             await RecycleAsync(entry);
+    }
+
+    private void PostToYouTube_Click(object sender, RoutedEventArgs e)
+    {
+        if (EntryOf(sender) is not { } entry)
+            return;
+        entry.Refresh();
+        if (!entry.CanPostToYouTube)
+            return;
+        if (postToYouTube is not null)
+            postToYouTube(entry.Path);
+        else
+            new YouTubeUploadWindow(editor, entry.Path) { Owner = this }.Show();
     }
 
     private void ShowInFolder_Click(object sender, RoutedEventArgs e)

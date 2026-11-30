@@ -133,9 +133,21 @@ public partial class LlmConnectionWindow : Window
             return;
         try
         {
+            var latestYouTube = settings.YouTube;
+            try
+            {
+                if (File.Exists(store.FilePath))
+                    latestYouTube = store.Load().YouTube;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+                or CryptographicException or InvalidDataException or ArgumentException or FormatException)
+            {
+                // Keep in-memory YouTube settings if the existing file is unreadable.
+            }
             var saved = settings.WithProfile(provider, ReadProfile()) with
             {
-                SelectedProvider = makeDefault ? provider : settings.SelectedProvider
+                SelectedProvider = makeDefault ? provider : settings.SelectedProvider,
+                YouTube = latestYouTube
             };
             store.Save(saved);
             settings = saved;
@@ -145,6 +157,21 @@ public partial class LlmConnectionWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or ArgumentException)
         {
             ConnectionStatus.Text = ex is ArgumentException ? ex.Message : "Could not save settings. Check access to the config folder.";
+        }
+    }
+
+    private void YouTubeAccount_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new YouTubeUploadWindow(null, null, store, new YouTubeUploadService(), accountOnly: true) { Owner = this };
+        window.ShowDialog();
+        try
+        {
+            if (File.Exists(store.FilePath))
+                settings = settings with { YouTube = store.Load().YouTube };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+            or CryptographicException or InvalidDataException or ArgumentException or FormatException)
+        {
         }
     }
 

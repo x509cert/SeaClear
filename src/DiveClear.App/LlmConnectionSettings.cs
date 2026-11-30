@@ -7,6 +7,60 @@ namespace DiveClear.App;
 
 internal enum LlmProvider { OpenAI, Claude, xAI, Gemini }
 
+internal enum YouTubePrivacy { Unlisted, Private, Public }
+
+internal sealed record YouTubeConnectionSettings(
+    string ClientId = "",
+    string ClientSecret = "",
+    string RefreshToken = "",
+    string ChannelTitle = "",
+    YouTubePrivacy DefaultPrivacy = YouTubePrivacy.Unlisted,
+    string DefaultDescription = "",
+    string DefaultTags = "")
+{
+    internal bool HasOAuthClient => !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret);
+    internal bool IsSignedIn => HasOAuthClient && !string.IsNullOrWhiteSpace(RefreshToken);
+
+    internal void Validate(bool requireClient = false, bool requireSignIn = false)
+    {
+        ValidateSingleLine(ClientId, "Google OAuth Client ID");
+        ValidateSingleLine(ClientSecret, "Google OAuth Client Secret");
+        ValidateSingleLine(RefreshToken, "YouTube refresh token");
+        ValidateSingleLine(ChannelTitle, "YouTube channel title");
+        ValidateSingleLine(DefaultTags, "Default YouTube tags");
+        if (DefaultDescription is null)
+            throw new ArgumentException("Default YouTube description cannot be null.");
+        if (!Enum.IsDefined(DefaultPrivacy))
+            throw new ArgumentException("Select Unlisted, Private, or Public.");
+        if (requireClient && !HasOAuthClient)
+            throw new ArgumentException("Enter your Google OAuth Client ID and Client Secret first.");
+        if (requireSignIn && !IsSignedIn)
+            throw new ArgumentException("Sign in to YouTube before uploading.");
+    }
+
+    internal YouTubeUploadMetadata CreateDefaultMetadata(string videoPath)
+    {
+        string rawTitle = System.IO.Path.GetFileNameWithoutExtension(videoPath).Trim();
+        string title = rawTitle.Length <= YouTubeUploadMetadata.MaxTitleLength
+            ? rawTitle
+            : rawTitle[..YouTubeUploadMetadata.MaxTitleLength];
+        if (title.Length == 0)
+            title = "SeaClear video";
+        return new YouTubeUploadMetadata(
+            title,
+            DefaultDescription.Trim(),
+            YouTubeUploadMetadata.ParseTags(DefaultTags),
+            DefaultPrivacy,
+            MadeForKids: false);
+    }
+
+    private static void ValidateSingleLine(string value, string name)
+    {
+        if (value is null || value.Contains('\r') || value.Contains('\n'))
+            throw new ArgumentException($"{name} must be a single line.");
+    }
+}
+
 internal sealed record LlmConnectionProfile(string Uri, string Model, string AccessKey, bool? ConnectionVerified = null)
 {
     internal static LlmConnectionProfile Default(LlmProvider provider) => provider switch
@@ -40,6 +94,7 @@ internal sealed record LlmConnectionSettings
     public LlmConnectionProfile Claude { get; init; } = LlmConnectionProfile.Default(LlmProvider.Claude);
     public LlmConnectionProfile XAI { get; init; } = LlmConnectionProfile.Default(LlmProvider.xAI);
     public LlmConnectionProfile Gemini { get; init; } = LlmConnectionProfile.Default(LlmProvider.Gemini);
+    public YouTubeConnectionSettings YouTube { get; init; } = new();
 
     internal LlmConnectionProfile Profile(LlmProvider provider) => provider switch
     {
@@ -86,8 +141,11 @@ internal sealed class LlmConnectionStore(string? path = null)
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SeaClear", "config.json");
 
     private sealed record StoredProfile(string Uri, string Model, string EncryptedAccessKey, bool? ConnectionVerified = null);
+    private sealed record StoredYouTube(string ClientId, string EncryptedClientSecret, string EncryptedRefreshToken,
+        string ChannelTitle = "", string DefaultPrivacy = "Unlisted",
+        string DefaultDescription = "", string DefaultTags = "");
     private sealed record StoredSettings(string SelectedProvider, StoredProfile OpenAI, StoredProfile Claude,
-        StoredProfile? XAI = null, StoredProfile? Gemini = null);
+        StoredProfile? XAI = null, StoredProfile? Gemini = null, StoredYouTube? YouTube = null);
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     internal LlmConnectionSettings Load()
@@ -107,13 +165,31 @@ internal sealed class LlmConnectionStore(string? path = null)
             result.Validate(requireKey: false);
             return result;
         }
+        YouTubeConnectionSettings ReadYouTube(StoredYouTube? youtube)
+        {
+            if (youtube is null)
+                return new();
+            if (!Enum.TryParse<YouTubePrivacy>(youtube.DefaultPrivacy, out var privacy) || !Enum.IsDefined(privacy))
+                privacy = YouTubePrivacy.Unlisted;
+            var result = new YouTubeConnectionSettings(
+                youtube.ClientId ?? "",
+                Unprotect(youtube.EncryptedClientSecret ?? ""),
+                Unprotect(youtube.EncryptedRefreshToken ?? ""),
+                youtube.ChannelTitle ?? "",
+                privacy,
+                youtube.DefaultDescription ?? "",
+                youtube.DefaultTags ?? "");
+            result.Validate(requireClient: false, requireSignIn: false);
+            return result;
+        }
         return new()
         {
             SelectedProvider = selected,
             OpenAI = Read(stored.OpenAI),
             Claude = Read(stored.Claude),
             XAI = stored.XAI is null ? LlmConnectionProfile.Default(LlmProvider.xAI) : Read(stored.XAI),
-            Gemini = stored.Gemini is null ? LlmConnectionProfile.Default(LlmProvider.Gemini) : Read(stored.Gemini)
+            Gemini = stored.Gemini is null ? LlmConnectionProfile.Default(LlmProvider.Gemini) : Read(stored.Gemini),
+            YouTube = ReadYouTube(stored.YouTube)
         };
     }
 
@@ -125,9 +201,19 @@ internal sealed class LlmConnectionStore(string? path = null)
         settings.Claude.Validate(requireKey: false);
         settings.XAI.Validate(requireKey: false);
         settings.Gemini.Validate(requireKey: false);
+        settings.YouTube.Validate(requireClient: false, requireSignIn: false);
         StoredProfile Write(LlmConnectionProfile profile) => new(profile.Uri.Trim(), profile.Model.Trim(), Protect(profile.AccessKey.Trim()), profile.ConnectionVerified);
+        var yt = settings.YouTube;
+        var storedYouTube = new StoredYouTube(
+            yt.ClientId.Trim(),
+            Protect(yt.ClientSecret.Trim()),
+            Protect(yt.RefreshToken.Trim()),
+            yt.ChannelTitle.Trim(),
+            yt.DefaultPrivacy.ToString(),
+            yt.DefaultDescription.Trim(),
+            yt.DefaultTags.Trim());
         var stored = new StoredSettings(settings.SelectedProvider.ToString(), Write(settings.OpenAI), Write(settings.Claude),
-            Write(settings.XAI), Write(settings.Gemini));
+            Write(settings.XAI), Write(settings.Gemini), storedYouTube);
         string directory = Path.GetDirectoryName(Path.GetFullPath(FilePath))!;
         Directory.CreateDirectory(directory);
         string temporary = Path.Combine(directory, $"config-{Guid.NewGuid():N}.tmp");
@@ -141,6 +227,13 @@ internal sealed class LlmConnectionStore(string? path = null)
             if (File.Exists(temporary))
                 File.Delete(temporary);
         }
+    }
+
+    internal void SaveYouTube(YouTubeConnectionSettings youtube)
+    {
+        youtube.Validate(requireClient: false, requireSignIn: false);
+        var current = File.Exists(FilePath) ? Load() : new LlmConnectionSettings();
+        Save(current with { YouTube = youtube });
     }
 
     private static string Protect(string key)

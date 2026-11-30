@@ -22,6 +22,7 @@ public sealed class FileActivity : INotifyPropertyChanged
         Frozen(Color.FromRgb(0xFF, 0x6A, 0x75))
     ];
     private FileActivityState state;
+    private string? youTubeUrl;
 
     internal FileActivity(FileActivityKind kind, string path, string? sourcePath, BitmapSource? thumbnail, DateTime time)
     {
@@ -77,6 +78,7 @@ public sealed class FileActivity : INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new(nameof(IsAvailable)));
             PropertyChanged?.Invoke(this, new(nameof(CanView)));
             PropertyChanged?.Invoke(this, new(nameof(CanReload)));
+            PropertyChanged?.Invoke(this, new(nameof(CanPostToYouTube)));
             PropertyChanged?.Invoke(this, new(nameof(ReloadLabel)));
             PropertyChanged?.Invoke(this, new(nameof(LocationLabel)));
             PropertyChanged?.Invoke(this, new(nameof(StateLabel)));
@@ -86,15 +88,32 @@ public sealed class FileActivity : INotifyPropertyChanged
     public bool IsAvailable => state == FileActivityState.Available;
     public bool CanReload => IsAvailable || state == FileActivityState.Recycled && RecycledItem is not null;
     public bool CanView => CanReload;
+    public bool CanPostToYouTube => IsVideo && IsAvailable
+        && Kind is FileActivityKind.SavedEdit or FileActivityKind.KeptUnchanged;
+    public string? YouTubeUrl => youTubeUrl;
+    public bool IsUploadedToYouTube => !string.IsNullOrWhiteSpace(youTubeUrl);
+    public string YouTubeActionLabel => IsUploadedToYouTube ? "YouTube ✓" : "Post to YouTube";
+    public string YouTubeToolTip => IsUploadedToYouTube
+        ? $"Uploaded to YouTube ({youTubeUrl}). Click to open YouTube Uploads."
+        : "Queue this video for upload to YouTube";
     public string ReloadLabel => state == FileActivityState.Recycled ? "Restore to edit" : "Reload to edit";
     public string LocationLabel => state == FileActivityState.Recycled ? "Open Recycle Bin" : "Show in File Explorer";
 
     public string StateLabel => state switch
     {
-        FileActivityState.Available => "On disk",
+        FileActivityState.Available => IsUploadedToYouTube ? "On disk · YouTube ✓" : "On disk",
         FileActivityState.Recycled => "In Recycle Bin",
         _ => "Moved or missing"
     };
+
+    internal void MarkUploadedToYouTube(string watchUrl)
+    {
+        if (string.Equals(youTubeUrl, watchUrl, StringComparison.Ordinal))
+            return;
+        youTubeUrl = watchUrl;
+        foreach (string name in new[] { nameof(YouTubeUrl), nameof(IsUploadedToYouTube), nameof(YouTubeActionLabel), nameof(YouTubeToolTip), nameof(StateLabel) })
+            PropertyChanged?.Invoke(this, new(name));
+    }
 
     internal void Refresh()
     {
@@ -136,6 +155,33 @@ public sealed class FileActivityLog : INotifyPropertyChanged
     public int SavedCount => CountOf(FileActivityKind.SavedEdit);
     public int MovedCount => CountOf(FileActivityKind.ArchivedOriginal) + CountOf(FileActivityKind.KeptUnchanged);
     public int RecycledCount => CountOf(FileActivityKind.Recycled);
+    public FileActivity? LatestPublishableVideo => Entries.FirstOrDefault(entry => entry.CanPostToYouTube);
+    public bool HasPublishableVideo => LatestPublishableVideo is not null;
+    public IReadOnlyList<FileActivity> PublishableVideos()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<FileActivity>();
+        foreach (var entry in Entries)
+        {
+            if (entry.CanPostToYouTube && seen.Add(entry.Path))
+                list.Add(entry);
+        }
+        return list;
+    }
+
+    internal void MarkUploadedToYouTube(string videoPath, string watchUrl)
+    {
+        string full = System.IO.Path.GetFullPath(videoPath);
+        foreach (var entry in Entries)
+        {
+            if (string.Equals(entry.Path, full, StringComparison.OrdinalIgnoreCase))
+                entry.MarkUploadedToYouTube(watchUrl);
+        }
+        NotifyPublishableVideo();
+    }
+    public string PostToYouTubeToolTip => LatestPublishableVideo is { } video
+        ? $"Post {video.FileName} to YouTube"
+        : "Export or keep a video first to post it to YouTube";
     public string Summary => IsEmpty ? "No files written yet"
         : $"{Plural(SavedCount, "saved edit")} · {Plural(MovedCount, "move")} · {RecycledCount} recycled";
 
@@ -154,8 +200,7 @@ public sealed class FileActivityLog : INotifyPropertyChanged
             }
         }
         Entries.Insert(0, entry);
-        foreach (string name in new[] { nameof(Count), nameof(IsEmpty), nameof(SavedCount), nameof(MovedCount), nameof(RecycledCount), nameof(Summary) })
-            PropertyChanged?.Invoke(this, new(name));
+        NotifySummary();
         return entry;
     }
 
@@ -163,12 +208,27 @@ public sealed class FileActivityLog : INotifyPropertyChanged
     {
         foreach (var entry in Entries)
             entry.Refresh();
+        NotifyPublishableVideo();
     }
 
     internal void MarkRestored(string recycledItem, string path)
     {
         foreach (var entry in Entries.Where(entry => entry.RecycledItem == recycledItem))
             entry.MarkRestored(path);
+        NotifyPublishableVideo();
+    }
+
+    private void NotifySummary()
+    {
+        foreach (string name in new[] { nameof(Count), nameof(IsEmpty), nameof(SavedCount), nameof(MovedCount), nameof(RecycledCount), nameof(Summary) })
+            PropertyChanged?.Invoke(this, new(name));
+        NotifyPublishableVideo();
+    }
+
+    private void NotifyPublishableVideo()
+    {
+        foreach (string name in new[] { nameof(LatestPublishableVideo), nameof(HasPublishableVideo), nameof(PostToYouTubeToolTip) })
+            PropertyChanged?.Invoke(this, new(name));
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

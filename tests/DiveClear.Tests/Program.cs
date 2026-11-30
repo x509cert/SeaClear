@@ -125,6 +125,11 @@ internal static partial class Program
                     await RunLlmConnectionTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--youtube-only"))
+                {
+                    await RunYouTubeTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--fullscreen-photos-only"))
                 {
                     await RunFullscreenPhotoTests();
@@ -259,6 +264,7 @@ internal static partial class Program
                 await RunStarredTests();
                 await RunIdentifyTests();
                 await RunLlmConnectionTests();
+                await RunYouTubeTests();
             }
             catch (Exception ex)
             {

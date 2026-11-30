@@ -106,6 +106,17 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             return null;
         };
         CorrectionKeyframes = new(correctionKeyframes);
+        YouTubeQueue = new(ActivityLog);
+        ActivityLog.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(FileActivityLog.HasPublishableVideo))
+                Notify(nameof(ShowYouTubeBarButton));
+        };
+        YouTubeQueue.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(YouTubeUploadQueue.HasJobs))
+                Notify(nameof(ShowYouTubeBarButton));
+        };
         SubscribeToStars();
     }
 
@@ -140,6 +151,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public string Metadata => metadata;
     public string? SourcePath => sourcePath;
     public FileActivityLog ActivityLog { get; } = new();
+    public YouTubeUploadQueue YouTubeQueue { get; }
+    public bool ShowYouTubeBarButton => ActivityLog.HasPublishableVideo || YouTubeQueue.HasJobs;
     public string WorkingFolder => sourcePath is null ? folderPath ?? "" : Path.GetDirectoryName(sourcePath) ?? "";
     public bool UseDirectXExport { get => useDirectXExport; set { if (CanOpen) { useDirectXExport = value; Notify(); } } }
     public bool UseHardwareEncoding { get => useHardwareEncoding; set { if (CanOpen) { useHardwareEncoding = value; Notify(); } } }
@@ -2493,5 +2506,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         CancelPreload();
         backgroundCancellation?.Cancel();
         backgroundQueue.Clear();
+        YouTubeQueue.Dispose();
     }
 }

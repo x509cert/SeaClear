@@ -11,11 +11,12 @@ public partial class ExportNameWindow : Window
     private readonly FrameworkElement? saveAnchor;
     internal string Destination { get; private set; }
     internal bool ArchiveAndMoveOn => ArchiveAndNext.IsChecked == true;
+    internal bool QueueForYouTube => QueueYouTubeChoice.Visibility == Visibility.Visible && QueueYouTubeChoice.IsChecked == true;
     internal VideoExportOptionsControl? VideoOptions => VideoSettings.Visibility == Visibility.Visible ? VideoSettings : null;
 
     internal ExportNameWindow(string requestedPath, FrameworkElement? saveAnchor = null, VideoExportFormat? videoFormat = null,
         VideoExportResolution resolution = VideoExportResolution.Original,
-        VideoInfo? video = null, VideoFadeSettings? fade = null)
+        VideoInfo? video = null, VideoFadeSettings? fade = null, bool youTubeSignedIn = false, string? youTubeChannel = null)
     {
         InitializeComponent();
         this.requestedPath = Destination = requestedPath;
@@ -26,6 +27,11 @@ public partial class ExportNameWindow : Window
             VideoSettings.Configure(videoFormat.Value, resolution, video, fade);
             VideoSettings.Visibility = Visibility.Visible;
             BackgroundNote.Visibility = Visibility.Visible;
+            QueueYouTubeChoice.Visibility = Visibility.Visible;
+            QueueYouTubeChoice.IsEnabled = youTubeSignedIn;
+            QueueYouTubeChoice.ToolTip = youTubeSignedIn
+                ? $"Automatically add the exported video to the background YouTube upload queue ({youTubeChannel ?? "connected channel"}) using your saved trip defaults."
+                : "Sign in to YouTube first (Configure LLM → YouTube account...) to auto-queue video exports.";
         }
         if (saveAnchor is not null)
             WindowStartupLocation = WindowStartupLocation.Manual;
