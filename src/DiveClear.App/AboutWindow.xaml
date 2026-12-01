@@ -28,9 +28,9 @@
         </StackPanel>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
-                <TextBlock Text="Why I wrote SeaClear" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                <TextBlock Text="Why I created SeaClear" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
                 <TextBlock TextWrapping="Wrap" Margin="0,0,0,12"
-                           Text="I wrote SeaClear to make the dive picture workflow fast: open a folder, review hundreds of photos and video clips, correct the color, and save, keep, or delete each shot."/>
+                           Text="I created SeaClear to make the dive picture workflow fast: open a folder, review hundreds of photos and video clips, correct the color, and save, keep, or delete each shot."/>
                 <TextBlock TextWrapping="Wrap"
                            Text="Most tools for good dive photo and video editing are heavy, complex editors. I wanted a tool that does one thing and does it well. SeaClear focuses only on color correction, with a quick workflow from one shot to the next."/>
             </StackPanel>

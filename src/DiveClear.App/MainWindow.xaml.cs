@@ -133,6 +133,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             HidePhotoHover();
+            SetBlurryScanIndicator(false);
             blurScanCancellation?.Cancel();
             blurScanCancellation?.Dispose();
             blurScanCancellation = null;
@@ -659,6 +660,26 @@ public partial class MainWindow : Window
             Editor.ReportStatus("No blurry photos found in this folder.");
     }
 
+    private void SetBlurryScanIndicator(bool scanning)
+    {
+        if (scanning)
+        {
+            BlurryScanIndicator.Visibility = Visibility.Visible;
+            var flash = new DoubleAnimation(1.0, 0.25, TimeSpan.FromMilliseconds(550))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            BlurryScanIndicator.BeginAnimation(UIElement.OpacityProperty, flash);
+        }
+        else
+        {
+            BlurryScanIndicator.BeginAnimation(UIElement.OpacityProperty, null);
+            BlurryScanIndicator.Opacity = 1.0;
+            BlurryScanIndicator.Visibility = Visibility.Collapsed;
+        }
+    }
+
     internal async Task<BlurryPhotosWindow?> CheckForBlurryPhotosAsync(
         double blurThreshold = DiveClear.Core.PhotoBlurDetector.DefaultBlurThreshold,
         bool openEvenIfNoneBelowDefault = false)
@@ -669,6 +690,7 @@ public partial class MainWindow : Window
         blurScanCancellation = cancellation;
         string scannedFolder = Editor.WorkingFolder;
 
+        SetBlurryScanIndicator(true);
         IReadOnlyList<BlurryPhotoCandidate> scanned;
         try
         {
@@ -678,6 +700,11 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             return null;
+        }
+        finally
+        {
+            if (ReferenceEquals(blurScanCancellation, cancellation))
+                SetBlurryScanIndicator(false);
         }
 
         bool hasMatches = openEvenIfNoneBelowDefault

@@ -15,18 +15,22 @@ public partial class BurstWindow : Window
 {
     private const int TileEdge = 480;
     private static readonly Brush SelectedBrush = Frozen(Color.FromRgb(0x4D, 0xDC, 0xC3));
+    private static readonly Brush MarkedBrush = Frozen(Color.FromRgb(0xCC, 0x56, 0x60));
     private static readonly Brush NormalBrush = Frozen(Color.FromRgb(0x2A, 0x3C, 0x48));
     private readonly EditorViewModel editor;
     private readonly Dictionary<string, PhotoFrame> sources = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (Border Tile, Image Image)> tiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (Border Tile, Image Image, CheckBox DeleteBox)> tiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> markedForDeletion = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer renderDelay;
     private IReadOnlyList<MediaItem> items = [];
     private CancellationTokenSource? renderCancellation;
     private bool closed;
     private bool closing;
+    private bool deleting;
 
     /// <summary>The latest tile render; tests await it.</summary>
     internal Task RenderTask { get; private set; } = Task.CompletedTask;
+    internal Task DeleteTask { get; private set; } = Task.CompletedTask;
     internal IReadOnlyList<MediaItem> Items => items;
 
     public BurstWindow(EditorViewModel editor)
@@ -96,6 +100,7 @@ public partial class BurstWindow : Window
             tiles.Clear();
             foreach (var key in sources.Keys.Except(items.Select(item => item.Path), StringComparer.OrdinalIgnoreCase).ToArray())
                 sources.Remove(key);
+            markedForDeletion.IntersectWith(items.Select(item => item.Path));
             foreach (var item in items)
                 TilePanel.Children.Add(CreateTile(item));
             Render();
@@ -103,7 +108,7 @@ public partial class BurstWindow : Window
         Title = $"Burst - {items.Count} photos";
         TitleText.Text = $"Burst of {items.Count} photos";
         UpdateSelection();
-        UpdateSaveButton();
+        UpdateActionButtons();
     }
 
     private Border CreateTile(MediaItem item)
@@ -118,9 +123,35 @@ public partial class BurstWindow : Window
             Margin = new Thickness(2, 6, 2, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        var deleteBox = new CheckBox
+        {
+            Content = "Mark for deletion",
+            IsChecked = markedForDeletion.Contains(item.Path),
+            Foreground = new SolidColorBrush(Color.FromRgb(0xE8, 0xF0, 0xF4)),
+            FontSize = 12,
+            Margin = new Thickness(2, 6, 2, 0),
+            ToolTip = "Mark this photo to move to the Recycle Bin when clicking Delete marked",
+        };
+        AutomationProperties.SetAutomationId(deleteBox, "BurstMarkForDeletion");
+        AutomationProperties.SetName(deleteBox, $"Mark {item.FileName} for deletion");
+        deleteBox.PreviewMouseLeftButtonUp += (_, e) => e.Handled = false;
+        deleteBox.MouseLeftButtonUp += (_, e) => e.Handled = true;
+        deleteBox.Checked += (_, _) =>
+        {
+            markedForDeletion.Add(item.Path);
+            UpdateSelection();
+            UpdateActionButtons();
+        };
+        deleteBox.Unchecked += (_, _) =>
+        {
+            markedForDeletion.Remove(item.Path);
+            UpdateSelection();
+            UpdateActionButtons();
+        };
         var panel = new StackPanel();
         panel.Children.Add(image);
         panel.Children.Add(label);
+        panel.Children.Add(deleteBox);
         var tile = new Border
         {
             Width = 380,
@@ -137,25 +168,103 @@ public partial class BurstWindow : Window
         AutomationProperties.SetName(tile, item.FileName);
         tile.MouseLeftButtonUp += async (_, e) =>
         {
+            if (e.OriginalSource is DependencyObject source && IsInside(source, deleteBox))
+                return;
             e.Handled = true;
             int index = editor.MediaItems.IndexOf(item);
             if (index >= 0)
                 await editor.SelectMediaAsync(index);
         };
-        tiles[item.Path] = (tile, image);
+        tiles[item.Path] = (tile, image, deleteBox);
         return tile;
+    }
+
+    private static bool IsInside(DependencyObject source, DependencyObject ancestor)
+    {
+        for (DependencyObject? current = source; current is not null; current = VisualTreeHelper.GetParent(current))
+            if (ReferenceEquals(current, ancestor))
+                return true;
+        return false;
     }
 
     private void UpdateSelection()
     {
         foreach (var (path, tile) in tiles)
-            tile.Tile.BorderBrush = string.Equals(path, editor.SourcePath, StringComparison.OrdinalIgnoreCase) ? SelectedBrush : NormalBrush;
+        {
+            bool isSelected = string.Equals(path, editor.SourcePath, StringComparison.OrdinalIgnoreCase);
+            bool isMarked = markedForDeletion.Contains(path);
+            tile.Tile.BorderBrush = isMarked ? MarkedBrush : isSelected ? SelectedBrush : NormalBrush;
+        }
     }
 
-    private void UpdateSaveButton()
+    private void UpdateSaveButton() => UpdateActionButtons();
+
+    private void UpdateActionButtons()
     {
+        int marked = markedForDeletion.Count;
         SaveAllButton.Content = $"Save all with this correction ({items.Count})";
-        SaveAllButton.IsEnabled = editor.CanReview && items.Count > 1;
+        SaveAllButton.IsEnabled = !deleting && editor.CanReview && items.Count > 1;
+        DeleteMarkedButton.Content = marked > 0 ? $"Delete marked ({marked})" : "Delete marked";
+        DeleteMarkedButton.IsEnabled = !deleting && editor.CanOpen && marked > 0;
+        SelectAllButton.IsEnabled = !deleting && items.Count > 0 && marked < items.Count;
+        ClearAllButton.IsEnabled = !deleting && marked > 0;
+        CloseButton.IsEnabled = !deleting;
+        DeleteSummaryText.Text = marked == 0
+            ? "Check any photos you want to move to the Recycle Bin."
+            : $"{marked} of {items.Count} marked for deletion (moves to Recycle Bin).";
+    }
+
+    private void SelectAll_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var (path, tile) in tiles)
+        {
+            markedForDeletion.Add(path);
+            tile.DeleteBox.IsChecked = true;
+        }
+        UpdateSelection();
+        UpdateActionButtons();
+    }
+
+    private void ClearAll_Click(object sender, RoutedEventArgs e)
+    {
+        markedForDeletion.Clear();
+        foreach (var tile in tiles.Values)
+            tile.DeleteBox.IsChecked = false;
+        UpdateSelection();
+        UpdateActionButtons();
+    }
+
+    private void DeleteMarked_Click(object sender, RoutedEventArgs e)
+    {
+        if (deleting || markedForDeletion.Count == 0)
+            return;
+        DeleteTask = DeleteMarkedAsync();
+    }
+
+    private async Task DeleteMarkedAsync()
+    {
+        string[] paths = items
+            .Where(item => markedForDeletion.Contains(item.Path))
+            .Select(item => item.Path)
+            .ToArray();
+        if (paths.Length == 0)
+            return;
+        deleting = true;
+        UpdateActionButtons();
+        DeleteSummaryText.Text = $"Moving {paths.Length} photo{(paths.Length == 1 ? "" : "s")} to the Recycle Bin...";
+        try
+        {
+            await editor.RecyclePhotosAsync(paths);
+            markedForDeletion.Clear();
+            if (!closed && !closing)
+                Rebuild();
+        }
+        finally
+        {
+            deleting = false;
+            if (!closed && !closing && IsLoaded)
+                UpdateActionButtons();
+        }
     }
 
     private void ShowCorrected_Changed(object sender, RoutedEventArgs e)

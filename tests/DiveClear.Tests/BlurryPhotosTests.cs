@@ -80,17 +80,28 @@ internal static partial class Program
                 await window.Editor.OpenFolderAsync(folder);
                 await WaitForPreview(window.Editor);
 
+                var scanIndicator = (TextBlock)window.FindName("BlurryScanIndicator");
                 var viewBlurryButton = (Button)window.FindName("ViewBlurryPhotosButton");
                 var filterPhotos = FindVisuals<CheckBox>(window).Single(cb =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(cb) == "FilterPhotos");
                 window.UpdateLayout();
-                Check(viewBlurryButton.IsVisible && viewBlurryButton.IsEnabled
+                Check(scanIndicator.Text == "Looking for blurry photos"
+                    && scanIndicator.Visibility == Visibility.Collapsed
+                    && viewBlurryButton.IsVisible && viewBlurryButton.IsEnabled
                     && viewBlurryButton.Content?.ToString() == "View Blurry photos"
                     && viewBlurryButton.TranslatePoint(new Point(viewBlurryButton.ActualWidth, 0), window).X
                         <= filterPhotos.TranslatePoint(new Point(), window).X,
-                    "View Blurry photos button was missing, disabled, or not placed before the Photos checkbox.");
+                    "Looking for blurry photos indicator or View Blurry photos button was missing or misplaced.");
 
-                var dialog = await window.CheckForBlurryPhotosAsync();
+                var scanTask = window.CheckForBlurryPhotosAsync();
+                window.UpdateLayout();
+                Check(scanIndicator.Visibility == Visibility.Visible
+                    && scanIndicator.TranslatePoint(new Point(scanIndicator.ActualWidth, 0), window).X
+                        <= viewBlurryButton.TranslatePoint(new Point(), window).X,
+                    "Looking for blurry photos indicator did not appear to the left of View Blurry photos while scanning.");
+                var dialog = await scanTask;
+                Check(scanIndicator.Visibility == Visibility.Collapsed,
+                    "Looking for blurry photos indicator stayed visible after the scan finished.");
                 Check(dialog is not null && dialog.IsVisible && dialog.Owner == window,
                     "Blurry photos dialog did not open for a folder containing blurry photos.");
                 Check(dialog!.Candidates.Count == 2

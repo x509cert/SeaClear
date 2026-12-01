@@ -298,6 +298,34 @@ internal static partial class Program
                 await editor.UndoReviewAsync();
                 Check(File.Exists(Path.Combine(folder, "03.tif")) && editor.FileName == "03.tif"
                     && recycled.Count == 1 && editor.MediaItems.Count == 5, "Undo did not restore the last burst photo.");
+
+                // Test en-masse deletion inside the remaining second burst (06.tif and 07.tif).
+                await editor.SelectMediaAsync(editor.MediaItems.IndexOf(editor.MediaItems.Single(item => item.FileName == "06.tif")));
+                await WaitForPreview(editor);
+                view.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var burst2 = window.OwnedWindows.OfType<BurstWindow>().Single();
+                await burst2.RenderTask;
+                var selectAll = (Button)burst2.FindName("SelectAllButton");
+                var clearAll = (Button)burst2.FindName("ClearAllButton");
+                var deleteMarked = (Button)burst2.FindName("DeleteMarkedButton");
+                Check(!deleteMarked.IsEnabled && burst2.Items.Count == 2,
+                    "Burst en-masse delete should start with nothing marked.");
+                selectAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(deleteMarked.IsEnabled && deleteMarked.Content.ToString() == "Delete marked (2)",
+                    $"Burst Select all did not mark both photos: '{deleteMarked.Content}'.");
+                clearAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!deleteMarked.IsEnabled, "Burst Clear all did not clear deletion marks.");
+                var secondBox = ((StackPanel)((WrapPanel)burst2.FindName("TilePanel")).Children.OfType<Border>()
+                    .Single(tile => ((MediaItem)tile.Tag).FileName == "07.tif").Child).Children.OfType<CheckBox>().Single();
+                secondBox.IsChecked = true;
+                Check(deleteMarked.Content.ToString() == "Delete marked (1)" && deleteMarked.IsEnabled,
+                    "Checking a single burst photo did not enable Delete marked (1).");
+                deleteMarked.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await burst2.DeleteTask;
+                Check(!burst2.IsVisible && !File.Exists(Path.Combine(folder, "07.tif"))
+                    && File.Exists(Path.Combine(folder, "06.tif"))
+                    && editor.MediaItems.All(item => item.FileName != "07.tif"),
+                    "Burst Delete marked did not recycle the marked photo and close when fewer than 2 photos remained.");
             }
             finally { window.Close(); }
         });
