@@ -51,6 +51,16 @@ public partial class MainWindow : Window
     internal Window? FloatingAdjustmentsWindow => adjustmentsWindow;
     internal Window? FloatingMediaRibbonWindow => mediaRibbonWindow;
     internal LlmPromptWindow? PromptWindow => promptWindow;
+    private RecentFoldersStore? customRecentFoldersStore;
+    internal RecentFoldersStore RecentFoldersStore
+    {
+        get => customRecentFoldersStore ??= new RecentFoldersStore();
+        set
+        {
+            customRecentFoldersStore = value;
+            RefreshRecentFolders();
+        }
+    }
     internal BlurryPhotosWindow? BlurryWindow { get; private set; }
     internal Task BlurScanTask { get; private set; } = Task.CompletedTask;
     /// <summary>The last LLM prompt gathering started from this window.</summary>
@@ -117,6 +127,8 @@ public partial class MainWindow : Window
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         BindRestoreCorrection(this);
         HardwareDetectionTask = PopulateStartupHardwareAsync();
+        if (App.IsInteractive)
+            RefreshRecentFolders();
         Closing += Window_Closing;
         Closed += (_, _) =>
         {
@@ -578,16 +590,78 @@ public partial class MainWindow : Window
             await Editor.OpenFolderAsync(dialog.FolderName);
     }
 
+    internal void RefreshRecentFolders()
+    {
+        var folders = RecentFoldersStore.LoadExisting();
+        RecentFoldersList.ItemsSource = folders;
+        RecentFoldersPanel.Visibility = folders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void RecentFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Editor.CanOpen || (sender as FrameworkElement)?.DataContext is not RecentFolderEntry entry)
+            return;
+        if (!Directory.Exists(entry.Path))
+        {
+            RefreshRecentFolders();
+            return;
+        }
+        await Editor.OpenFolderAsync(entry.Path);
+    }
+
+    private void OpenCorrectedFolder_Click(object sender, RoutedEventArgs e)
+    {
+        string corrected = Path.Combine(Editor.WorkingFolder, "Corrected");
+        if (Directory.Exists(corrected))
+            StartExternalProcess(CreateFileLocationStartInfo(null, corrected));
+    }
+
+    private void MissingRedNotice_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (!Editor.CanEdit || !Editor.HasMissingRed)
+            return;
+        if (AdjustmentsHost.Visibility != Visibility.Visible && adjustmentsWindow is null)
+            ToggleAdjustments_Click(this, new RoutedEventArgs());
+        ColorCorrectionToggle.IsChecked = true;
+        if (Editor.RedReconstruction <= 0)
+            Editor.RedReconstruction = 50;
+        ColorCorrectionGroup.BringIntoView();
+        e.Handled = true;
+    }
+
     private void Editor_FolderOpened(object? sender, EventArgs e)
     {
         blurScanCancellation?.Cancel();
         BlurryWindow?.Close();
+        if ((App.IsInteractive || customRecentFoldersStore is not null) && !string.IsNullOrEmpty(Editor.WorkingFolder))
+        {
+            var updated = RecentFoldersStore.Record(Editor.WorkingFolder);
+            RecentFoldersList.ItemsSource = updated;
+            RecentFoldersPanel.Visibility = updated.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
         if (App.IsInteractive)
             BlurScanTask = CheckForBlurryPhotosAsync();
     }
 
+    private async void ViewBlurryPhotos_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Editor.CanViewBlurryPhotos)
+            return;
+        if (BlurryWindow is not null)
+        {
+            if (BlurryWindow.WindowState == WindowState.Minimized)
+                BlurryWindow.WindowState = WindowState.Normal;
+            BlurryWindow.Activate();
+            return;
+        }
+        var dialog = await CheckForBlurryPhotosAsync(openEvenIfNoneBelowDefault: true);
+        if (dialog is null && !isClosing && Editor.HasFolder)
+            Editor.ReportStatus("No blurry photos found in this folder.");
+    }
+
     internal async Task<BlurryPhotosWindow?> CheckForBlurryPhotosAsync(
-        double blurThreshold = DiveClear.Core.PhotoBlurDetector.DefaultBlurThreshold)
+        double blurThreshold = DiveClear.Core.PhotoBlurDetector.DefaultBlurThreshold,
+        bool openEvenIfNoneBelowDefault = false)
     {
         blurScanCancellation?.Cancel();
         blurScanCancellation?.Dispose();
@@ -595,23 +669,27 @@ public partial class MainWindow : Window
         blurScanCancellation = cancellation;
         string scannedFolder = Editor.WorkingFolder;
 
-        IReadOnlyList<BlurryPhotoCandidate> blurry;
+        IReadOnlyList<BlurryPhotoCandidate> scanned;
         try
         {
-            blurry = await Editor.FindBlurryPhotosAsync(cancellation.Token, blurThreshold);
+            scanned = await Editor.ScanBlurryCandidatesAsync(
+                cancellation.Token, Math.Max(blurThreshold, EditorViewModel.MaxBlurScanThreshold));
         }
         catch (OperationCanceledException)
         {
             return null;
         }
 
+        bool hasMatches = openEvenIfNoneBelowDefault
+            ? scanned.Count > 0
+            : scanned.Any(item => item.SharpnessScore < blurThreshold);
         if (cancellation.IsCancellationRequested || isClosing || !IsVisible
             || !string.Equals(Editor.WorkingFolder, scannedFolder, StringComparison.OrdinalIgnoreCase)
-            || blurry.Count == 0)
+            || !hasMatches)
             return null;
 
         BlurryWindow?.Close();
-        var dialog = new BlurryPhotosWindow(Editor, blurry) { Owner = this };
+        var dialog = new BlurryPhotosWindow(Editor, scanned, blurThreshold) { Owner = this };
         BlurryWindow = dialog;
         dialog.Closed += (_, _) =>
         {
@@ -1354,13 +1432,30 @@ public partial class MainWindow : Window
     private async void KeepCorrected_Click(object sender, RoutedEventArgs e)
     {
         if (Editor.CanReview)
+            await ExportWithCompletionAsync(DefaultCorrectedDestination());
+    }
+
+    internal async Task QuickSaveAsync()
+    {
+        if (!Editor.CanReview || !IsLoaded)
+            return;
+        string destination = DefaultCorrectedDestination();
+        if (Editor.IsVideo)
         {
-            string extension = Editor.IsVideo ? ".mp4"
-                : Path.GetExtension(Editor.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
-            string destination = Path.Combine(Editor.WorkingFolder, "Corrected",
-                Path.GetFileNameWithoutExtension(Editor.FileName) + extension);
-            await ExportWithCompletionAsync(destination);
+            await Editor.QueueBackgroundExportAsync(destination);
+            return;
         }
+        var saved = await Editor.ExportVersionedAsync(destination);
+        if (saved is not null)
+            await Editor.ArchiveExportedAsync(saved);
+    }
+
+    private string DefaultCorrectedDestination()
+    {
+        string extension = Editor.IsVideo ? ".mp4"
+            : Path.GetExtension(Editor.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
+        return Path.Combine(Editor.WorkingFolder, "Corrected",
+            Path.GetFileNameWithoutExtension(Editor.FileName) + extension);
     }
 
     private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -1578,6 +1673,13 @@ public partial class MainWindow : Window
             if (!e.IsRepeat)
                 Editor.ToggleStar();
             e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.Enter
+            && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox))
+        {
+            e.Handled = true;
+            if (!e.IsRepeat && Editor.CanReview)
+                _ = QuickSaveAsync();
         }
         else if (Keyboard.Modifiers == ModifierKeys.Shift && e.Key == Key.Space
             && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox or Slider

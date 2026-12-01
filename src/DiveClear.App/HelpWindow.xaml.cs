@@ -75,6 +75,7 @@ public partial class HelpWindow : Window
         [
             new(["←", "→"], "Previous or next item"),
             new(["Enter"], "Save edited"),
+            new(["Ctrl+Enter"], "Quick save edited (default name, Archive & move on)"),
             new(["Space"], "Keep original"),
             new(["Shift+Space"], "Keep original video and queue for YouTube"),
             new(["Del"], "Send the source to the Recycle Bin"),

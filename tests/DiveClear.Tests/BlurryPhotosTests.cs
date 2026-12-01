@@ -80,6 +80,16 @@ internal static partial class Program
                 await window.Editor.OpenFolderAsync(folder);
                 await WaitForPreview(window.Editor);
 
+                var viewBlurryButton = (Button)window.FindName("ViewBlurryPhotosButton");
+                var filterPhotos = FindVisuals<CheckBox>(window).Single(cb =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(cb) == "FilterPhotos");
+                window.UpdateLayout();
+                Check(viewBlurryButton.IsVisible && viewBlurryButton.IsEnabled
+                    && viewBlurryButton.Content?.ToString() == "View Blurry photos"
+                    && viewBlurryButton.TranslatePoint(new Point(viewBlurryButton.ActualWidth, 0), window).X
+                        <= filterPhotos.TranslatePoint(new Point(), window).X,
+                    "View Blurry photos button was missing, disabled, or not placed before the Photos checkbox.");
+
                 var dialog = await window.CheckForBlurryPhotosAsync();
                 Check(dialog is not null && dialog.IsVisible && dialog.Owner == window,
                     "Blurry photos dialog did not open for a folder containing blurry photos.");
@@ -95,12 +105,33 @@ internal static partial class Program
                     && dialog.DeleteMarkedButton.IsEnabled,
                     $"Unexpected Delete marked button label: '{dialog.DeleteMarkedButton.Content}'.");
 
-                // Hovering over a thumbnail shows full-screen preview and hides cleanly on leave.
+                // Hovering over a thumbnail shows a bordered preview fitted inside the dialog and hides cleanly on leave.
                 dialog.ShowFullscreenHover(dialog.Candidates[0]);
-                Check(dialog.IsFullscreenHoverVisible && dialog.HoveredPhotoPath == dialog.Candidates[0].Path,
-                    "Hovering a blurry thumbnail did not show the full-screen preview.");
+                dialog.UpdateLayout();
+                var hoverOverlay = (Border)dialog.FindName("HoverPreviewOverlay");
+                var hoverBounds = hoverOverlay.TransformToAncestor(dialog).TransformBounds(new Rect(hoverOverlay.RenderSize));
+                Check(dialog.IsFullscreenHoverVisible && dialog.HoveredPhotoPath == dialog.Candidates[0].Path
+                    && hoverOverlay.BorderThickness.Left >= 2 && hoverOverlay.BorderBrush is not null
+                    && hoverBounds.Left >= 0 && hoverBounds.Top >= 0
+                    && hoverBounds.Right <= dialog.ActualWidth && hoverBounds.Bottom <= dialog.ActualHeight,
+                    "Hovering a blurry thumbnail did not show a bordered preview fitted inside the dialog.");
                 dialog.HideFullscreenHover();
-                Check(!dialog.IsFullscreenHoverVisible, "Leaving the thumbnail did not hide the full-screen preview.");
+                Check(!dialog.IsFullscreenHoverVisible, "Leaving the thumbnail did not hide the hover preview.");
+
+                // Live sensitivity slider re-filters without rescanning, and Clear all / Select all toggle all visible cards.
+                double originalThreshold = dialog.SensitivitySlider.Value;
+                dialog.ClearAllButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.Candidates.All(item => !item.IsMarkedForDeletion) && !dialog.DeleteMarkedButton.IsEnabled,
+                    "Clear all did not uncheck all blurry photos or disable Delete marked.");
+                dialog.SelectAllButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.Candidates.All(item => item.IsMarkedForDeletion) && dialog.DeleteMarkedButton.Content.ToString() == "Delete marked (2)",
+                    "Select all did not re-check all blurry photos.");
+                dialog.SensitivitySlider.Value = 2.0;
+                Check(dialog.Candidates.Count <= 2 && dialog.SensitivityValueText.Text.StartsWith("Relaxed", StringComparison.Ordinal),
+                    $"Relaxed sensitivity did not update label or filter: '{dialog.SensitivityValueText.Text}'.");
+                dialog.SensitivitySlider.Value = originalThreshold;
+                Check(dialog.Candidates.Count == 2 && dialog.SensitivityValueText.Text.StartsWith("Normal", StringComparison.Ordinal),
+                    "Restoring Normal sensitivity did not restore both blurry photos.");
 
                 // Close does nothing except close the dialog.
                 dialog.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -142,6 +173,101 @@ internal static partial class Program
             finally
             {
                 window.Close();
+            }
+        });
+
+        await TestAsync("Quick Save (Ctrl+Enter), Folder Complete screen, Recent folders, and clickable Low-Red banner work smoothly", async () =>
+        {
+            string folder1 = Path.Combine(TemporaryDirectory, "workflow-day1-" + Guid.NewGuid().ToString("N"));
+            string folder2 = Path.Combine(TemporaryDirectory, "workflow-day2-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder1);
+            Directory.CreateDirectory(folder2);
+
+            byte[] lowRedPixels = Enumerable.Range(0, 64 * 48).SelectMany(_ => new byte[] { 150, 110, 8, 255 }).ToArray();
+            SaveBgraPng(Path.Combine(folder1, "01-deep.png"), lowRedPixels, 64, 48);
+            SaveBgraPng(Path.Combine(folder1, "02-reef.png"), MakeSharpPattern(64, 48), 64, 48);
+            SaveBgraPng(Path.Combine(folder2, "01-other.png"), MakeSharpPattern(64, 48), 64, 48);
+
+            var recentStore = new RecentFoldersStore(Path.Combine(TemporaryDirectory, "recent-folders-test.json"));
+            var window = new MainWindow { RecentFoldersStore = recentStore };
+            try
+            {
+                window.Show();
+                Check(window.Editor.IsWelcomeVisible && !window.Editor.IsFolderComplete
+                    && ((FrameworkElement)window.FindName("RecentFoldersPanel")).Visibility == Visibility.Collapsed,
+                    "Fresh startup should show welcome splash with no recent folders.");
+
+                await window.Editor.OpenFolderAsync(folder2);
+                await WaitForPreview(window.Editor);
+                await window.Editor.OpenFolderAsync(folder1);
+                await WaitForPreview(window.Editor);
+
+                var recorded = recentStore.LoadExisting();
+                Check(recorded.Count == 2
+                    && string.Equals(recorded[0].Path, Path.GetFullPath(folder1), StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(recorded[1].Path, Path.GetFullPath(folder2), StringComparison.OrdinalIgnoreCase),
+                    "Recent folders store did not record opened folders most-recent-first.");
+
+                // Clickable low-red banner expands Color and detail and applies a 50% Apply Red Filter starting point.
+                var colorToggle = (System.Windows.Controls.Primitives.ToggleButton)window.FindName("ColorCorrectionToggle");
+                colorToggle.IsChecked = false;
+                var notice = (Border)window.FindName("MissingRedNotice");
+                window.UpdateLayout();
+                Check(window.Editor.HasMissingRed && notice.Visibility == Visibility.Visible && window.Editor.RedReconstruction == 0,
+                    "Low-red photo did not show MissingRedNotice before clicking.");
+                var click = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.MouseLeftButtonUpEvent
+                };
+                notice.RaiseEvent(click);
+                Check(colorToggle.IsChecked == true && Math.Abs(window.Editor.RedReconstruction - 50) < 0.1,
+                    $"Clicking MissingRedNotice did not expand Color & detail and set Apply Red Filter to 50% (got {window.Editor.RedReconstruction}).");
+
+                // Quick Save (Ctrl+Enter) saves versioned photo in Corrected, archives original, and moves to next photo without a modal.
+                await window.QuickSaveAsync();
+                await WaitForPreview(window.Editor);
+                Check(Directory.GetFiles(Path.Combine(folder1, "Corrected"), "01-deep*.png").Length == 1
+                    && File.Exists(Path.Combine(folder1, "Original", "01-deep.png"))
+                    && window.Editor.FileName == "02-reef.png",
+                    "Quick Save did not save versioned photo, archive original, and open the next photo.");
+
+                // Finishing the last item displays the Folder Complete screen with counts and actions.
+                await window.Editor.ReviewAsync(ReviewAction.KeepAsIs);
+                window.UpdateLayout();
+                var completeCard = (Border)window.FindName("FolderCompleteCard");
+                Check(window.Editor.IsEmpty && window.Editor.IsFolderComplete && !window.Editor.IsWelcomeVisible
+                    && completeCard.IsVisible
+                    && window.Editor.FolderCompleteSummary.Contains("1 edited", StringComparison.Ordinal)
+                    && window.Editor.FolderCompleteSummary.Contains("1 kept original", StringComparison.Ordinal)
+                    && window.Editor.HasFolderCorrectedOutput,
+                    $"Folder complete screen did not display accurate summary: '{window.Editor.FolderCompleteSummary}'.");
+
+                // Undo from Folder Complete restores the final item and hides the finish screen.
+                await window.Editor.UndoReviewAsync();
+                await WaitForPreview(window.Editor);
+                Check(!window.Editor.IsFolderComplete && window.Editor.FileName == "02-reef.png",
+                    "Undo from Folder Complete did not reopen the restored item.");
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            // A fresh window shows the recorded recent folders on the splash screen and filters missing folders.
+            Directory.Delete(folder2, recursive: true);
+            var reopened = new MainWindow { RecentFoldersStore = recentStore };
+            try
+            {
+                reopened.Show();
+                reopened.UpdateLayout();
+                var recentPanel = (FrameworkElement)reopened.FindName("RecentFoldersPanel");
+                var recentList = (ItemsControl)reopened.FindName("RecentFoldersList");
+                Check(recentPanel.Visibility == Visibility.Visible && recentList.Items.Count == 1,
+                    "Splash screen did not display existing recent folders or failed to filter deleted folders.");
+            }
+            finally
+            {
+                reopened.Close();
             }
         });
     }

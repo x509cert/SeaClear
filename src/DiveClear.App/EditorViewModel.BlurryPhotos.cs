@@ -45,6 +45,8 @@ public sealed partial class EditorViewModel
 {
     private const int BlurScanEdge = 800;
 
+    internal const double MaxBlurScanThreshold = 8.0;
+
     internal event EventHandler? FolderOpened;
 
     /// <summary>
@@ -54,6 +56,18 @@ public sealed partial class EditorViewModel
     internal async Task<IReadOnlyList<BlurryPhotoCandidate>> FindBlurryPhotosAsync(
         CancellationToken cancellationToken = default,
         double blurThreshold = PhotoBlurDetector.DefaultBlurThreshold)
+    {
+        var scanned = await ScanBlurryCandidatesAsync(cancellationToken, Math.Max(blurThreshold, MaxBlurScanThreshold));
+        return scanned.Where(item => item.SharpnessScore < blurThreshold).ToArray();
+    }
+
+    /// <summary>
+    /// Scans all photos in the open folder up to <paramref name="maxThreshold"/> so the review dialog can adjust
+    /// blur sensitivity live without rescanning disk.
+    /// </summary>
+    internal async Task<IReadOnlyList<BlurryPhotoCandidate>> ScanBlurryCandidatesAsync(
+        CancellationToken cancellationToken = default,
+        double maxThreshold = MaxBlurScanThreshold)
     {
         if (disposed || folderItems.Count == 0)
             return [];
@@ -78,7 +92,7 @@ public sealed partial class EditorViewModel
             try
             {
                 var frame = PhotoService.Load(path, preview: true, maximumEdge: BlurScanEdge);
-                var analysis = PhotoBlurDetector.Analyze(frame.Pixels, frame.Width, frame.Height, blurThreshold, token);
+                var analysis = PhotoBlurDetector.Analyze(frame.Pixels, frame.Width, frame.Height, maxThreshold, token);
                 if (analysis.IsBlurry)
                 {
                     var thumbnail = frame.ToBitmap(0);
@@ -159,6 +173,7 @@ public sealed partial class EditorViewModel
                     PushReviewUndo(new(ReviewAction.Delete, item.Path, null, null, recycledItem, starred));
                     ReleaseThumbnail(item.Path);
                     folderItems.Remove(item);
+                    folderRecycledCount++;
                     currentDeleted |= isCurrent;
                     deleted++;
                 }

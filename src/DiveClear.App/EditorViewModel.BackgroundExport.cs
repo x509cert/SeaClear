@@ -120,6 +120,7 @@ public sealed partial class EditorViewModel
         if (disposed)
             return false;
         backgroundQueue.Enqueue(job);
+        folderSavedCount++;
         selectedMediaIndex = -1;
         folderItems.RemoveAll(value => string.Equals(value.Path, source, StringComparison.OrdinalIgnoreCase));
         if (index >= 0 && index < MediaItems.Count && ReferenceEquals(MediaItems[index], item))
@@ -252,6 +253,7 @@ public sealed partial class EditorViewModel
     {
         if (disposed)
             return;
+        folderSavedCount = Math.Max(0, folderSavedCount - 1);
         // A restored item is reopened only when nothing else is being edited.
         if (InsertFolderItem(job.Item) is { } item && !HasImage && CanOpen)
         {
@@ -259,6 +261,7 @@ public sealed partial class EditorViewModel
             if (index >= 0)
                 _ = SelectMediaAsync(index);
         }
+        NotifyFolderComplete();
     }
 
     private void ReportBackground(string message)
@@ -280,6 +283,7 @@ public sealed partial class EditorViewModel
     private void NotifyBackground()
     {
         Notify(nameof(BackgroundExportCount)); Notify(nameof(HasBackgroundExports)); Notify(nameof(BackgroundExportItems));
+        NotifyFolderComplete();
     }
 }
 

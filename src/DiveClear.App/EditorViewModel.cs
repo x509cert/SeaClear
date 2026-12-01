@@ -97,6 +97,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private bool showPhotos = true;
     private bool showVideos = true;
     private int selectedMediaIndex = -1;
+    private bool folderHadItems;
+    private int folderSavedCount;
+    private int folderKeptCount;
+    private int folderRecycledCount;
     private string status = "Open a photo or video to begin. Your original stays untouched.";
 
     public EditorViewModel(Func<string, Task>? recycleFile = null)
@@ -111,12 +115,19 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         ActivityLog.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(FileActivityLog.HasPublishableVideo))
+            {
                 Notify(nameof(ShowYouTubeBarButton));
+                NotifyFolderComplete();
+            }
         };
         YouTubeQueue.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(YouTubeUploadQueue.HasJobs))
+            if (args.PropertyName is nameof(YouTubeUploadQueue.HasJobs) or nameof(YouTubeUploadQueue.DraftCount)
+                or nameof(YouTubeUploadQueue.ActiveCount) or nameof(YouTubeUploadQueue.HasActiveUploads))
+            {
                 Notify(nameof(ShowYouTubeBarButton));
+                NotifyFolderComplete();
+            }
             if (args.PropertyName == nameof(YouTubeUploadQueue.HasCredentials))
                 Notify(nameof(ShowKeepAsIsYouTube));
         };
@@ -143,6 +154,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     internal PlaybackDiagnostics PlaybackDiagnostics { get; } = new();
     public int SelectedMediaIndex => selectedMediaIndex;
     public bool HasFolder => folderPath is not null;
+    public bool CanViewBlurryPhotos => HasFolder && CanOpen && folderItems.Any(item => !item.IsVideo);
     internal string? FolderPath => folderPath;
     public string FolderLabel => !HasFolder ? "" : showPhotos && showVideos
         ? $"{folderPath} | {MediaItems.Count} items"
@@ -346,6 +358,28 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public bool HasImage => original is not null;
     public bool IsPreviewVisible => HasImage && loadCancellation is null;
     public bool IsEmpty => !HasImage;
+    public bool IsFolderComplete => IsEmpty && folderHadItems && folderItems.Count == 0 && !string.IsNullOrEmpty(folderPath);
+    public bool IsWelcomeVisible => IsEmpty && !IsFolderComplete;
+    public string FolderCompleteFolderName => string.IsNullOrEmpty(folderPath)
+        ? ""
+        : Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+    public string FolderCompleteSummary
+    {
+        get
+        {
+            string summary = $"{folderSavedCount} edited · {folderKeptCount} kept original · {folderRecycledCount} recycled";
+            if (HasBackgroundExports)
+                summary += $" · Finishing {BackgroundExportCount} background video export{(BackgroundExportCount == 1 ? "" : "s")}...";
+            return summary;
+        }
+    }
+    public bool HasFolderCorrectedOutput => !string.IsNullOrEmpty(folderPath) && Directory.Exists(Path.Combine(folderPath, "Corrected"));
+    public bool HasFolderCompleteYouTube => YouTubeQueue.DraftCount > 0 || YouTubeQueue.HasActiveUploads || ActivityLog.HasPublishableVideo;
+    public string FolderCompleteYouTubeLabel => YouTubeQueue.DraftCount > 0
+        ? $"Review & Upload to YouTube ({YouTubeQueue.DraftCount} draft{(YouTubeQueue.DraftCount == 1 ? "" : "s")})"
+        : YouTubeQueue.HasActiveUploads
+            ? $"View YouTube uploads ({YouTubeQueue.ActiveCount} active)"
+            : "Post videos to YouTube";
     public bool CanEdit => HasImage && !IsBusy;
     public bool CanReview => CanEdit && sourcePath is not null;
     public bool CanOpen => !IsBusy;
@@ -421,6 +455,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
     }
     public string Status { get => status; private set { status = value; Notify(); } }
+    internal void ReportStatus(string message) => Status = message;
     private RgbImageChange imageChange = RgbImageChange.Empty;
     public RgbImageChange ImageChange
     {
@@ -434,9 +469,18 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Notify(nameof(HasMissingRed));
         }
     }
-    public bool HasMissingRed => ImageChange.Red.Original <= 1
-        && Math.Max(ImageChange.Green.Original, ImageChange.Blue.Original) >= 10;
-    public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); NotifyKeyframeControls(); if (!value) ShowExactFrame(); } }
+    public bool HasMissingRed
+    {
+        get
+        {
+            double red = ImageChange.Red.Original;
+            double dominant = Math.Max(ImageChange.Green.Original, ImageChange.Blue.Original);
+            if (dominant < 10)
+                return false;
+            return red <= 1 || (dominant >= 25 && red <= 20 && red <= dominant * 0.12);
+        }
+    }
+    public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); Notify(nameof(CanViewBlurryPhotos)); NotifyKeyframeControls(); if (!value) ShowExactFrame(); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
     public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
@@ -546,8 +590,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         thumbnailCancellation?.Cancel();
         folderPath = Path.GetFullPath(path);
         folderItems.Clear();
+        folderSavedCount = folderKeptCount = folderRecycledCount = 0;
         // Videos still exporting in the background stay out of the ribbon until they finish or fail.
         folderItems.AddRange(items.Where(item => !IsBackgroundExportPending(item.Path)));
+        folderHadItems = folderItems.Count > 0;
         RefreshMediaItems(preserveSelection: false);
         if (items.Length == 0)
         {
@@ -779,9 +825,21 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private void NotifyFolder()
     {
         Notify(nameof(SelectedMediaIndex)); Notify(nameof(HasFolder)); Notify(nameof(FolderLabel));
-        Notify(nameof(WorkingFolder));
+        Notify(nameof(WorkingFolder)); Notify(nameof(CanViewBlurryPhotos));
         Notify(nameof(MediaPositionLabel)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext));
+        NotifyFolderComplete();
         UpdateBursts();
+    }
+
+    private void NotifyFolderComplete()
+    {
+        Notify(nameof(IsFolderComplete));
+        Notify(nameof(IsWelcomeVisible));
+        Notify(nameof(FolderCompleteFolderName));
+        Notify(nameof(FolderCompleteSummary));
+        Notify(nameof(HasFolderCorrectedOutput));
+        Notify(nameof(HasFolderCompleteYouTube));
+        Notify(nameof(FolderCompleteYouTubeLabel));
     }
 
     private async Task<bool> LoadMediaAsync(string path)
@@ -866,6 +924,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Comparison = ComparisonMode.Vertical;
             ShowOriginal = false;
             Notify(nameof(HasImage)); Notify(nameof(IsEmpty)); Notify(nameof(FileName)); Notify(nameof(WorkingFolder)); Notify(nameof(ImageInfo)); NotifyFrames();
+            NotifyFolderComplete();
             Notify(nameof(IsVideo)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(ExportLabel));
             Notify(nameof(VideoDuration)); Notify(nameof(VideoMinimum)); Notify(nameof(VideoMaximum)); Notify(nameof(VideoFrameStep));
             Notify(nameof(VideoSourceDuration)); Notify(nameof(VideoSourceMaximum)); Notify(nameof(VideoTrimEnd));
@@ -1228,6 +1287,12 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 }
             }
             completed = true;
+            if (action == ReviewAction.Delete)
+                folderRecycledCount++;
+            else if (action == ReviewAction.KeepAsIs)
+                folderKeptCount++;
+            else
+                folderSavedCount++;
             PushReviewUndo(new(action, source, movedPath, savedPath, recycledSource, starred));
             selectedMediaIndex = -1;
             folderItems.RemoveAll(item => string.Equals(item.Path, source, StringComparison.OrdinalIgnoreCase));

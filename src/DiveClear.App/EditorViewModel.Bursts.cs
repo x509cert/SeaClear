@@ -107,6 +107,7 @@ public sealed partial class EditorViewModel
                 ActivityLog.Record(FileActivityKind.ArchivedOriginal, moved, item.Path, FileActivityLog.Snapshot(item.Thumbnail, 0));
                 PushReviewUndo(new(ReviewAction.KeepCorrected, item.Path, moved, savedPath, null, starred));
                 folderItems.Remove(item);
+                folderSavedCount++;
                 currentSaved |= isCurrent;
                 saved++;
             }

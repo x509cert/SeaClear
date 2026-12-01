@@ -134,6 +134,12 @@ public sealed partial class EditorViewModel
                 }
             }
             reviewUndo.RemoveAt(reviewUndo.Count - 1);
+            if (entry.Action == ReviewAction.Delete)
+                folderRecycledCount = Math.Max(0, folderRecycledCount - 1);
+            else if (entry.Action == ReviewAction.KeepAsIs)
+                folderKeptCount = Math.Max(0, folderKeptCount - 1);
+            else
+                folderSavedCount = Math.Max(0, folderSavedCount - 1);
             if (entry.Starred)
             {
                 StarStore.Forget(entry.MovedPath);

@@ -191,7 +191,7 @@ internal static partial class Program
                 var color = ((System.Windows.Media.SolidColorBrush)FindVisuals<System.Windows.Shapes.Path>(icon).Single().Stroke).Color;
                 Check(icon.IsVisible && color.R > 200 && color.G < 120 && color.B < 120
                     && icon.TranslatePoint(new Point(icon.ActualWidth, 0), notice).X <= message.TranslatePoint(new Point(), notice).X
-                    && message.Text == "The source has almost no red. Consider using the Apply Red Filter option in the Adjustments menu"
+                    && message.Text == "The source has almost no red. Consider using the Apply Red Filter option in the Adjustments menu — click here to start making updates"
                     && !FindVisuals<Button>(notice).Any() && editor.RedReconstruction == 0,
                     "The notice did not show a red exclamation icon to the left of the requested advice, retained a button, or enabled reconstruction.");
                 editor.RedReconstruction = 80;
@@ -202,10 +202,14 @@ internal static partial class Program
                 Check(editor.HasMissingRed && notice.Visibility == Visibility.Visible, "A failed open cleared the current notice.");
                 await editor.LoadAsync(Source("almost-missing-red", [160, 100, 1, 255]));
                 Check(editor.HasMissingRed, "Almost-zero source red was not detected.");
+                await editor.LoadAsync(Source("low-red-underwater-photo", [150, 110, 10, 255]));
+                Check(editor.HasMissingRed && notice.Visibility == Visibility.Visible,
+                    "Severely low-red underwater photo (10/255 red vs 150/255 blue) did not show the warning.");
                 foreach (var (name, pixels) in new (string, byte[])[]
                 {
                     ("black-red-notice", [0, 0, 0, 255]),
                     ("dark-red-notice", [4, 3, 0, 255]),
+                    ("dim-proportional-red-notice", [30, 20, 5, 255]),
                     ("transparent-red-notice", [160, 100, 0, 0]),
                     ("normal-red-notice", [160, 100, 40, 255])
                 })

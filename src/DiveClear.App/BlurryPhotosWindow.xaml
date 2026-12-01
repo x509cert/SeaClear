@@ -11,9 +11,26 @@
         Deactivated="Window_Deactivated" Closed="Window_Closed" PreviewKeyDown="Window_PreviewKeyDown">
     <DockPanel Margin="18">
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
-            <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold"
-                       AutomationProperties.AutomationId="BlurryPhotosTitle"/>
-            <TextBlock Text="Hover over any photo to view it full screen. All photos are marked for deletion (Recycle Bin) by default — uncheck any you want to keep."
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Sensitivity:" VerticalAlignment="Center" Foreground="#B8CAD5" FontSize="12" Margin="0,0,8,0"/>
+                    <Slider x:Name="SensitivitySlider" Width="170" Minimum="2.0" Maximum="8.0" Value="4.0"
+                            TickFrequency="0.5" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                            ValueChanged="SensitivitySlider_ValueChanged"
+                            ToolTip="Adjust how aggressively soft photos are included without rescanning the folder"
+                            AutomationProperties.Name="Blur sensitivity" AutomationProperties.AutomationId="BlurrySensitivity"/>
+                    <TextBlock x:Name="SensitivityValueText" VerticalAlignment="Center" Foreground="#4DDCC3" FontSize="12"
+                               FontWeight="SemiBold" Margin="8,0,14,0" MinWidth="92"
+                               AutomationProperties.AutomationId="BlurrySensitivityValue"/>
+                    <Button x:Name="SelectAllButton" Content="Select all" Click="SelectAll_Click" Padding="9,4" FontSize="11.5"
+                            Margin="0,0,6,0" AutomationProperties.AutomationId="BlurrySelectAll"/>
+                    <Button x:Name="ClearAllButton" Content="Clear all" Click="ClearAll_Click" Padding="9,4" FontSize="11.5"
+                            AutomationProperties.AutomationId="BlurryClearAll"/>
+                </StackPanel>
+                <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"
+                           AutomationProperties.AutomationId="BlurryPhotosTitle"/>
+            </DockPanel>
+            <TextBlock Text="Hover over any photo to view a larger preview inside this window. All photos are marked for deletion (Recycle Bin) by default — uncheck any you want to keep."
                        Foreground="#9EB2BE" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
         </StackPanel>
 
@@ -31,8 +48,13 @@
                        AutomationProperties.AutomationId="BlurrySummary"/>
         </DockPanel>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl x:Name="PhotoList" AutomationProperties.AutomationId="BlurryPhotoList">
+        <Grid>
+            <TextBlock x:Name="EmptyThresholdText" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Text="No photos are blurrier than the current sensitivity threshold. Slide Sensitivity right to include softer photos."
+                       Foreground="#9EB2BE" FontSize="13" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="460"
+                       AutomationProperties.AutomationId="BlurryEmptyThreshold"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="PhotoList" AutomationProperties.AutomationId="BlurryPhotoList">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <WrapPanel/>
@@ -55,7 +77,7 @@
                             <StackPanel>
                                 <Border Background="#09131A" CornerRadius="4" Padding="4" Height="260"
                                         MouseEnter="PhotoImage_MouseEnter" MouseLeave="PhotoImage_MouseLeave"
-                                        ToolTip="Hover to inspect full screen"
+                                        ToolTip="Hover to inspect a larger preview"
                                         AutomationProperties.AutomationId="BlurryPhotoPreviewHost">
                                     <Image Source="{Binding Thumbnail}" Stretch="Uniform"
                                            RenderOptions.BitmapScalingMode="HighQuality"
@@ -76,5 +98,23 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollViewer>
+        <Border x:Name="HoverPreviewOverlay" Visibility="Collapsed" IsHitTestVisible="False"
+                Margin="16" Padding="8" Background="#F50A131A" BorderBrush="#4DDCC3" BorderThickness="2" CornerRadius="8"
+                HorizontalAlignment="Center" VerticalAlignment="Center"
+                AutomationProperties.Name="Blurry photo hover preview"
+                AutomationProperties.AutomationId="BlurryHoverPreview">
+            <Border.Effect>
+                <DropShadowEffect Color="Black" BlurRadius="24" ShadowDepth="0" Opacity="0.85"/>
+            </Border.Effect>
+            <Grid>
+                <Image x:Name="HoverPreviewImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" Padding="9,5"
+                        Background="#E0101E27" BorderBrush="#3A5566" BorderThickness="1" CornerRadius="4">
+                    <TextBlock x:Name="HoverPreviewCaption" Foreground="#FFFFFF" FontSize="12.5" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"/>
+                </Border>
+            </Grid>
+        </Border>
+        </Grid>
     </DockPanel>
 </Window>
