@@ -120,7 +120,11 @@ public partial class MainWindow : Window
         ((INotifyCollectionChanged)Editor.CorrectionKeyframes).CollectionChanged += Editor_CorrectionKeyframesChanged;
         Editor.AutoRgbApplied += Editor_AutoRgbApplied;
         Editor.FolderOpened += Editor_FolderOpened;
-        Deactivated += (_, _) => HidePhotoHover();
+        Deactivated += (_, _) =>
+        {
+            HidePhotoHover();
+            HideStartupHardwarePopup();
+        };
         LocationChanged += (_, _) => UpdateFullscreenCoverage();
         SizeChanged += (_, _) => UpdateFullscreenCoverage();
         StateChanged += (_, _) => UpdateFullscreenCoverage();
@@ -133,6 +137,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             HidePhotoHover();
+            HideStartupHardwarePopup();
             SetBlurryScanIndicator(false);
             blurScanCancellation?.Cancel();
             blurScanCancellation?.Dispose();
@@ -173,6 +178,12 @@ public partial class MainWindow : Window
         if (!isClosing)
             ApplyHardwareSummary(summary);
     }
+
+    internal void ShowStartupHardwarePopup() => StartupHardwarePopup.IsOpen = true;
+    internal void HideStartupHardwarePopup() => StartupHardwarePopup.IsOpen = false;
+
+    private void StartupHardwareTrigger_MouseEnter(object sender, MouseEventArgs e) => ShowStartupHardwarePopup();
+    private void StartupHardwareTrigger_MouseLeave(object sender, MouseEventArgs e) => HideStartupHardwarePopup();
 
     internal void ApplyHardwareSummary(HardwareSummary summary)
     {
@@ -632,6 +643,7 @@ public partial class MainWindow : Window
 
     private void Editor_FolderOpened(object? sender, EventArgs e)
     {
+        HideStartupHardwarePopup();
         blurScanCancellation?.Cancel();
         BlurryWindow?.Close();
         if ((App.IsInteractive || customRecentFoldersStore is not null) && !string.IsNullOrEmpty(Editor.WorkingFolder))

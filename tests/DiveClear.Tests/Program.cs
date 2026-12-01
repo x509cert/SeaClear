@@ -2565,17 +2565,21 @@ internal static partial class Program
                     && emptyIcon.Source is BitmapSource logo && ReadPixels(logo).SequenceEqual(ReadPixels((BitmapSource)appIcon.Source)),
                     "The empty state did not display a large version of the application icon.");
                 await window.HardwareDetectionTask.WaitAsync(TimeSpan.FromSeconds(5));
-                var hardwareToggle = (System.Windows.Controls.Primitives.ToggleButton)window.FindName("StartupHardwareToggle");
-                var hardwareBox = (Border)window.FindName("StartupHardwareBox");
+                var hardwareTrigger = (Border)window.FindName("StartupHardwareTrigger");
+                var hardwarePopup = (System.Windows.Controls.Primitives.Popup)window.FindName("StartupHardwarePopup");
                 var hardwareTitle = (TextBlock)window.FindName("StartupHardwareTitle");
                 var hardwareDetails = (TextBlock)window.FindName("StartupHardwareDetails");
-                Check(hardwareToggle.IsVisible && hardwareToggle.IsChecked == false
-                    && string.Equals(hardwareToggle.Content?.ToString(), "Technical rendering details...", StringComparison.Ordinal)
-                    && !hardwareBox.IsVisible,
-                    "Startup hardware box should start collapsed with its 'Technical rendering details...' toggle visible.");
-                hardwareToggle.IsChecked = true;
+                var helpButton = (Button)window.FindName("HelpButton");
+                var chooseFolderButton = (Button)window.FindName("ChooseFolderButton");
                 window.UpdateLayout();
-                Check(hardwareBox.IsVisible
+                Check(hardwareTrigger.IsVisible && !hardwarePopup.IsOpen
+                    && Math.Abs(helpButton.TranslatePoint(new Point(), window).X - hardwareTrigger.TranslatePoint(new Point(), window).X) < 1
+                    && helpButton.TranslatePoint(new Point(helpButton.ActualWidth, 0), window).X
+                        < chooseFolderButton.TranslatePoint(new Point(), window).X,
+                    "Splash controls should align Help and Technical rendering details flush left and Choose a folder flush right.");
+                window.ShowStartupHardwarePopup();
+                window.UpdateLayout();
+                Check(hardwarePopup.IsOpen
                     && hardwareTitle.TextWrapping == TextWrapping.NoWrap
                     && hardwareDetails.TextWrapping == TextWrapping.NoWrap
                     && !string.IsNullOrWhiteSpace(hardwareTitle.Text)
@@ -2583,7 +2587,7 @@ internal static partial class Program
                     && !string.IsNullOrWhiteSpace(hardwareDetails.Text)
                     && (hardwareTitle.Text.StartsWith("GPU:", StringComparison.Ordinal)
                         || hardwareTitle.Text.StartsWith("CPU only", StringComparison.Ordinal)),
-                    $"Startup hardware box was not populated cleanly without wrapping: '{hardwareTitle.Text}' / '{hardwareDetails.Text}'.");
+                    $"Startup hardware hover popup was not populated cleanly without wrapping: '{hardwareTitle.Text}' / '{hardwareDetails.Text}'.");
                 Console.WriteLine($"Startup hardware: {hardwareTitle.Text} | {hardwareDetails.Text}");
                 double height = window.Height;
                 try
@@ -2605,11 +2609,11 @@ internal static partial class Program
                 }
                 finally
                 {
-                    hardwareToggle.IsChecked = false;
+                    window.HideStartupHardwarePopup();
                     window.Height = height;
                     window.UpdateLayout();
                 }
-                Check(!hardwareBox.IsVisible, "Startup hardware box did not collapse when toggled off.");
+                Check(!hardwarePopup.IsOpen, "Startup hardware popup did not close on mouse leave.");
                 Check(!FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "PhotoFileIcon").IsVisible
                     && !FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
