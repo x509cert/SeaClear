@@ -265,24 +265,14 @@ public partial class YouTubeUploadWindow : Window
         if (accountOnly)
             return;
 
-        int remaining = RemainingUnqueuedCount();
         bool hasVideo = SelectedVideoPath is not null;
         bool editable = hasVideo && (SelectedJob is null || SelectedJob.CanEditDetails);
         TitleText.IsEnabled = DescriptionText.IsEnabled = TagsText.IsEnabled = editable;
         PrivacyChoice.IsEnabled = MadeForKidsChoice.IsEnabled = editable;
         SaveDetailsButton.IsEnabled = !signingIn && editable;
         QueueButton.IsEnabled = !signingIn && editable && settings.IsSignedIn;
-        QueueAllButton.Content = remaining > 0 ? $"Queue all remaining ({remaining})" : "Queue all remaining";
-        QueueAllButton.IsEnabled = !signingIn && remaining > 0;
         CancelAllButton.Visibility = queue is not null && (queue.HasActiveUploads || queue.DraftCount > 0)
             ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private int RemainingUnqueuedCount()
-    {
-        if (editor is null || queue is null)
-            return 0;
-        return editor.ActivityLog.PublishableVideos().Count(entry => !queue.IsPendingOrUploaded(entry.Path));
     }
 
     private void RefreshQueueSummary()
@@ -464,48 +454,9 @@ public partial class YouTubeUploadWindow : Window
         }
     }
 
-    private void QueueAll_Click(object sender, RoutedEventArgs e)
-    {
-        if (editor is null || queue is null)
-            return;
-        try
-        {
-            int added = 0;
-            foreach (var entry in editor.ActivityLog.PublishableVideos())
-            {
-                if (queue.IsPendingOrUploaded(entry.Path))
-                    continue;
-                queue.Enqueue(entry.Path, settings.CreateDefaultMetadata(entry.Path));
-                added++;
-            }
-            SetStatus(added == 0 ? "All exported and kept videos are already queued or uploaded."
-                : $"Added {added} draft{(added == 1 ? "" : "s")}. Select Edit details on each video before uploading.", ReadyBrush);
-            RefreshVideoChoices();
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or FileNotFoundException)
-        {
-            SetStatus(ex.Message, ErrorBrush);
-        }
-    }
-
     private void CancelAll_Click(object sender, RoutedEventArgs e) => queue?.CancelAll();
 
     private static YouTubeUploadJob? JobOf(object sender) => (sender as FrameworkElement)?.DataContext as YouTubeUploadJob;
-
-    private void EditDetails_Click(object sender, RoutedEventArgs e)
-    {
-        if (JobOf(sender) is not { CanEditDetails: true } job)
-            return;
-        if (!File.Exists(job.VideoPath))
-        {
-            SetStatus($"The video file could not be found: {job.FileName}", ErrorBrush);
-            return;
-        }
-        SelectVideo(job.VideoPath);
-        ComposeSection.BringIntoView();
-        TitleText.Focus();
-        TitleText.SelectAll();
-    }
 
     private void CancelJob_Click(object sender, RoutedEventArgs e)
     {
@@ -546,11 +497,19 @@ public partial class YouTubeUploadWindow : Window
         }
     }
 
-    private void CopyPostDetails_Click(object sender, RoutedEventArgs e)
+    private void CopyLinkAndDescription_Click(object sender, RoutedEventArgs e)
     {
         if (queue is null || JobOf(sender) is not { IsSucceeded: true } job)
             return;
-        bool copied = queue.CopyPostDetails(job);
+        bool copied = queue.CopyLinkAndDescription(job);
+        SetStatus(queue.ClipboardStatus, copied ? ReadyBrush : ErrorBrush);
+    }
+
+    private void CopyHeadingLinkAndDescription_Click(object sender, RoutedEventArgs e)
+    {
+        if (queue is null || JobOf(sender) is not { IsSucceeded: true } job)
+            return;
+        bool copied = queue.CopyHeadingLinkAndDescription(job);
         SetStatus(queue.ClipboardStatus, copied ? ReadyBrush : ErrorBrush);
     }
 

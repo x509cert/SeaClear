@@ -339,32 +339,22 @@ internal static partial class Program
                     && ytWindow.AccountPanel.Visibility == Visibility.Collapsed
                     && ytWindow.AccountStatusText.Text.Contains("My Dive Channel", StringComparison.Ordinal)
                     && ytWindow.QueueButton.IsEnabled
-                    && ytWindow.QueueAllButton.Content.ToString() == "Queue all remaining (2)",
-                    "YouTube uploads dialog did not pre-fill trip defaults, hide account setup when signed in, or count remaining videos.");
+                    && ytWindow.FindName("QueueAllButton") is null,
+                    "YouTube uploads dialog did not pre-fill trip defaults, hide account setup when signed in, or omit Queue all remaining.");
 
-                // Bulk queueing creates drafts, not approved background uploads.
-                ytWindow.QueueAllButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                // Staging drafts for both videos creates local drafts without starting uploads.
                 var queue = window.Editor.YouTubeQueue;
+                var secondDraft = queue.EnqueueWithDefaults(videoPath1);
+                var firstDraft = queue.EnqueueWithDefaults(videoPath2);
                 Check(queue.DraftCount == 2 && queue.ActiveCount == 0 && !queue.HasActiveUploads
                     && queue.Completion.IsCompleted && requestCount == 0 && clipboardCopies.Count == 0,
-                    "Queue all remaining started an upload instead of staging local drafts.");
+                    "Staging drafts started an upload instead of keeping local drafts.");
                 ytWindow.UpdateLayout();
-                var firstDraft = queue.Jobs[0];
-                var editButton = FindVisuals<Button>(ytWindow).Single(button =>
-                    AutomationProperties.GetAutomationId(button) == "YouTubeEditDetails" && ReferenceEquals(button.DataContext, firstDraft));
-                editButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(ytWindow.SelectedVideoPath == firstDraft.VideoPath, "Edit details did not select the queued video.");
-                var missingDraft = queue.Jobs[1];
-                File.Move(missingDraft.VideoPath, missingDraft.VideoPath + ".moved");
-                try
-                {
-                    FindVisuals<Button>(ytWindow).Single(button =>
-                        AutomationProperties.GetAutomationId(button) == "YouTubeEditDetails" && ReferenceEquals(button.DataContext, missingDraft))
-                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    Check(ytWindow.SelectedVideoPath == firstDraft.VideoPath && ytWindow.StatusText.Text.Contains("could not be found"),
-                        "Editing a missing queued video silently selected a different video.");
-                }
-                finally { File.Move(missingDraft.VideoPath + ".moved", missingDraft.VideoPath); }
+                Check(!FindVisuals<Button>(ytWindow).Any(button =>
+                    AutomationProperties.GetAutomationId(button) is "YouTubeEditDetails" or "YouTubeQueueAll"),
+                    "Removed Edit details or Queue all remaining buttons were still present in the YouTube queue dialog.");
+                ytWindow.SelectVideo(firstDraft.VideoPath);
+                Check(ytWindow.SelectedVideoPath == firstDraft.VideoPath, "Selecting the queued video did not load it in the form.");
                 ytWindow.TitleText.Text = "Reviewed reef dive";
                 ytWindow.DescriptionText.Text = "My completed video description";
                 ytWindow.TagsText.Text = "reef, fish, reef";
@@ -395,7 +385,6 @@ internal static partial class Program
                 ytWindow.QueueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(queue.ActiveCount == 1 && queue.DraftCount == 1 && !ytWindow.QueueButton.IsEnabled,
                     "Approving one video also approved another draft or allowed duplicate submission.");
-                var secondDraft = queue.Jobs.Single(job => job.IsDraft);
                 ytWindow.SelectVideo(secondDraft.VideoPath);
                 ytWindow.TitleText.Text = "Reviewed second dive";
                 ytWindow.QueueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -417,22 +406,30 @@ internal static partial class Program
                     && entry2.IsUploadedToYouTube && entry2.YouTubeActionLabel == "YouTube ✓",
                     $"Closing YouTube window interrupted background uploads or failed to mark Activity uploaded: active={window.Editor.YouTubeQueue.ActiveCount}, uploaded={window.Editor.YouTubeQueue.UploadedCount}");
                 string firstPost = $"Reviewed reef dive{Environment.NewLine}{Environment.NewLine}My completed video description{Environment.NewLine}{Environment.NewLine}https://youtu.be/uiVid1";
+                string firstLinkAndDesc = $"My completed video description{Environment.NewLine}{Environment.NewLine}https://youtu.be/uiVid1";
                 string secondPost = $"Reviewed second dive{Environment.NewLine}{Environment.NewLine}Cozumel trip{Environment.NewLine}{Environment.NewLine}https://youtu.be/uiVid2";
                 Check(clipboardCopies.SequenceEqual(new[] { firstPost, secondPost })
-                    && firstDraft.StatusText.Contains("Copied title, description, and URL", StringComparison.Ordinal)
-                    && queue.StatusSummary.StartsWith("Copied title, description, and URL", StringComparison.Ordinal),
+                    && firstDraft.StatusText.Contains("Copied heading, link, and description", StringComparison.Ordinal)
+                    && queue.StatusSummary.StartsWith("Copied heading, link, and description", StringComparison.Ordinal),
                     "Background uploads did not copy each approved post with its final URL and show a clipboard confirmation after closing the queue window.");
                 window.ShowYouTubeUpload(firstDraft.VideoPath);
                 ytWindow = window.YouTubeWindow!;
                 ytWindow.TitleText.Text = "Different unsent title";
                 ytWindow.UpdateLayout();
                 FindVisuals<Button>(ytWindow).Single(button =>
-                    AutomationProperties.GetAutomationId(button) == "YouTubeCopyPostDetails" && ReferenceEquals(button.DataContext, firstDraft))
+                    AutomationProperties.GetAutomationId(button) == "YouTubeCopyLinkAndDescription" && ReferenceEquals(button.DataContext, firstDraft))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(clipboardCopies.Count == 3 && clipboardCopies[^1] == firstPost
+                Check(clipboardCopies.Count == 3 && clipboardCopies[^1] == firstLinkAndDesc
                     && ytWindow.StatusText.Text == queue.ClipboardStatus
-                    && ytWindow.StatusText.Text.Contains("clipboard", StringComparison.Ordinal),
-                    "Copy post details did not use the submitted metadata or confirm the copy.");
+                    && ytWindow.StatusText.Text.Contains("link and description", StringComparison.Ordinal),
+                    "Copy Link and Description did not copy the submitted description and URL without the heading.");
+                FindVisuals<Button>(ytWindow).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == "YouTubeCopyHeadingLinkAndDescription" && ReferenceEquals(button.DataContext, firstDraft))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(clipboardCopies.Count == 4 && clipboardCopies[^1] == firstPost
+                    && ytWindow.StatusText.Text == queue.ClipboardStatus
+                    && ytWindow.StatusText.Text.Contains("heading, link, and description", StringComparison.Ordinal),
+                    "Copy Heading, Link and Description did not use the submitted metadata or confirm the copy.");
                 activity.Close();
             }
             finally
@@ -491,7 +488,7 @@ internal static partial class Program
             queue.RetryJob(draft);
             await queue.Completion;
             Check(draft.IsSucceeded && tokenRequests == 2 && queue.UploadedCount == 1 && clipboardAttempts == 1
-                && draft.StatusText.Contains("Could not copy post details", StringComparison.Ordinal)
+                && draft.StatusText.Contains("Could not copy heading, link, and description", StringComparison.Ordinal)
                 && queue.StatusSummary.Contains("Clipboard busy", StringComparison.Ordinal),
                 "A busy clipboard hid the warning or changed a successful upload into a failed upload.");
             var copies = new List<string>();
@@ -502,12 +499,12 @@ internal static partial class Program
                 dialog.Show();
                 dialog.UpdateLayout();
                 FindVisuals<Button>(dialog).Single(button =>
-                    AutomationProperties.GetAutomationId(button) == "YouTubeCopyPostDetails")
+                    AutomationProperties.GetAutomationId(button) == "YouTubeCopyHeadingLinkAndDescription")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(copies.Single() == $"Reviewed retry video{Environment.NewLine}{Environment.NewLine}https://youtu.be/retry1"
-                    && dialog.StatusText.Text.StartsWith("Copied title, description, and URL", StringComparison.Ordinal)
+                    && dialog.StatusText.Text.StartsWith("Copied heading, link, and description", StringComparison.Ordinal)
                     && tokenRequests == 2,
-                    "Copy post details did not recover from a busy clipboard without re-uploading the video.");
+                    "Copy Heading, Link and Description did not recover from a busy clipboard without re-uploading the video.");
             }
             finally { dialog.Close(); }
         });

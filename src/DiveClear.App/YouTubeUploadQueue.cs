@@ -218,22 +218,34 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
         return Enqueue(videoPath, yt.CreateDefaultMetadata(videoPath));
     }
 
-    internal bool CopyPostDetails(YouTubeUploadJob job) =>
-        job.IsSucceeded && job.WatchUrl is { } url && CopyPostDetails(job.Metadata, url);
+    internal bool CopyLinkAndDescription(YouTubeUploadJob job) =>
+        job.IsSucceeded && job.WatchUrl is { } url && CopyText(
+            string.Join(Environment.NewLine + Environment.NewLine,
+                new[] { job.Metadata.Description, url }.Where(value => !string.IsNullOrWhiteSpace(value))),
+            $"Copied link and description for '{job.Metadata.Title}' to the clipboard.",
+            $"Could not copy link and description for '{job.Metadata.Title}' to the clipboard");
 
-    private bool CopyPostDetails(YouTubeUploadMetadata metadata, string url)
+    internal bool CopyHeadingLinkAndDescription(YouTubeUploadJob job) =>
+        job.IsSucceeded && job.WatchUrl is { } url && CopyHeadingLinkAndDescription(job.Metadata, url);
+
+    private bool CopyHeadingLinkAndDescription(YouTubeUploadMetadata metadata, string url) =>
+        CopyText(
+            string.Join(Environment.NewLine + Environment.NewLine,
+                new[] { metadata.Title, metadata.Description, url }.Where(value => !string.IsNullOrWhiteSpace(value))),
+            $"Copied heading, link, and description for '{metadata.Title}' to the clipboard.",
+            $"Could not copy heading, link, and description for '{metadata.Title}' to the clipboard");
+
+    private bool CopyText(string text, string successMessage, string failurePrefix)
     {
-        string text = string.Join(Environment.NewLine + Environment.NewLine,
-            new[] { metadata.Title, metadata.Description, url }.Where(value => !string.IsNullOrWhiteSpace(value)));
         try
         {
             ClipboardWriter(text);
-            ClipboardStatus = $"Copied title, description, and URL for '{metadata.Title}' to the clipboard.";
+            ClipboardStatus = successMessage;
             return true;
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
         {
-            ClipboardStatus = $"Could not copy post details for '{metadata.Title}' to the clipboard: {ex.Message} Use Copy post details in the YouTube queue to try again.";
+            ClipboardStatus = $"{failurePrefix}: {ex.Message} Try again from the YouTube queue.";
             return false;
         }
     }
@@ -363,7 +375,7 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
                 string note = !string.Equals(result.EffectivePrivacy, requested, StringComparison.OrdinalIgnoreCase)
                     ? $" Visibility set to '{result.EffectivePrivacy}' by YouTube (unverified Google Cloud app; change in Studio)."
                     : $" Visibility: {result.EffectivePrivacy}.";
-                CopyPostDetails(job.Metadata, result.WatchUrl);
+                CopyHeadingLinkAndDescription(job.Metadata, result.WatchUrl);
                 job.Update(YouTubeUploadJobState.Succeeded,
                     $"Uploaded in {stopwatch.Elapsed.TotalSeconds:0.0} s — {result.WatchUrl}.{note} {ClipboardStatus}",
                     100, result);

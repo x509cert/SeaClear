@@ -141,7 +141,7 @@
                         CornerRadius="6" Padding="14,12" Margin="0,0,0,12">
                     <StackPanel>
                         <TextBlock Text="Review video details before uploading" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,4"/>
-                        <TextBlock Text="Pick a video below or choose Edit details on a queued item. Save a draft now, or explicitly approve its upload when ready."
+                        <TextBlock Text="Pick a video below to review or edit its details. Save a draft now, or explicitly approve its upload when ready."
                                    Foreground="#9EB2BE" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
                         <Grid x:Name="VideoFields">
                             <Grid.ColumnDefinitions>
@@ -186,12 +186,9 @@
                         <WrapPanel Margin="0,12,0,0">
                             <Button x:Name="SaveDetailsButton" Content="Save details" Click="SaveDetails_Click" Margin="0,0,8,0"
                                     AutomationProperties.AutomationId="YouTubeSaveDetails"/>
-                            <Button x:Name="QueueButton" Content="Upload selected video" Click="Queue_Click" Margin="0,0,8,0"
+                            <Button x:Name="QueueButton" Content="Upload selected video" Click="Queue_Click"
                                     Background="#4DDCC3" Foreground="#10252B" FontWeight="SemiBold"
                                     AutomationProperties.AutomationId="YouTubeUpload"/>
-                            <Button x:Name="QueueAllButton" Content="Queue all remaining" Click="QueueAll_Click"
-                                    ToolTip="Add all remaining session videos as local drafts. No uploads start until you review and approve each video."
-                                    AutomationProperties.AutomationId="YouTubeQueueAll"/>
                         </WrapPanel>
                         <TextBlock x:Name="StatusText" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="12"
                                    AutomationProperties.AutomationId="YouTubeStatus"/>
@@ -233,9 +230,6 @@
                                                      Foreground="#4DDCC3" Background="#0E1A22" BorderBrush="#263B48"/>
                                         <TextBlock Text="{Binding StatusText}" Margin="0,6,0,0" FontSize="11.5" Foreground="#B8CAD5" TextWrapping="Wrap"/>
                                         <WrapPanel Margin="0,8,0,0">
-                                            <Button Content="Edit details" Click="EditDetails_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
-                                                    AutomationProperties.AutomationId="YouTubeEditDetails"
-                                                    Visibility="{Binding CanEditDetails, Converter={StaticResource BoolVisibility}}"/>
                                             <Button Content="Cancel" Click="CancelJob_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
                                                     Visibility="{Binding CanCancel, Converter={StaticResource BoolVisibility}}"/>
                                             <Button Content="Retry" Click="RetryJob_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
@@ -246,8 +240,11 @@
                                                     Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
                                             <Button Content="Copy link" Click="CopyLink_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
                                                     Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
-                                            <Button Content="Copy post details" Click="CopyPostDetails_Click" Padding="9,3" FontSize="11"
-                                                    AutomationProperties.AutomationId="YouTubeCopyPostDetails"
+                                            <Button Content="Copy Link and Description" Click="CopyLinkAndDescription_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
+                                                    AutomationProperties.AutomationId="YouTubeCopyLinkAndDescription"
+                                                    Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
+                                            <Button Content="Copy Heading, Link and Description" Click="CopyHeadingLinkAndDescription_Click" Padding="9,3" FontSize="11"
+                                                    AutomationProperties.AutomationId="YouTubeCopyHeadingLinkAndDescription"
                                                     Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
                                         </WrapPanel>
                                     </StackPanel>
