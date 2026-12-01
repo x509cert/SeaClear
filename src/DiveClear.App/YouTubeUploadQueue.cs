@@ -5,6 +5,7 @@ using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Windows;
 
 namespace DiveClear.App;
 
@@ -102,6 +103,7 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
     private TaskCompletionSource? activeJobFinished;
     private Task workerTask = Task.CompletedTask;
     private string statusSummary = "";
+    private string clipboardStatus = "";
     private bool disposed;
     private LlmConnectionStore store = new();
     private bool hasCredentials;
@@ -125,6 +127,7 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
         }
     }
     internal YouTubeUploadService Service { get; set; } = new();
+    internal Action<string> ClipboardWriter { get; set; } = Clipboard.SetText;
     /// <summary>Test hook: while set and incomplete, queued jobs wait before uploading.</summary>
     internal Task? UploadGate { get; set; }
 
@@ -135,10 +138,21 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
     public bool HasActiveUploads => ActiveCount > 0;
     public int UploadedCount => Jobs.Count(job => job.IsSucceeded);
     public bool HasJobs => Jobs.Count > 0;
-    public bool HasStatus => !string.IsNullOrWhiteSpace(statusSummary);
+    public bool HasStatus => !string.IsNullOrWhiteSpace(StatusSummary);
+    public string ClipboardStatus
+    {
+        get => clipboardStatus;
+        private set
+        {
+            clipboardStatus = value;
+            PropertyChanged?.Invoke(this, new(nameof(ClipboardStatus)));
+            PropertyChanged?.Invoke(this, new(nameof(StatusSummary)));
+            PropertyChanged?.Invoke(this, new(nameof(HasStatus)));
+        }
+    }
     public string StatusSummary
     {
-        get => statusSummary;
+        get => string.IsNullOrWhiteSpace(ClipboardStatus) ? statusSummary : $"{ClipboardStatus} | {statusSummary}";
         private set
         {
             if (statusSummary == value)
@@ -202,6 +216,26 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
     {
         var yt = Store.Load().YouTube;
         return Enqueue(videoPath, yt.CreateDefaultMetadata(videoPath));
+    }
+
+    internal bool CopyPostDetails(YouTubeUploadJob job) =>
+        job.IsSucceeded && job.WatchUrl is { } url && CopyPostDetails(job.Metadata, url);
+
+    private bool CopyPostDetails(YouTubeUploadMetadata metadata, string url)
+    {
+        string text = string.Join(Environment.NewLine + Environment.NewLine,
+            new[] { metadata.Title, metadata.Description, url }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        try
+        {
+            ClipboardWriter(text);
+            ClipboardStatus = $"Copied title, description, and URL for '{metadata.Title}' to the clipboard.";
+            return true;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
+        {
+            ClipboardStatus = $"Could not copy post details for '{metadata.Title}' to the clipboard: {ex.Message} Use Copy post details in the YouTube queue to try again.";
+            return false;
+        }
     }
 
     internal void CancelJob(YouTubeUploadJob job)
@@ -329,8 +363,9 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
                 string note = !string.Equals(result.EffectivePrivacy, requested, StringComparison.OrdinalIgnoreCase)
                     ? $" Visibility set to '{result.EffectivePrivacy}' by YouTube (unverified Google Cloud app; change in Studio)."
                     : $" Visibility: {result.EffectivePrivacy}.";
+                CopyPostDetails(job.Metadata, result.WatchUrl);
                 job.Update(YouTubeUploadJobState.Succeeded,
-                    $"Uploaded in {stopwatch.Elapsed.TotalSeconds:0.0} s — {result.WatchUrl}.{note}",
+                    $"Uploaded in {stopwatch.Elapsed.TotalSeconds:0.0} s — {result.WatchUrl}.{note} {ClipboardStatus}",
                     100, result);
                 StatusSummary = $"YouTube: Uploaded {job.FileName}";
             }

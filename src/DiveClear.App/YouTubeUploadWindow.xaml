@@ -244,7 +244,10 @@
                                                     Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
                                             <Button Content="YouTube Studio" Click="OpenStudio_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
                                                     Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
-                                            <Button Content="Copy link" Click="CopyLink_Click" Padding="9,3" FontSize="11"
+                                            <Button Content="Copy link" Click="CopyLink_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
+                                                    Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
+                                            <Button Content="Copy post details" Click="CopyPostDetails_Click" Padding="9,3" FontSize="11"
+                                                    AutomationProperties.AutomationId="YouTubeCopyPostDetails"
                                                     Visibility="{Binding IsSucceeded, Converter={StaticResource BoolVisibility}}"/>
                                         </WrapPanel>
                                     </StackPanel>

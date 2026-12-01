@@ -281,6 +281,8 @@ internal static partial class Program
                 YouTubeService = new YouTubeUploadService(apiClient, chunkSize: 128)
             };
             window.Editor.YouTubeQueue.UploadGate = gate.Task;
+            var clipboardCopies = new List<string>();
+            window.Editor.YouTubeQueue.ClipboardWriter = clipboardCopies.Add;
             try
             {
                 window.Show();
@@ -344,7 +346,7 @@ internal static partial class Program
                 ytWindow.QueueAllButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var queue = window.Editor.YouTubeQueue;
                 Check(queue.DraftCount == 2 && queue.ActiveCount == 0 && !queue.HasActiveUploads
-                    && queue.Completion.IsCompleted && requestCount == 0,
+                    && queue.Completion.IsCompleted && requestCount == 0 && clipboardCopies.Count == 0,
                     "Queue all remaining started an upload instead of staging local drafts.");
                 ytWindow.UpdateLayout();
                 var firstDraft = queue.Jobs[0];
@@ -397,7 +399,8 @@ internal static partial class Program
                 ytWindow.SelectVideo(secondDraft.VideoPath);
                 ytWindow.TitleText.Text = "Reviewed second dive";
                 ytWindow.QueueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(queue.ActiveCount == 2 && queue.DraftCount == 0, "The second video could not be approved independently.");
+                Check(queue.ActiveCount == 2 && queue.DraftCount == 0 && clipboardCopies.Count == 0,
+                    "The second video could not be approved independently, or post details were copied before a URL existed.");
                 ytWindow.Close();
                 gate.SetResult();
                 await window.Editor.YouTubeQueue.Completion;
@@ -413,6 +416,23 @@ internal static partial class Program
                     && entry1.IsUploadedToYouTube && entry1.YouTubeActionLabel == "YouTube ✓"
                     && entry2.IsUploadedToYouTube && entry2.YouTubeActionLabel == "YouTube ✓",
                     $"Closing YouTube window interrupted background uploads or failed to mark Activity uploaded: active={window.Editor.YouTubeQueue.ActiveCount}, uploaded={window.Editor.YouTubeQueue.UploadedCount}");
+                string firstPost = $"Reviewed reef dive{Environment.NewLine}{Environment.NewLine}My completed video description{Environment.NewLine}{Environment.NewLine}https://youtu.be/uiVid1";
+                string secondPost = $"Reviewed second dive{Environment.NewLine}{Environment.NewLine}Cozumel trip{Environment.NewLine}{Environment.NewLine}https://youtu.be/uiVid2";
+                Check(clipboardCopies.SequenceEqual(new[] { firstPost, secondPost })
+                    && firstDraft.StatusText.Contains("Copied title, description, and URL", StringComparison.Ordinal)
+                    && queue.StatusSummary.StartsWith("Copied title, description, and URL", StringComparison.Ordinal),
+                    "Background uploads did not copy each approved post with its final URL and show a clipboard confirmation after closing the queue window.");
+                window.ShowYouTubeUpload(firstDraft.VideoPath);
+                ytWindow = window.YouTubeWindow!;
+                ytWindow.TitleText.Text = "Different unsent title";
+                ytWindow.UpdateLayout();
+                FindVisuals<Button>(ytWindow).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == "YouTubeCopyPostDetails" && ReferenceEquals(button.DataContext, firstDraft))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(clipboardCopies.Count == 3 && clipboardCopies[^1] == firstPost
+                    && ytWindow.StatusText.Text == queue.ClipboardStatus
+                    && ytWindow.StatusText.Text.Contains("clipboard", StringComparison.Ordinal),
+                    "Copy post details did not use the submitted metadata or confirm the copy.");
                 activity.Close();
             }
             finally
@@ -449,6 +469,12 @@ internal static partial class Program
             var queue = editor.YouTubeQueue;
             queue.Store = store;
             queue.Service = new YouTubeUploadService(client);
+            int clipboardAttempts = 0;
+            queue.ClipboardWriter = _ =>
+            {
+                clipboardAttempts++;
+                throw new System.Runtime.InteropServices.ExternalException("Clipboard busy");
+            };
             var draft = queue.EnqueueWithDefaults(path);
             Check(ReferenceEquals(draft, queue.EnqueueWithDefaults(path)) && queue.Jobs.Count == 1,
                 "Queueing a video again duplicated its draft.");
@@ -460,12 +486,30 @@ internal static partial class Program
             Check(draft.IsDraft && tokenRequests == 0, "Editing a canceled draft started an upload.");
             queue.StartUpload(draft, draft.Metadata);
             await queue.Completion;
-            Check(draft.State == YouTubeUploadJobState.Failed && draft.CanRetry && tokenRequests == 1,
-                "An approved failed upload did not offer Retry.");
+            Check(draft.State == YouTubeUploadJobState.Failed && draft.CanRetry && tokenRequests == 1 && clipboardAttempts == 0,
+                "An approved failed upload did not offer Retry or changed the clipboard.");
             queue.RetryJob(draft);
             await queue.Completion;
-            Check(draft.IsSucceeded && tokenRequests == 2 && queue.UploadedCount == 1,
-                "Retry did not complete the approved upload.");
+            Check(draft.IsSucceeded && tokenRequests == 2 && queue.UploadedCount == 1 && clipboardAttempts == 1
+                && draft.StatusText.Contains("Could not copy post details", StringComparison.Ordinal)
+                && queue.StatusSummary.Contains("Clipboard busy", StringComparison.Ordinal),
+                "A busy clipboard hid the warning or changed a successful upload into a failed upload.");
+            var copies = new List<string>();
+            queue.ClipboardWriter = copies.Add;
+            var dialog = new YouTubeUploadWindow(editor, path, store, queue.Service);
+            try
+            {
+                dialog.Show();
+                dialog.UpdateLayout();
+                FindVisuals<Button>(dialog).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == "YouTubeCopyPostDetails")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(copies.Single() == $"Reviewed retry video{Environment.NewLine}{Environment.NewLine}https://youtu.be/retry1"
+                    && dialog.StatusText.Text.StartsWith("Copied title, description, and URL", StringComparison.Ordinal)
+                    && tokenRequests == 2,
+                    "Copy post details did not recover from a busy clipboard without re-uploading the video.");
+            }
+            finally { dialog.Close(); }
         });
 
         await TestAsync("Background video saves add a YouTube draft without uploading and drafts do not trigger the upload exit warning", async () =>

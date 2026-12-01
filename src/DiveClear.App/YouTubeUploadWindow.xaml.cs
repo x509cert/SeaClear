@@ -455,7 +455,7 @@ public partial class YouTubeUploadWindow : Window
             settings.Validate(requireClient: true, requireSignIn: true);
             var job = SelectedJob ?? queue.Enqueue(path, metadata);
             queue.StartUpload(job, metadata);
-            SetStatus($"Approved '{job.Title}' for background YouTube upload.", ReadyBrush);
+            SetStatus($"Approved '{job.Title}' for background YouTube upload. Its title, description, and URL will be copied to the clipboard when the upload succeeds.", ReadyBrush);
             UpdateButtonStates();
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException)
@@ -546,6 +546,14 @@ public partial class YouTubeUploadWindow : Window
         }
     }
 
+    private void CopyPostDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (queue is null || JobOf(sender) is not { IsSucceeded: true } job)
+            return;
+        bool copied = queue.CopyPostDetails(job);
+        SetStatus(queue.ClipboardStatus, copied ? ReadyBrush : ErrorBrush);
+    }
+
     private void TryOpenUrl(string url)
     {
         try
@@ -578,6 +586,8 @@ public partial class YouTubeUploadWindow : Window
         RefreshQueueSummary();
         if (e.PropertyName == nameof(YouTubeUploadQueue.UploadedCount))
             RefreshVideoChoices();
+        if (e.PropertyName == nameof(YouTubeUploadQueue.ClipboardStatus))
+            SetStatus(queue!.ClipboardStatus, NeutralBrush);
     }
 
     private void Activity_Changed(object? sender, NotifyCollectionChangedEventArgs e) => RefreshVideoChoices();
