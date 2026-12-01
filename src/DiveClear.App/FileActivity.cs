@@ -92,10 +92,10 @@ public sealed class FileActivity : INotifyPropertyChanged
         && Kind is FileActivityKind.SavedEdit or FileActivityKind.KeptUnchanged;
     public string? YouTubeUrl => youTubeUrl;
     public bool IsUploadedToYouTube => !string.IsNullOrWhiteSpace(youTubeUrl);
-    public string YouTubeActionLabel => IsUploadedToYouTube ? "YouTube ✓" : "Post to YouTube";
+    public string YouTubeActionLabel => IsUploadedToYouTube ? "YouTube ✓" : "YouTube queue";
     public string YouTubeToolTip => IsUploadedToYouTube
-        ? $"Uploaded to YouTube ({youTubeUrl}). Click to open YouTube Uploads."
-        : "Queue this video for upload to YouTube";
+        ? $"Uploaded to YouTube ({youTubeUrl}). Click to open the YouTube queue."
+        : "Open this video in the YouTube queue to review details before uploading";
     public string ReloadLabel => state == FileActivityState.Recycled ? "Restore to edit" : "Reload to edit";
     public string LocationLabel => state == FileActivityState.Recycled ? "Open Recycle Bin" : "Show in File Explorer";
 
@@ -180,8 +180,8 @@ public sealed class FileActivityLog : INotifyPropertyChanged
         NotifyPublishableVideo();
     }
     public string PostToYouTubeToolTip => LatestPublishableVideo is { } video
-        ? $"Post {video.FileName} to YouTube"
-        : "Export or keep a video first to post it to YouTube";
+        ? $"Open the YouTube queue and review details for {video.FileName}"
+        : "Open the YouTube queue to review video details before uploading";
     public string Summary => IsEmpty ? "No files written yet"
         : $"{Plural(SavedCount, "saved edit")} · {Plural(MovedCount, "move")} · {RecycledCount} recycled";
 

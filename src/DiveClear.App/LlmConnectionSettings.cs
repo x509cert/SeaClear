@@ -148,6 +148,8 @@ internal sealed record LlmConnectionSettings
 
 internal sealed class LlmConnectionStore(string? path = null)
 {
+    internal event Action? SettingsSaved;
+
     internal string FilePath { get; } = path ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SeaClear", "config.json");
 
@@ -240,6 +242,7 @@ internal sealed class LlmConnectionStore(string? path = null)
             if (File.Exists(temporary))
                 File.Delete(temporary);
         }
+        SettingsSaved?.Invoke();
     }
 
     internal void SaveYouTube(YouTubeConnectionSettings youtube)

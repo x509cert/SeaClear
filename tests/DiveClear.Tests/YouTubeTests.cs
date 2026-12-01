@@ -238,7 +238,7 @@ internal static partial class Program
             Check(revokedFailed, "Revoked refresh token did not fail.");
         });
 
-        await TestAsync("YouTube background queue uploads multiple videos even after closing the window, marks Activity uploaded, and exposes Save-dialog option", async () =>
+        await TestAsync("YouTube drafts wait for individual metadata approval, retain saved details, and upload in the background only when requested", async () =>
         {
             string photoPath = CreateFixture("yt-activity-photo.png", 32, 24);
             string videoPath1 = Path.Combine(TemporaryDirectory, "yt-workflow-clip-1.mp4");
@@ -252,16 +252,20 @@ internal static partial class Program
                 YouTubePrivacy.Unlisted, "Cozumel trip", "scuba, cozumel"));
 
             var uploadTitles = new List<string>();
+            var uploadedMetadata = new List<JsonElement>();
+            int requestCount = 0;
             int uploadCounter = 0;
             var sessionUri = new Uri("https://upload.example.test/resumable/ui-session");
             using var apiClient = new HttpClient(new LlmTestHandler(async (request, token) =>
             {
+                requestCount++;
                 if (request.RequestUri == new Uri(YouTubeUploadService.TokenEndpoint))
                     return LlmReply("""{"access_token":"ui-access-token"}""");
                 if (request.RequestUri == new Uri(YouTubeUploadService.ResumableUploadEndpoint))
                 {
                     using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                     uploadTitles.Add(doc.RootElement.GetProperty("snippet").GetProperty("title").GetString() ?? "");
+                    uploadedMetadata.Add(doc.RootElement.Clone());
                     var started = new HttpResponseMessage(HttpStatusCode.OK);
                     started.Headers.Location = sessionUri;
                     return started;
@@ -336,17 +340,76 @@ internal static partial class Program
                     && ytWindow.QueueAllButton.Content.ToString() == "Queue all remaining (2)",
                     "YouTube uploads dialog did not pre-fill trip defaults, hide account setup when signed in, or count remaining videos.");
 
-                // Queue all remaining videos, close the dialog immediately, and verify background uploads still complete.
+                // Bulk queueing creates drafts, not approved background uploads.
                 ytWindow.QueueAllButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(window.Editor.YouTubeQueue.ActiveCount == 2 && window.Editor.YouTubeQueue.HasActiveUploads,
-                    "Queue all remaining did not enqueue both session videos.");
+                var queue = window.Editor.YouTubeQueue;
+                Check(queue.DraftCount == 2 && queue.ActiveCount == 0 && !queue.HasActiveUploads
+                    && queue.Completion.IsCompleted && requestCount == 0,
+                    "Queue all remaining started an upload instead of staging local drafts.");
+                ytWindow.UpdateLayout();
+                var firstDraft = queue.Jobs[0];
+                var editButton = FindVisuals<Button>(ytWindow).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == "YouTubeEditDetails" && ReferenceEquals(button.DataContext, firstDraft));
+                editButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(ytWindow.SelectedVideoPath == firstDraft.VideoPath, "Edit details did not select the queued video.");
+                var missingDraft = queue.Jobs[1];
+                File.Move(missingDraft.VideoPath, missingDraft.VideoPath + ".moved");
+                try
+                {
+                    FindVisuals<Button>(ytWindow).Single(button =>
+                        AutomationProperties.GetAutomationId(button) == "YouTubeEditDetails" && ReferenceEquals(button.DataContext, missingDraft))
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(ytWindow.SelectedVideoPath == firstDraft.VideoPath && ytWindow.StatusText.Text.Contains("could not be found"),
+                        "Editing a missing queued video silently selected a different video.");
+                }
+                finally { File.Move(missingDraft.VideoPath + ".moved", missingDraft.VideoPath); }
+                ytWindow.TitleText.Text = "Reviewed reef dive";
+                ytWindow.DescriptionText.Text = "My completed video description";
+                ytWindow.TagsText.Text = "reef, fish, reef";
+                ytWindow.PrivacyChoice.SelectedItem = YouTubePrivacy.Private;
+                ytWindow.MadeForKidsChoice.IsChecked = true;
+                ytWindow.SaveDetailsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(firstDraft.Title == "Reviewed reef dive" && firstDraft.IsDraft && requestCount == 0,
+                    "Saving draft details started an upload or did not save the title.");
+                // Refreshing session videos must not erase a partially edited form.
+                ytWindow.DescriptionText.Text = "Unsaved description in progress";
+                window.Editor.ActivityLog.Record(FileActivityKind.SavedEdit, photoPath);
+                Check(ytWindow.DescriptionText.Text == "Unsaved description in progress",
+                    "An Activity refresh discarded uncommitted video details.");
+                ytWindow.Close();
+                window.ShowYouTubeUpload(firstDraft.VideoPath);
+                ytWindow = window.YouTubeWindow!;
+                Check(ytWindow.TitleText.Text == "Reviewed reef dive"
+                    && ytWindow.DescriptionText.Text == "My completed video description"
+                    && ytWindow.TagsText.Text == "reef, fish"
+                    && ytWindow.PrivacyChoice.SelectedItem is YouTubePrivacy.Private
+                    && ytWindow.MadeForKidsChoice.IsChecked == true,
+                    "Reopening a queued draft did not restore its individual saved metadata.");
+                ytWindow.TitleText.Text = "";
+                ytWindow.QueueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(firstDraft.IsDraft && queue.ActiveCount == 0 && requestCount == 0,
+                    "An invalid title was uploaded or approved.");
+                ytWindow.TitleText.Text = "Reviewed reef dive";
+                ytWindow.QueueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(queue.ActiveCount == 1 && queue.DraftCount == 1 && !ytWindow.QueueButton.IsEnabled,
+                    "Approving one video also approved another draft or allowed duplicate submission.");
+                var secondDraft = queue.Jobs.Single(job => job.IsDraft);
+                ytWindow.SelectVideo(secondDraft.VideoPath);
+                ytWindow.TitleText.Text = "Reviewed second dive";
+                ytWindow.QueueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(queue.ActiveCount == 2 && queue.DraftCount == 0, "The second video could not be approved independently.");
                 ytWindow.Close();
                 gate.SetResult();
                 await window.Editor.YouTubeQueue.Completion;
 
                 Check(window.Editor.YouTubeQueue.ActiveCount == 0
                     && window.Editor.YouTubeQueue.UploadedCount == 2
-                    && uploadTitles.Count == 2
+                    && uploadTitles.SequenceEqual(new[] { "Reviewed reef dive", "Reviewed second dive" })
+                    && uploadedMetadata[0].GetProperty("snippet").GetProperty("description").GetString() == "My completed video description"
+                    && uploadedMetadata[0].GetProperty("snippet").GetProperty("tags").EnumerateArray().Select(tag => tag.GetString())
+                        .SequenceEqual(new[] { "reef", "fish" })
+                    && uploadedMetadata[0].GetProperty("status").GetProperty("privacyStatus").GetString() == "private"
+                    && uploadedMetadata[0].GetProperty("status").GetProperty("selfDeclaredMadeForKids").GetBoolean()
                     && entry1.IsUploadedToYouTube && entry1.YouTubeActionLabel == "YouTube ✓"
                     && entry2.IsUploadedToYouTube && entry2.YouTubeActionLabel == "YouTube ✓",
                     $"Closing YouTube window interrupted background uploads or failed to mark Activity uploaded: active={window.Editor.YouTubeQueue.ActiveCount}, uploaded={window.Editor.YouTubeQueue.UploadedCount}");
@@ -359,7 +422,95 @@ internal static partial class Program
             }
         });
 
-        await TestAsync("Keep & YouTube queues unedited video, Undo cancels its upload safely, and exit warns while uploads are active", async () =>
+        await TestAsync("YouTube drafts deduplicate, cancel without retry approval, and let approved failed uploads retry", async () =>
+        {
+            string path = Path.Combine(TemporaryDirectory, "yt-draft-retry.mp4");
+            await File.WriteAllBytesAsync(path, new byte[32]);
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "yt retry config", "config.json"));
+            store.SaveYouTube(new("demo-client", "demo-secret", "demo-refresh"));
+            int tokenRequests = 0;
+            using var client = new HttpClient(new LlmTestHandler((request, _) =>
+            {
+                if (request.RequestUri == new Uri(YouTubeUploadService.TokenEndpoint))
+                {
+                    if (++tokenRequests == 1)
+                        return Task.FromResult(LlmReply("""{"error":"temporarily_unavailable"}""", HttpStatusCode.ServiceUnavailable));
+                    return Task.FromResult(LlmReply("""{"access_token":"retry-token"}"""));
+                }
+                if (request.RequestUri == new Uri(YouTubeUploadService.ResumableUploadEndpoint))
+                {
+                    var started = new HttpResponseMessage(HttpStatusCode.OK);
+                    started.Headers.Location = new Uri("https://upload.example.test/retry");
+                    return Task.FromResult(started);
+                }
+                return Task.FromResult(LlmReply("""{"id":"retry1","status":{"privacyStatus":"private"}}"""));
+            }));
+            using var editor = new EditorViewModel();
+            var queue = editor.YouTubeQueue;
+            queue.Store = store;
+            queue.Service = new YouTubeUploadService(client);
+            var draft = queue.EnqueueWithDefaults(path);
+            Check(ReferenceEquals(draft, queue.EnqueueWithDefaults(path)) && queue.Jobs.Count == 1,
+                "Queueing a video again duplicated its draft.");
+            queue.CancelAll();
+            queue.RetryJob(draft);
+            Check(draft.State == YouTubeUploadJobState.Canceled && !draft.CanRetry && tokenRequests == 0,
+                "Canceling an unapproved draft allowed Retry to start an upload.");
+            queue.SaveDetails(draft, draft.Metadata with { Title = "Reviewed retry video" });
+            Check(draft.IsDraft && tokenRequests == 0, "Editing a canceled draft started an upload.");
+            queue.StartUpload(draft, draft.Metadata);
+            await queue.Completion;
+            Check(draft.State == YouTubeUploadJobState.Failed && draft.CanRetry && tokenRequests == 1,
+                "An approved failed upload did not offer Retry.");
+            queue.RetryJob(draft);
+            await queue.Completion;
+            Check(draft.IsSucceeded && tokenRequests == 2 && queue.UploadedCount == 1,
+                "Retry did not complete the approved upload.");
+        });
+
+        await TestAsync("Background video saves add a YouTube draft without uploading and drafts do not trigger the upload exit warning", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "yt-background-save");
+            Directory.CreateDirectory(folder);
+            string source = Path.Combine(folder, "clip.mp4");
+            await RunVideoToolAsync("ffmpeg",
+                ["-v", "error", "-f", "lavfi", "-i", "color=c=#186090:s=160x90:r=10:d=0.5", "-pix_fmt", "yuv420p", source]);
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "yt background config", "config.json"));
+            store.SaveYouTube(new("demo-client", "demo-secret", "demo-refresh"));
+            int requests = 0, exitWarnings = 0;
+            using var client = new HttpClient(new LlmTestHandler((_, _) =>
+            {
+                requests++;
+                throw new InvalidOperationException("Drafts must not contact YouTube.");
+            }));
+            var window = new MainWindow { ConnectionStore = store, YouTubeService = new YouTubeUploadService(client) };
+            try
+            {
+                window.Show();
+                await window.Editor.LoadAsync(source);
+                window.Editor.PausePlayback();
+                await WaitForPreview(window.Editor);
+                Check(await window.Editor.QueueBackgroundExportAsync(Path.Combine(folder, "Corrected", "clip.mp4"), queueForYouTube: true),
+                    "The background video save did not start.");
+                await window.Editor.BackgroundExportsCompleted;
+                var draft = window.Editor.YouTubeQueue.Jobs.Single();
+                Check(draft.IsDraft && File.Exists(draft.VideoPath) && !File.Exists(source) && requests == 0
+                    && window.Editor.ActivityLog.Entries.Any(entry => entry.Path == draft.VideoPath && entry.Kind == FileActivityKind.SavedEdit),
+                    "Saving a video uploaded it immediately or failed to stage its exported result.");
+                window.ConfirmCancelYouTubeUploads = () => { exitWarnings++; return false; };
+                window.Close();
+                Check(!window.IsVisible && exitWarnings == 0 && requests == 0,
+                    "A draft was treated as an active upload when closing SeaClear.");
+            }
+            finally
+            {
+                window.ConfirmCancelYouTubeUploads = null;
+                if (window.IsVisible)
+                    window.Close();
+            }
+        });
+
+        await TestAsync("Keep & YouTube uses normal colors, requires configured credentials, and stages undoable drafts before approved uploads", async () =>
         {
             string folder = Path.Combine(TemporaryDirectory, "yt-keep-original-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
@@ -370,12 +521,15 @@ internal static partial class Program
             File.Copy(CreateFixture("yt-keep-photo.png", 32, 24), photoPath);
 
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "yt keep config", "config.json"));
-            store.SaveYouTube(new YouTubeConnectionSettings("demo-client", "demo-secret", "demo-refresh", "Dive Channel",
-                YouTubePrivacy.Unlisted, "Unedited clip", "scuba"));
+            var credentials = new YouTubeConnectionSettings("demo-client", "demo-secret", "demo-refresh", "Dive Channel",
+                YouTubePrivacy.Unlisted, "Unedited clip", "scuba");
+            store.SaveYouTube(new());
 
             var blockUpload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int requestCount = 0;
             using var apiClient = new HttpClient(new LlmTestHandler(async (request, token) =>
             {
+                requestCount++;
                 if (request.RequestUri == new Uri(YouTubeUploadService.TokenEndpoint))
                 {
                     await blockUpload.Task.WaitAsync(token);
@@ -404,19 +558,43 @@ internal static partial class Program
                 Check(!window.Editor.IsVideo && keepYouTubeButton.Visibility == Visibility.Collapsed,
                     "Keep & YouTube button was visible for a photo.");
 
-                // Select video -> Keep & YouTube is visible; clicking moves to Unchanged and queues upload.
+                // Missing or incomplete OAuth credentials hide the action, even for videos.
                 await window.Editor.SelectMediaAsync(window.Editor.MediaItems.IndexOf(
                     window.Editor.MediaItems.Single(item => item.IsVideo)));
                 await WaitForPreview(window.Editor);
                 window.UpdateLayout();
-                Check(window.Editor.IsVideo && keepYouTubeButton.Visibility == Visibility.Visible,
-                    "Keep & YouTube button was not visible for a video.");
+                Check(window.Editor.IsVideo && keepYouTubeButton.Visibility == Visibility.Collapsed,
+                    "Keep & YouTube was visible without credentials.");
+                store.SaveYouTube(new(ClientId: "demo-client"));
+                Check(keepYouTubeButton.Visibility == Visibility.Collapsed, "An incomplete OAuth client showed Keep & YouTube.");
+                store.SaveYouTube(credentials with { RefreshToken = "" });
+                window.UpdateLayout();
+                var keepButton = FindVisuals<Button>(window).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == "KeepAsIs");
+                Check(keepYouTubeButton.Visibility == Visibility.Visible
+                    && keepYouTubeButton.Foreground.ToString() == keepButton.Foreground.ToString()
+                    && keepYouTubeButton.Background.ToString() == keepButton.Background.ToString(),
+                    "Configured credentials did not show a normally colored Keep & YouTube button.");
+                store.SaveYouTube(new());
+                Check(keepYouTubeButton.Visibility == Visibility.Collapsed, "Removing credentials did not hide Keep & YouTube.");
+                store.SaveYouTube(credentials);
 
                 await window.Editor.ReviewAsync(ReviewAction.KeepAsIs, queueForYouTube: true);
                 string unchangedPath = Path.Combine(folder, "Unchanged", "dive-unedited.mp4");
                 Check(File.Exists(unchangedPath) && !File.Exists(videoPath)
-                    && window.Editor.YouTubeQueue.HasActiveUploads && window.Editor.YouTubeQueue.ActiveCount == 1,
-                    "Keep & YouTube did not move the unedited video to Unchanged and enqueue it.");
+                    && !window.Editor.YouTubeQueue.HasActiveUploads && window.Editor.YouTubeQueue.DraftCount == 1
+                    && requestCount == 0,
+                    "Keep & YouTube did not stage a local draft, or it started an upload.");
+
+                // Undo must also cancel drafts, before any upload has ever been approved.
+                await window.Editor.UndoReviewAsync();
+                Check(File.Exists(videoPath) && !File.Exists(unchangedPath)
+                    && window.Editor.YouTubeQueue.DraftCount == 0
+                    && !window.Editor.YouTubeQueue.Jobs[0].CanRetry && requestCount == 0,
+                    "Undo did not cancel the draft safely, or enabled an unreviewed Retry upload.");
+                await window.Editor.ReviewAsync(ReviewAction.KeepAsIs, queueForYouTube: true);
+                var approved = window.Editor.YouTubeQueue.Jobs[0];
+                window.Editor.YouTubeQueue.StartUpload(approved, approved.Metadata with { Title = "Approved dive" });
 
                 // Closing SeaClear while an upload is active prompts; declining keeps SeaClear and the upload alive.
                 int promptCalls = 0;
@@ -440,6 +618,8 @@ internal static partial class Program
 
                 // Re-queue to verify confirming exit cancels unfinished uploads and closes cleanly.
                 await window.Editor.ReviewAsync(ReviewAction.KeepAsIs, queueForYouTube: true);
+                approved = window.Editor.YouTubeQueue.Jobs[0];
+                window.Editor.YouTubeQueue.StartUpload(approved, approved.Metadata);
                 Check(window.Editor.YouTubeQueue.HasActiveUploads, "Re-queueing unedited video failed.");
                 allowExit = true;
                 window.Close();

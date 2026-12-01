@@ -30,7 +30,7 @@ public partial class ExportNameWindow : Window
             QueueYouTubeChoice.Visibility = Visibility.Visible;
             QueueYouTubeChoice.IsEnabled = youTubeSignedIn;
             QueueYouTubeChoice.ToolTip = youTubeSignedIn
-                ? $"Automatically add the exported video to the background YouTube upload queue ({youTubeChannel ?? "connected channel"}) using your saved trip defaults."
+                ? $"Add a local draft to the YouTube queue ({youTubeChannel ?? "connected channel"}). Review its details and approve upload there; exporting does not start an upload."
                 : "Sign in to YouTube first (Configure LLM → YouTube account...) to auto-queue video exports.";
         }
         if (saveAnchor is not null)

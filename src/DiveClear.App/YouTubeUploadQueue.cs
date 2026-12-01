@@ -8,19 +8,20 @@ using System.Text.Json;
 
 namespace DiveClear.App;
 
-public enum YouTubeUploadJobState { Queued, Uploading, Succeeded, Failed, Canceled }
+public enum YouTubeUploadJobState { Draft, Queued, Uploading, Succeeded, Failed, Canceled }
 
 public sealed class YouTubeUploadJob : INotifyPropertyChanged
 {
-    private YouTubeUploadJobState state = YouTubeUploadJobState.Queued;
+    private YouTubeUploadJobState state = YouTubeUploadJobState.Draft;
     private double progressPercent;
-    private string statusText = "Queued";
+    private string statusText = "Waiting for video details and upload approval.";
     private YouTubeUploadResult? result;
+    private bool uploadApproved;
 
     internal YouTubeUploadJob(string videoPath, YouTubeUploadMetadata metadata)
     {
         VideoPath = Path.GetFullPath(videoPath);
-        Metadata = metadata;
+        Metadata = metadata with { Tags = [.. metadata.Tags] };
         FileName = Path.GetFileName(VideoPath);
         Folder = Path.GetDirectoryName(VideoPath) ?? "";
         FileSizeBytes = File.Exists(VideoPath) ? new FileInfo(VideoPath).Length : 0;
@@ -28,7 +29,7 @@ public sealed class YouTubeUploadJob : INotifyPropertyChanged
 
     public Guid Id { get; } = Guid.NewGuid();
     public string VideoPath { get; }
-    internal YouTubeUploadMetadata Metadata { get; }
+    internal YouTubeUploadMetadata Metadata { get; private set; }
     public string Title => Metadata.Title;
     public string FileName { get; }
     public string Folder { get; }
@@ -42,14 +43,17 @@ public sealed class YouTubeUploadJob : INotifyPropertyChanged
     public string? WatchUrl => result?.WatchUrl;
     public string? OpenWatchUrl => result?.OpenWatchUrl;
     public string? StudioUrl => result?.StudioUrl;
-    public bool IsPending => state is YouTubeUploadJobState.Queued or YouTubeUploadJobState.Uploading;
+    public bool IsDraft => state == YouTubeUploadJobState.Draft;
+    public bool CanEditDetails => state is YouTubeUploadJobState.Draft or YouTubeUploadJobState.Failed or YouTubeUploadJobState.Canceled;
+    public bool IsPending => IsDraft || state is YouTubeUploadJobState.Queued or YouTubeUploadJobState.Uploading;
     public bool IsUploading => state == YouTubeUploadJobState.Uploading;
     public bool IsSucceeded => state == YouTubeUploadJobState.Succeeded;
     public bool CanCancel => IsPending;
-    public bool CanRetry => state is YouTubeUploadJobState.Failed or YouTubeUploadJobState.Canceled;
+    public bool CanRetry => uploadApproved && state is YouTubeUploadJobState.Failed or YouTubeUploadJobState.Canceled;
 
     public string StateLabel => state switch
     {
+        YouTubeUploadJobState.Draft => "NEEDS DETAILS",
         YouTubeUploadJobState.Queued => "QUEUED",
         YouTubeUploadJobState.Uploading => $"UPLOADING {progressPercent:0}%",
         YouTubeUploadJobState.Succeeded => "UPLOADED ✓",
@@ -57,9 +61,20 @@ public sealed class YouTubeUploadJob : INotifyPropertyChanged
         _ => "CANCELED"
     };
 
+    internal void SetMetadata(YouTubeUploadMetadata metadata)
+    {
+        Metadata = metadata with { Tags = [.. metadata.Tags] };
+        foreach (string name in new[] { nameof(Title), nameof(PrivacyLabel) })
+            PropertyChanged?.Invoke(this, new(name));
+    }
+
     internal void Update(YouTubeUploadJobState newState, string status, double? percent = null, YouTubeUploadResult? uploadResult = null)
     {
         state = newState;
+        if (newState == YouTubeUploadJobState.Queued)
+            uploadApproved = true;
+        else if (newState == YouTubeUploadJobState.Draft)
+            uploadApproved = false;
         statusText = status;
         if (percent.HasValue)
             progressPercent = Math.Clamp(percent.Value, 0, 100);
@@ -69,7 +84,7 @@ public sealed class YouTubeUploadJob : INotifyPropertyChanged
         {
             nameof(State), nameof(ProgressPercent), nameof(StatusText), nameof(StateLabel),
             nameof(WatchUrl), nameof(OpenWatchUrl), nameof(StudioUrl), nameof(IsPending), nameof(IsUploading),
-            nameof(IsSucceeded), nameof(CanCancel), nameof(CanRetry)
+            nameof(IsSucceeded), nameof(CanCancel), nameof(CanRetry), nameof(IsDraft), nameof(CanEditDetails)
         })
             PropertyChanged?.Invoke(this, new(name));
     }
@@ -88,19 +103,35 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
     private Task workerTask = Task.CompletedTask;
     private string statusSummary = "";
     private bool disposed;
+    private LlmConnectionStore store = new();
+    private bool hasCredentials;
 
     internal YouTubeUploadQueue(FileActivityLog activityLog)
     {
         this.activityLog = activityLog;
+        store.SettingsSaved += RefreshCredentials;
+        RefreshCredentials();
     }
 
-    internal LlmConnectionStore Store { get; set; } = new();
+    internal LlmConnectionStore Store
+    {
+        get => store;
+        set
+        {
+            store.SettingsSaved -= RefreshCredentials;
+            store = value;
+            store.SettingsSaved += RefreshCredentials;
+            RefreshCredentials();
+        }
+    }
     internal YouTubeUploadService Service { get; set; } = new();
     /// <summary>Test hook: while set and incomplete, queued jobs wait before uploading.</summary>
     internal Task? UploadGate { get; set; }
 
     public ObservableCollection<YouTubeUploadJob> Jobs { get; } = [];
-    public int ActiveCount => Jobs.Count(job => job.IsPending);
+    public bool HasCredentials => hasCredentials;
+    public int DraftCount => Jobs.Count(job => job.IsDraft);
+    public int ActiveCount => Jobs.Count(job => job.State is YouTubeUploadJobState.Queued or YouTubeUploadJobState.Uploading);
     public bool HasActiveUploads => ActiveCount > 0;
     public int UploadedCount => Jobs.Count(job => job.IsSucceeded);
     public bool HasJobs => Jobs.Count > 0;
@@ -131,17 +162,40 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
 
     internal YouTubeUploadJob Enqueue(string videoPath, YouTubeUploadMetadata metadata)
     {
-        metadata.Validate();
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
             throw new FileNotFoundException("The video file could not be found.", videoPath);
+        string full = Path.GetFullPath(videoPath);
+        if (Jobs.FirstOrDefault(job => job.IsPending && string.Equals(job.VideoPath, full, StringComparison.OrdinalIgnoreCase)) is { } existing)
+            return existing;
         var job = new YouTubeUploadJob(videoPath, metadata);
         Jobs.Insert(0, job);
+        NotifyCounts();
+        UpdateSummary();
+        return job;
+    }
+
+    internal void SaveDetails(YouTubeUploadJob job, YouTubeUploadMetadata metadata)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!Jobs.Contains(job) || !job.CanEditDetails)
+            throw new InvalidOperationException("Only a video waiting for upload can be edited.");
+        job.SetMetadata(metadata);
+        job.Update(YouTubeUploadJobState.Draft, "Details saved. Select Upload selected video when ready.", 0);
+        NotifyCounts();
+        UpdateSummary();
+    }
+
+    internal void StartUpload(YouTubeUploadJob job, YouTubeUploadMetadata metadata)
+    {
+        metadata.Validate();
+        SaveDetails(job, metadata);
+        job.Update(YouTubeUploadJobState.Queued, "Queued for upload", 0);
         pending.Enqueue(job);
         NotifyCounts();
         UpdateSummary();
         if (workerTask.IsCompleted)
             workerTask = RunQueueAsync();
-        return job;
     }
 
     internal YouTubeUploadJob EnqueueWithDefaults(string videoPath)
@@ -157,7 +211,7 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
             activeCancellation?.Cancel();
             return;
         }
-        if (job.State == YouTubeUploadJobState.Queued)
+        if (job.IsDraft || job.State == YouTubeUploadJobState.Queued)
         {
             job.Update(YouTubeUploadJobState.Canceled, "Canceled before upload started.", 0);
             NotifyCounts();
@@ -205,7 +259,7 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
     {
         foreach (var job in Jobs)
         {
-            if (job.State == YouTubeUploadJobState.Queued)
+            if (job.IsDraft || job.State == YouTubeUploadJobState.Queued)
                 job.Update(YouTubeUploadJobState.Canceled, "Canceled.", 0);
         }
         activeCancellation?.Cancel();
@@ -216,7 +270,19 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
     internal void Dispose()
     {
         disposed = true;
+        store.SettingsSaved -= RefreshCredentials;
         CancelAll();
+    }
+
+    private void RefreshCredentials()
+    {
+        try { hasCredentials = store.Load().YouTube.HasOAuthClient; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+            or CryptographicException or InvalidDataException or ArgumentException or FormatException)
+        {
+            hasCredentials = false;
+        }
+        PropertyChanged?.Invoke(this, new(nameof(HasCredentials)));
     }
 
     private async Task RunQueueAsync()
@@ -287,7 +353,7 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
                 activeJobFinished = null;
                 finished.TrySetResult();
                 NotifyCounts();
-                if (ActiveCount > 0)
+                if (ActiveCount > 0 || DraftCount > 0)
                     UpdateSummary();
             }
         }
@@ -306,11 +372,19 @@ public sealed class YouTubeUploadQueue : INotifyPropertyChanged
         {
             StatusSummary = $"YouTube: {ActiveCount} queued";
         }
+        else if (DraftCount > 0)
+        {
+            StatusSummary = $"YouTube: {DraftCount} awaiting details";
+        }
+        else
+        {
+            StatusSummary = Jobs.FirstOrDefault()?.StatusText ?? "";
+        }
     }
 
     private void NotifyCounts()
     {
-        foreach (string name in new[] { nameof(ActiveCount), nameof(HasActiveUploads), nameof(UploadedCount), nameof(HasJobs) })
+        foreach (string name in new[] { nameof(ActiveCount), nameof(HasActiveUploads), nameof(DraftCount), nameof(UploadedCount), nameof(HasJobs) })
             PropertyChanged?.Invoke(this, new(name));
     }
 

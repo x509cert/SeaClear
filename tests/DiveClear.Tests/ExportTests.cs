@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
 using DiveClear.App;
 using DiveClear.Core;
 
@@ -910,6 +912,139 @@ internal static partial class Program
                 }
             }
             finally { window.Close(); }
+        });
+        await TestAsync("Video export shows left-aligned quarter-width progress with centered, fill-aware status text", async () =>
+        {
+            foreach (bool review in new[] { false, true })
+            {
+                var window = new MainWindow();
+                var editor = window.Editor;
+                Task? pending = null;
+                window.Show();
+                try
+                {
+                    var progress = (Grid)window.FindName("VideoExportProgress");
+                    var bar = (ProgressBar)window.FindName("VideoExportProgressBar");
+                    bar.ApplyTemplate();
+                    var label = (TextBlock)bar.Template.FindName("ProgressText", bar);
+                    var status = FindVisuals<TextBlock>(window).Single(control =>
+                        System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "Status");
+                    Check(progress.Visibility == Visibility.Collapsed, "An idle editor showed export progress.");
+                    string source = Path.Combine(TemporaryDirectory, $"progress-bar-{review}.mkv");
+                    File.Copy(Path.Combine(TemporaryDirectory, "odd-lossless.mkv"), source);
+                    await editor.LoadAsync(source);
+                    editor.PausePlayback();
+                    await WaitForPreview(editor);
+                    Check(progress.Visibility == Visibility.Collapsed, "Opening a video showed export progress before exporting.");
+                    pending = review ? editor.ReviewAsync(ReviewAction.KeepCorrected)
+                        : editor.ExportAsync(Path.Combine(TemporaryDirectory, "progress-bar.mp4"));
+                    editor.ApplyExportProgress(new(VideoExportPhase.Rendering, 0.375));
+                    foreach (double width in new[] { 1280d, 980d })
+                    {
+                        window.Width = width;
+                        window.UpdateLayout();
+                        double center = label.TranslatePoint(new Point(label.ActualWidth / 2, label.ActualHeight / 2), bar).X;
+                        Check(editor.IsVideoExporting && progress.IsVisible && !bar.IsIndeterminate
+                            && Math.Abs(bar.Value - 37.5) < 0.001 && label.Text == $"Rendering corrected video... {0.375:P0}",
+                            "Rendering progress did not update the visible bar and percentage.");
+                        Check(bar.ActualWidth / window.ActualWidth is > 0.21 and < 0.26
+                            && Math.Abs(center - bar.ActualWidth / 2) < 1
+                            && bar.TranslatePoint(new Point(), window).X < 40
+                            && label.DesiredSize.Width < bar.ActualWidth && status.Visibility == Visibility.Collapsed,
+                            $"The progress bar was not quarter-width or its percentage was not centered at window width {width}.");
+                    }
+                    int pixelWidth = (int)Math.Ceiling(bar.ActualWidth);
+                    int pixelHeight = (int)Math.Ceiling(bar.ActualHeight);
+                    byte[] CaptureProgress(double percent)
+                    {
+                        bar.SetCurrentValue(System.Windows.Controls.Primitives.RangeBase.ValueProperty, percent);
+                        window.UpdateLayout();
+                        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(pixelWidth, pixelHeight, 96, 96,
+                            System.Windows.Media.PixelFormats.Pbgra32);
+                        bitmap.Render(bar);
+                        byte[] pixels = new byte[pixelWidth * pixelHeight * 4];
+                        bitmap.CopyPixels(pixels, pixelWidth * 4, 0);
+                        return pixels;
+                    }
+                    byte[] empty = CaptureProgress(0), filled = CaptureProgress(100), half = CaptureProgress(50);
+                    var indicator = (Border)bar.Template.FindName("PART_Indicator", bar);
+                    double edge = indicator.TranslatePoint(new Point(indicator.ActualWidth, 0), bar).X;
+                    int whiteLetters = 0, blackLetters = 0;
+                    for (int i = 0; i < empty.Length; i += 4)
+                    {
+                        if (empty[i] < 245 || empty[i + 1] < 245 || empty[i + 2] < 245)
+                            continue;
+                        Check(filled[i] < 40 && filled[i + 1] < 40 && filled[i + 2] < 40,
+                            "Filled progress did not turn white text pixels black.");
+                        double x = i / 4 % pixelWidth + 0.5;
+                        if (x < edge - 1)
+                        {
+                            Check(half[i] < 40 && half[i + 1] < 40 && half[i + 2] < 40,
+                                "Text behind the fill edge was not black.");
+                            blackLetters++;
+                        }
+                        else if (x > edge + 1)
+                        {
+                            Check(half[i] > 240 && half[i + 1] > 240 && half[i + 2] > 240,
+                                "Text ahead of the fill edge did not stay white.");
+                            whiteLetters++;
+                        }
+                    }
+                    Check(blackLetters > 10 && whiteLetters > 10, "The fill did not split the centered status into black and white text.");
+                    editor.ApplyExportProgress(new(VideoExportPhase.Finalizing));
+                    window.UpdateLayout();
+                    Check(bar.IsIndeterminate && label.Text == "Finalizing video...",
+                        "Finalization displayed a misleading measured percentage.");
+                    editor.ApplyExportProgress(new(VideoExportPhase.CheckingMetadata));
+                    window.UpdateLayout();
+                    Check(bar.IsIndeterminate && label.Text == "Checking exported metadata...",
+                        "Metadata checks without measured progress displayed a misleading percentage.");
+                    editor.ApplyExportProgress(new(VideoExportPhase.CheckingMetadata, 0.61));
+                    window.UpdateLayout();
+                    Check(!bar.IsIndeterminate && Math.Abs(bar.Value - 61) < 0.001 && label.Text == "Checking exported metadata...",
+                        "Measured metadata progress did not replace the indeterminate display.");
+                    foreach (double fraction in new[] { -0.5, 2d })
+                    {
+                        editor.ApplyExportProgress(new(VideoExportPhase.Rendering, fraction));
+                        window.UpdateLayout();
+                        Check(bar.Value == Math.Clamp(fraction, 0, 1) * 100,
+                            "Out-of-range progress overflowed the progress bar.");
+                    }
+                    editor.ApplyExportProgress(new(VideoExportPhase.Rendering, double.NaN));
+                    window.UpdateLayout();
+                    Check(bar.IsIndeterminate && label.Text == "Rendering corrected video...", "Nonfinite progress was displayed as a percentage.");
+                    editor.CancelExport();
+                    await pending;
+                    window.UpdateLayout();
+                    Check(!editor.IsVideoExporting && progress.Visibility == Visibility.Collapsed,
+                        "Canceling an export left its progress bar visible.");
+                    pending = review ? editor.ReviewAsync(ReviewAction.KeepCorrected)
+                        : editor.ExportAsync(Path.Combine(TemporaryDirectory, "progress-bar.mp4"));
+                    window.UpdateLayout();
+                    Check(progress.IsVisible && bar.Value == 0 && !bar.IsIndeterminate && label.Text == $"Rendering corrected video... {0:P0}",
+                        "A new export retained the previous export's progress.");
+                    await pending;
+                    window.UpdateLayout();
+                    Check(!editor.IsVideoExporting && progress.Visibility == Visibility.Collapsed,
+                        "Completing a video export left its progress bar visible.");
+                    await editor.LoadAsync(CreateFixture($"progress-photo-{review}.png", 16, 16));
+                    await WaitForPreview(editor);
+                    pending = editor.ExportAsync(Path.Combine(TemporaryDirectory, $"progress-photo-export-{review}.png"));
+                    window.UpdateLayout();
+                    Check(editor.IsExporting && !editor.IsVideoExporting && progress.Visibility == Visibility.Collapsed,
+                        "Photo export displayed the video-only progress bar.");
+                    await pending;
+                    window.UpdateLayout();
+                    Check(progress.Visibility == Visibility.Collapsed, "Completing an export left its progress bar visible.");
+                }
+                finally
+                {
+                    editor.CancelExport();
+                    if (pending is not null)
+                        await pending;
+                    window.Close();
+                }
+            }
         });
         await TestAsync("Export and Save edited retain actual backends and elapsed time through all phases", async () =>
         {

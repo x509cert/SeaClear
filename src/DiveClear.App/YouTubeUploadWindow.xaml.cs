@@ -34,6 +34,8 @@ public partial class YouTubeUploadWindow : Window
 
     internal Task SignInTask { get; private set; } = Task.CompletedTask;
     internal string? SelectedVideoPath => (VideoChoice.SelectedItem as SessionVideoChoice)?.Path;
+    private YouTubeUploadJob? SelectedJob => queue?.Jobs.FirstOrDefault(job =>
+        string.Equals(job.VideoPath, SelectedVideoPath, StringComparison.OrdinalIgnoreCase) && (job.IsPending || job.CanEditDetails));
 
     public YouTubeUploadWindow(EditorViewModel editor, string? initialVideoPath = null)
         : this(editor, initialVideoPath, editor.YouTubeQueue.Store, editor.YouTubeQueue.Service)
@@ -89,12 +91,12 @@ public partial class YouTubeUploadWindow : Window
         }
         else
         {
-            Title = "SeaClear | YouTube uploads";
-            HeadingText.Text = "YouTube uploads";
+            Title = "SeaClear | YouTube queue";
+            HeadingText.Text = "YouTube queue";
             bool showAccount = !settings.IsSignedIn;
             AccountPanel.Visibility = showAccount ? Visibility.Visible : Visibility.Collapsed;
             AccountToggleButton.IsChecked = showAccount;
-            FooterNoteText.Text = "Uploads continue in the background if you close this window. Closing SeaClear cancels unfinished uploads.";
+            FooterNoteText.Text = "Queued drafts stay local until you select Upload selected video. This queue lasts for this SeaClear session; approved uploads continue if you close this window.";
             SelectVideo(initialVideoPath);
             RefreshQueueSummary();
         }
@@ -128,7 +130,16 @@ public partial class YouTubeUploadWindow : Window
         }
         if (explicitVideoPath is not null && File.Exists(explicitVideoPath) && seen.Add(explicitVideoPath))
             choices.Insert(0, CreateChoice(explicitVideoPath));
+        if (queue is not null)
+        {
+            foreach (var job in queue.Jobs.Where(job => File.Exists(job.VideoPath)))
+            {
+                if (seen.Add(job.VideoPath))
+                    choices.Add(CreateChoice(job.VideoPath));
+            }
+        }
 
+        string? previousPath = SelectedVideoPath;
         updatingSelection = true;
         try
         {
@@ -138,7 +149,8 @@ public partial class YouTubeUploadWindow : Window
                 selected = choices.FirstOrDefault(choice => string.Equals(choice.Path, currentSelection, StringComparison.OrdinalIgnoreCase));
             selected ??= choices.FirstOrDefault(choice => !choice.AlreadyUploaded) ?? choices.FirstOrDefault();
             VideoChoice.SelectedItem = selected;
-            ApplySelectedVideoToForm(selected);
+            if (preferPath is not null || !string.Equals(previousPath, selected?.Path, StringComparison.OrdinalIgnoreCase))
+                ApplySelectedVideoToForm(selected);
         }
         finally
         {
@@ -166,12 +178,12 @@ public partial class YouTubeUploadWindow : Window
             MadeForKidsChoice.IsChecked = false;
             return;
         }
-        var defaults = settings.CreateDefaultMetadata(choice.Path);
+        var defaults = SelectedJob?.Metadata ?? settings.CreateDefaultMetadata(choice.Path);
         TitleText.Text = defaults.Title;
         DescriptionText.Text = defaults.Description;
-        TagsText.Text = settings.DefaultTags;
+        TagsText.Text = string.Join(", ", defaults.Tags);
         PrivacyChoice.SelectedItem = defaults.Privacy;
-        MadeForKidsChoice.IsChecked = false;
+        MadeForKidsChoice.IsChecked = defaults.MadeForKids;
     }
 
     private void LoadStoredSettings()
@@ -255,11 +267,15 @@ public partial class YouTubeUploadWindow : Window
 
         int remaining = RemainingUnqueuedCount();
         bool hasVideo = SelectedVideoPath is not null;
-        VideoFields.IsEnabled = hasVideo;
-        QueueButton.IsEnabled = !signingIn && hasVideo && settings.IsSignedIn;
+        bool editable = hasVideo && (SelectedJob is null || SelectedJob.CanEditDetails);
+        TitleText.IsEnabled = DescriptionText.IsEnabled = TagsText.IsEnabled = editable;
+        PrivacyChoice.IsEnabled = MadeForKidsChoice.IsEnabled = editable;
+        SaveDetailsButton.IsEnabled = !signingIn && editable;
+        QueueButton.IsEnabled = !signingIn && editable && settings.IsSignedIn;
         QueueAllButton.Content = remaining > 0 ? $"Queue all remaining ({remaining})" : "Queue all remaining";
-        QueueAllButton.IsEnabled = !signingIn && remaining > 0 && settings.IsSignedIn;
-        CancelAllButton.Visibility = queue?.HasActiveUploads == true ? Visibility.Visible : Visibility.Collapsed;
+        QueueAllButton.IsEnabled = !signingIn && remaining > 0;
+        CancelAllButton.Visibility = queue is not null && (queue.HasActiveUploads || queue.DraftCount > 0)
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private int RemainingUnqueuedCount()
@@ -274,8 +290,8 @@ public partial class YouTubeUploadWindow : Window
         if (accountOnly || queue is null)
             return;
         int total = queue.Jobs.Count;
-        QueueHeaderText.Text = total == 0 ? "Upload queue"
-            : $"Upload queue ({queue.ActiveCount} active · {queue.UploadedCount} uploaded)";
+        QueueHeaderText.Text = total == 0 ? "YouTube queue"
+            : $"YouTube queue ({queue.DraftCount} awaiting details · {queue.ActiveCount} active · {queue.UploadedCount} uploaded)";
         QueueEmptyText.Visibility = total == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateButtonStates();
     }
@@ -320,12 +336,6 @@ public partial class YouTubeUploadWindow : Window
             settings = edited;
             TripDefaultsStatus.Foreground = ReadyBrush;
             TripDefaultsStatus.Text = "Saved trip defaults.";
-            if (!accountOnly)
-            {
-                DescriptionText.Text = settings.DefaultDescription;
-                TagsText.Text = settings.DefaultTags;
-                PrivacyChoice.SelectedItem = settings.DefaultPrivacy;
-            }
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
             or CryptographicException or JsonException or InvalidDataException)
@@ -371,7 +381,7 @@ public partial class YouTubeUploadWindow : Window
             {
                 AccountPanel.Visibility = Visibility.Collapsed;
                 AccountToggleButton.IsChecked = false;
-                SetStatus($"Signed in as {settings.AccountLabel}. Ready to queue uploads.", ReadyBrush);
+                SetStatus($"Signed in as {settings.AccountLabel}. Review a video's details, then select Upload selected video.", ReadyBrush);
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -410,29 +420,45 @@ public partial class YouTubeUploadWindow : Window
         }
     }
 
+    private YouTubeUploadMetadata CaptureMetadata() => new(
+        TitleText.Text.Trim(),
+        DescriptionText.Text,
+        YouTubeUploadMetadata.ParseTags(TagsText.Text),
+        PrivacyChoice.SelectedItem is YouTubePrivacy selected ? selected : YouTubePrivacy.Unlisted,
+        MadeForKidsChoice.IsChecked == true);
+
+    private void SaveDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (queue is null || SelectedVideoPath is not { } path)
+            return;
+        try
+        {
+            var metadata = CaptureMetadata();
+            var job = SelectedJob ?? queue.Enqueue(path, metadata);
+            queue.SaveDetails(job, metadata);
+            SetStatus($"Saved details for '{job.FileName}'. Nothing uploaded.", ReadyBrush);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException)
+        {
+            SetStatus(ex.Message, ErrorBrush);
+        }
+    }
+
     private void Queue_Click(object sender, RoutedEventArgs e)
     {
         if (queue is null || SelectedVideoPath is not { } path)
             return;
         try
         {
-            var privacy = PrivacyChoice.SelectedItem is YouTubePrivacy selected ? selected : YouTubePrivacy.Unlisted;
-            var metadata = new YouTubeUploadMetadata(
-                TitleText.Text.Trim(),
-                DescriptionText.Text,
-                YouTubeUploadMetadata.ParseTags(TagsText.Text),
-                privacy,
-                MadeForKidsChoice.IsChecked == true);
+            var metadata = CaptureMetadata();
+            metadata.Validate();
             settings.Validate(requireClient: true, requireSignIn: true);
-            var job = queue.Enqueue(path, metadata);
-            SetStatus($"Queued '{job.Title}' for background YouTube upload.", ReadyBrush);
-
-            // Advance selector to the next un-uploaded video in this session.
-            string? nextPath = editor?.ActivityLog.PublishableVideos()
-                .FirstOrDefault(entry => !queue.IsPendingOrUploaded(entry.Path))?.Path;
-            RefreshVideoChoices(preferPath: nextPath ?? path);
+            var job = SelectedJob ?? queue.Enqueue(path, metadata);
+            queue.StartUpload(job, metadata);
+            SetStatus($"Approved '{job.Title}' for background YouTube upload.", ReadyBrush);
+            UpdateButtonStates();
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException or FileNotFoundException)
+        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException)
         {
             SetStatus(ex.Message, ErrorBrush);
         }
@@ -444,7 +470,6 @@ public partial class YouTubeUploadWindow : Window
             return;
         try
         {
-            settings.Validate(requireClient: true, requireSignIn: true);
             int added = 0;
             foreach (var entry in editor.ActivityLog.PublishableVideos())
             {
@@ -454,7 +479,7 @@ public partial class YouTubeUploadWindow : Window
                 added++;
             }
             SetStatus(added == 0 ? "All exported and kept videos are already queued or uploaded."
-                : $"Queued {added} video{(added == 1 ? "" : "s")} for background YouTube upload.", ReadyBrush);
+                : $"Added {added} draft{(added == 1 ? "" : "s")}. Select Edit details on each video before uploading.", ReadyBrush);
             RefreshVideoChoices();
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or FileNotFoundException)
@@ -466,6 +491,21 @@ public partial class YouTubeUploadWindow : Window
     private void CancelAll_Click(object sender, RoutedEventArgs e) => queue?.CancelAll();
 
     private static YouTubeUploadJob? JobOf(object sender) => (sender as FrameworkElement)?.DataContext as YouTubeUploadJob;
+
+    private void EditDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (JobOf(sender) is not { CanEditDetails: true } job)
+            return;
+        if (!File.Exists(job.VideoPath))
+        {
+            SetStatus($"The video file could not be found: {job.FileName}", ErrorBrush);
+            return;
+        }
+        SelectVideo(job.VideoPath);
+        ComposeSection.BringIntoView();
+        TitleText.Focus();
+        TitleText.SelectAll();
+    }
 
     private void CancelJob_Click(object sender, RoutedEventArgs e)
     {

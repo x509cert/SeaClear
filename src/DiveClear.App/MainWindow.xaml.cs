@@ -1295,19 +1295,8 @@ public partial class MainWindow : Window
 
     private async void KeepAsIsYouTube_Click(object sender, RoutedEventArgs e)
     {
-        if (!Editor.CanReview || !Editor.IsVideo)
+        if (!Editor.CanReview || !Editor.ShowKeepAsIsYouTube)
             return;
-        bool signedIn = false;
-        try { signedIn = ConnectionStore.Load().YouTube.IsSignedIn; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
-            or System.Security.Cryptography.CryptographicException or InvalidDataException or ArgumentException or FormatException)
-        {
-        }
-        if (!signedIn)
-        {
-            ShowYouTubeUpload(null);
-            return;
-        }
         await Editor.ReviewAsync(ReviewAction.KeepAsIs, queueForYouTube: true);
     }
     private async void KeepCorrected_Click(object sender, RoutedEventArgs e)

@@ -184,7 +184,7 @@ public sealed partial class EditorViewModel
                     try
                     {
                         YouTubeQueue.EnqueueWithDefaults(saved);
-                        ytNote = " Queued for YouTube upload.";
+                        ytNote = " Added to YouTube queue. Review its details there before uploading.";
                     }
                     catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
                         or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException or InvalidDataException)

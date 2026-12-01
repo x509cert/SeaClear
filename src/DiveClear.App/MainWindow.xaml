@@ -818,10 +818,10 @@
                             ToolTip="Move the unchanged original to Unchanged without creating an Original-folder copy, then review the next item"
                             AutomationProperties.AutomationId="KeepAsIs"/>
                     <Button x:Name="KeepAsIsYouTubeButton" Content="Keep &amp; YouTube (Shift+Space)" Click="KeepAsIsYouTube_Click"
-                            Margin="8,0,0,0" Padding="12,6" Foreground="#4DDCC3"
-                            Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                            Margin="8,0,0,0" Padding="12,6"
+                            Visibility="{Binding ShowKeepAsIsYouTube, Converter={StaticResource BoolVisibility}}"
                             IsEnabled="{Binding CanReview}"
-                            ToolTip="Move the unchanged original video to Unchanged, queue it for background YouTube upload using your trip defaults, and review the next item"
+                            ToolTip="Move the unchanged video to Unchanged and add it to the YouTube queue. Fill in its details and approve upload there."
                             AutomationProperties.AutomationId="KeepAsIsYouTube"/>
                     <Button x:Name="UndoReviewButton" Content="Undo" Click="UndoReview_Click" Margin="8,0,0,0" Padding="12,6"
                             IsEnabled="{Binding CanUndoReview}" ToolTip="{Binding UndoReviewToolTip}"
@@ -1296,66 +1296,148 @@
         <Border Grid.Row="3" Background="#14212A" BorderBrush="#293C48" BorderThickness="0,1,0,0" Padding="26,0">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition>
+                        <ColumnDefinition.Style>
+                            <Style TargetType="ColumnDefinition">
+                                <Setter Property="Width" Value="0"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsVideoExporting}" Value="True">
+                                        <Setter Property="Width" Value="*"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ColumnDefinition.Style>
+                    </ColumnDefinition>
+                    <ColumnDefinition Width="3*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="#9EB2BE" FontSize="12"
-                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" AutomationProperties.AutomationId="Status"/>
-                <TextBlock Grid.Column="1" Text="{Binding ExportBackend}" VerticalAlignment="Center" Foreground="#4DDCC3"
-                           FontSize="11" Margin="12,0,0,0" MaxWidth="450" TextTrimming="CharacterEllipsis"
-                           Visibility="{Binding IsExporting, Converter={StaticResource BoolVisibility}}"
-                           ToolTip="{Binding ExportBackend}" AutomationProperties.AutomationId="ExportBackend"/>
-                <TextBlock Grid.Column="2" Text="{Binding ExportElapsed}" VerticalAlignment="Center" Foreground="#9EB2BE"
-                           FontSize="12" Margin="12,0,0,0" AutomationProperties.AutomationId="ExportElapsed"
-                           ToolTip="Encoding time remaining is estimated after five seconds. It excludes finalization and metadata checks."/>
-                <TextBlock x:Name="BackgroundExportText" Grid.Column="3" Text="{Binding BackgroundExportStatus}" VerticalAlignment="Center"
-                           Foreground="#F2B544" FontSize="11" Margin="12,0,0,0" MaxWidth="420" TextTrimming="CharacterEllipsis"
-                           ToolTip="{Binding BackgroundExportStatus}" AutomationProperties.AutomationId="BackgroundExportStatus"/>
-                <Button x:Name="CancelBackgroundExportsButton" Grid.Column="4" Content="Cancel background" Click="CancelBackgroundExports_Click"
-                        Visibility="{Binding HasBackgroundExports, Converter={StaticResource BoolVisibility}}"
-                        VerticalAlignment="Center" Padding="8,3" FontSize="11" Margin="8,0,0,0"
-                        ToolTip="Cancel queued and running background video exports. Their originals stay in place and return to the file ribbon."
-                        AutomationProperties.AutomationId="CancelBackgroundExports"/>
-                <Button x:Name="ExportQueueButton" Grid.Column="5" Click="ExportQueue_Click" VerticalAlignment="Center"
-                        Padding="8,3" FontSize="11" Margin="8,0,0,0"
-                        ToolTip="Show or hide the background video export queue: each job's opening frame, file name, duration, and progress"
-                        AutomationProperties.Name="Export queue" AutomationProperties.AutomationId="ExportQueue">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Export queue" VerticalAlignment="Center"/>
-                        <Border Background="#F2B544" CornerRadius="7" MinWidth="14" Height="14" Padding="3,0" Margin="6,0,0,0"
-                                VerticalAlignment="Center"
-                                Visibility="{Binding HasBackgroundExports, Converter={StaticResource BoolVisibility}}">
-                            <TextBlock Text="{Binding BackgroundExportCount}" Foreground="#0C171F" FontSize="9" FontWeight="Bold"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                    </StackPanel>
-                </Button>
-                <TextBlock x:Name="YouTubeQueueText" Grid.Column="6" Text="{Binding YouTubeQueue.StatusSummary}" VerticalAlignment="Center"
-                           Foreground="#4DDCC3" FontSize="11" Margin="12,0,0,0" MaxWidth="360" TextTrimming="CharacterEllipsis"
-                           Visibility="{Binding YouTubeQueue.HasStatus, Converter={StaticResource BoolVisibility}}"
-                           ToolTip="{Binding YouTubeQueue.StatusSummary}" AutomationProperties.AutomationId="YouTubeQueueStatus"/>
-                <Button x:Name="PostToYouTubeButton" Grid.Column="7" Click="PostToYouTube_Click"
-                        Visibility="{Binding ShowYouTubeBarButton, Converter={StaticResource BoolVisibility}}"
-                        VerticalAlignment="Center" Padding="10,3" FontSize="11" Margin="8,0,0,0"
-                        Background="#213542" Foreground="#4DDCC3" FontWeight="SemiBold"
-                        ToolTip="{Binding ActivityLog.PostToYouTubeToolTip}"
-                        AutomationProperties.Name="Post to YouTube" AutomationProperties.AutomationId="PostToYouTube">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Post to YouTube" VerticalAlignment="Center"/>
-                        <Border Background="#4DDCC3" CornerRadius="7" MinWidth="14" Height="14" Padding="3,0" Margin="6,0,0,0"
-                                VerticalAlignment="Center"
-                                Visibility="{Binding YouTubeQueue.HasActiveUploads, Converter={StaticResource BoolVisibility}}">
-                            <TextBlock Text="{Binding YouTubeQueue.ActiveCount}" Foreground="#0C171F" FontSize="9" FontWeight="Bold"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                    </StackPanel>
-                </Button>
+                <Grid Grid.Column="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="#9EB2BE" FontSize="12"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" AutomationProperties.AutomationId="Status">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsVideoExporting}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Grid.Column="1" Text="{Binding ExportBackend}" VerticalAlignment="Center" Foreground="#4DDCC3"
+                               FontSize="11" Margin="12,0,0,0" MaxWidth="220" TextTrimming="CharacterEllipsis"
+                               Visibility="{Binding IsExporting, Converter={StaticResource BoolVisibility}}"
+                               ToolTip="{Binding ExportBackend}" AutomationProperties.AutomationId="ExportBackend"/>
+                    <TextBlock Grid.Column="2" Text="{Binding ExportElapsed}" VerticalAlignment="Center" Foreground="#9EB2BE"
+                               FontSize="12" Margin="12,0,0,0" MaxWidth="300" TextTrimming="CharacterEllipsis"
+                               AutomationProperties.AutomationId="ExportElapsed">
+                        <TextBlock.ToolTip>
+                            <StackPanel>
+                                <TextBlock Text="{Binding ExportElapsed}"/>
+                                <TextBlock Text="Encoding time remaining is estimated after five seconds. It excludes finalization and metadata checks."/>
+                            </StackPanel>
+                        </TextBlock.ToolTip>
+                    </TextBlock>
+                    <TextBlock x:Name="BackgroundExportText" Grid.Column="3" Text="{Binding BackgroundExportStatus}" VerticalAlignment="Center"
+                               Foreground="#F2B544" FontSize="11" Margin="12,0,0,0" MaxWidth="420" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding BackgroundExportStatus}" AutomationProperties.AutomationId="BackgroundExportStatus"/>
+                    <Button x:Name="CancelBackgroundExportsButton" Grid.Column="4" Content="Cancel background" Click="CancelBackgroundExports_Click"
+                            Visibility="{Binding HasBackgroundExports, Converter={StaticResource BoolVisibility}}"
+                            VerticalAlignment="Center" Padding="8,3" FontSize="11" Margin="8,0,0,0"
+                            ToolTip="Cancel queued and running background video exports. Their originals stay in place and return to the file ribbon."
+                            AutomationProperties.AutomationId="CancelBackgroundExports"/>
+                    <Button x:Name="ExportQueueButton" Grid.Column="5" Click="ExportQueue_Click" VerticalAlignment="Center"
+                            Padding="8,3" FontSize="11" Margin="8,0,0,0"
+                            ToolTip="Show or hide the background video export queue: each job's opening frame, file name, duration, and progress"
+                            AutomationProperties.Name="Export queue" AutomationProperties.AutomationId="ExportQueue">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Export queue" VerticalAlignment="Center"/>
+                            <Border Background="#F2B544" CornerRadius="7" MinWidth="14" Height="14" Padding="3,0" Margin="6,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasBackgroundExports, Converter={StaticResource BoolVisibility}}">
+                                <TextBlock Text="{Binding BackgroundExportCount}" Foreground="#0C171F" FontSize="9" FontWeight="Bold"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock x:Name="YouTubeQueueText" Grid.Column="6" Text="{Binding YouTubeQueue.StatusSummary}" VerticalAlignment="Center"
+                               Foreground="#4DDCC3" FontSize="11" Margin="12,0,0,0" MaxWidth="360" TextTrimming="CharacterEllipsis"
+                               Visibility="{Binding YouTubeQueue.HasStatus, Converter={StaticResource BoolVisibility}}"
+                               ToolTip="{Binding YouTubeQueue.StatusSummary}" AutomationProperties.AutomationId="YouTubeQueueStatus"/>
+                    <Button x:Name="PostToYouTubeButton" Grid.Column="7" Click="PostToYouTube_Click"
+                            Visibility="{Binding ShowYouTubeBarButton, Converter={StaticResource BoolVisibility}}"
+                            VerticalAlignment="Center" Padding="10,3" FontSize="11" Margin="8,0,0,0"
+                            Background="#213542" Foreground="#4DDCC3" FontWeight="SemiBold"
+                            ToolTip="{Binding ActivityLog.PostToYouTubeToolTip}"
+                            AutomationProperties.Name="YouTube queue" AutomationProperties.AutomationId="PostToYouTube">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="YouTube queue" VerticalAlignment="Center"/>
+                            <Border Background="#4DDCC3" CornerRadius="7" MinWidth="14" Height="14" Padding="3,0" Margin="6,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding YouTubeQueue.HasActiveUploads, Converter={StaticResource BoolVisibility}}">
+                                <TextBlock Text="{Binding YouTubeQueue.ActiveCount}" Foreground="#0C171F" FontSize="9" FontWeight="Bold"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+                <Grid x:Name="VideoExportProgress" Height="24" Margin="0,0,12,0" VerticalAlignment="Center"
+                      Visibility="{Binding IsVideoExporting, Converter={StaticResource BoolVisibility}}"
+                      ToolTip="{Binding Status}">
+                    <ProgressBar x:Name="VideoExportProgressBar" Minimum="0" Maximum="100"
+                                 Value="{Binding ExportProgressPercent, Mode=OneWay}"
+                                 IsIndeterminate="{Binding IsExportProgressIndeterminate}"
+                                 Foreground="#4DDCC3" Background="#263B47" BorderBrush="#4DDCC3"
+                                 AutomationProperties.Name="Video export progress"
+                                 AutomationProperties.AutomationId="VideoExportProgress">
+                        <ProgressBar.Template>
+                            <ControlTemplate TargetType="ProgressBar">
+                                <Border x:Name="ProgressSurface" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                        SnapsToDevicePixels="True">
+                                    <Grid x:Name="PART_Track" Background="{TemplateBinding Background}" ClipToBounds="True">
+                                        <TextBlock x:Name="ProgressText" Text="{Binding Status}" Foreground="White"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   FontSize="12" FontWeight="SemiBold" IsHitTestVisible="False"/>
+                                        <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}"
+                                                HorizontalAlignment="Left" ClipToBounds="True" IsHitTestVisible="False">
+                                            <Grid Width="{Binding ActualWidth, ElementName=PART_Track}" HorizontalAlignment="Left">
+                                                <TextBlock Text="{Binding Status}" Foreground="Black"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           FontSize="12" FontWeight="SemiBold"/>
+                                            </Grid>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsIndeterminate" Value="True">
+                                        <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed"/>
+                                        <Trigger.EnterActions>
+                                            <BeginStoryboard x:Name="IndeterminateAnimation">
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetName="ProgressSurface" Storyboard.TargetProperty="Opacity"
+                                                                     From="0.5" To="1" Duration="0:0:0.8"
+                                                                     AutoReverse="True" RepeatBehavior="Forever"/>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </Trigger.EnterActions>
+                                        <Trigger.ExitActions>
+                                            <RemoveStoryboard BeginStoryboardName="IndeterminateAnimation"/>
+                                        </Trigger.ExitActions>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </ProgressBar.Template>
+                    </ProgressBar>
+                </Grid>
             </Grid>
         </Border>
     </Grid>

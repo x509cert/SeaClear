@@ -86,6 +86,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private VideoExportPhase? exportPhase;
     private TimeSpan exportPhaseStarted;
     private double exportFraction;
+    private bool exportProgressUnknown;
     private CancellationTokenSource? thumbnailCancellation;
     // Thumbnail reads in progress, by path, and the one file no thumbnail read may open because it is about to move.
     private readonly Dictionary<string, Task> thumbnailReads = new(StringComparer.OrdinalIgnoreCase);
@@ -116,6 +117,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         {
             if (args.PropertyName == nameof(YouTubeUploadQueue.HasJobs))
                 Notify(nameof(ShowYouTubeBarButton));
+            if (args.PropertyName == nameof(YouTubeUploadQueue.HasCredentials))
+                Notify(nameof(ShowKeepAsIsYouTube));
         };
         SubscribeToStars();
     }
@@ -152,6 +155,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public string? SourcePath => sourcePath;
     public FileActivityLog ActivityLog { get; } = new();
     public YouTubeUploadQueue YouTubeQueue { get; }
+    public bool ShowKeepAsIsYouTube => IsVideo && YouTubeQueue.HasCredentials;
     public bool ShowYouTubeBarButton => ActivityLog.HasPublishableVideo || YouTubeQueue.HasJobs;
     public string WorkingFolder => sourcePath is null ? folderPath ?? "" : Path.GetDirectoryName(sourcePath) ?? "";
     public bool UseDirectXExport { get => useDirectXExport; set { if (CanOpen) { useDirectXExport = value; Notify(); } } }
@@ -353,7 +357,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public bool IsPlaying { get => playing; private set { playing = value; Notify(); Notify(nameof(PlaybackLabel)); Notify(nameof(CanExport)); NotifyKeyframeControls(); } }
     public string PlaybackLabel => IsPlaying ? "Stop" : "Play";
     public bool IsSeeking { get => seeking; private set { seeking = value; Notify(); Notify(nameof(IsUpdating)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); NotifyKeyframeControls(); } }
-    public bool IsExporting { get => exporting; private set { exporting = value; Notify(); } }
+    public bool IsExporting { get => exporting; private set { exporting = value; Notify(); Notify(nameof(IsVideoExporting)); } }
+    public bool IsVideoExporting => IsExporting && IsVideo;
+    public double ExportProgressPercent => exportFraction * 100;
+    public bool IsExportProgressIndeterminate => exportProgressUnknown || exportPhase == VideoExportPhase.Finalizing;
     public bool IsUpdating => IsRendering || IsSeeking;
     public double VideoDuration => video?.EditedDurationSeconds ?? 0;
     public double VideoSourceDuration => video?.DurationSeconds ?? 0;
@@ -1023,6 +1030,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         exportPhase = null;
         exportPhaseStarted = TimeSpan.Zero;
         exportFraction = 0;
+        exportProgressUnknown = false;
+        NotifyExportProgress();
         if (!isVideo)
             return;
         ExportBackend = "Detecting HW / SW...";
@@ -1076,16 +1085,24 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         if (resetTiming)
             exportPhaseStarted = exportClock.Elapsed;
         exportPhase = value.Phase;
-        exportFraction = value.Fraction ?? 0;
+        exportProgressUnknown = value.Fraction is not { } measuredFraction || !double.IsFinite(measuredFraction);
+        exportFraction = exportProgressUnknown ? 0 : Math.Clamp(value.Fraction!.Value, 0, 1);
+        NotifyExportProgress();
         if (resetTiming || exportFraction >= 1)
             UpdateExportElapsed();
         Status = value.Phase switch
         {
-            VideoExportPhase.Rendering => $"Rendering corrected video... {value.Fraction ?? 0:P0}",
+            VideoExportPhase.Rendering => exportProgressUnknown ? "Rendering corrected video..." : $"Rendering corrected video... {exportFraction:P0}",
             VideoExportPhase.Finalizing => "Finalizing video...",
             VideoExportPhase.CheckingMetadata => "Checking exported metadata...",
             _ => throw new ArgumentOutOfRangeException(nameof(value))
         };
+    }
+
+    private void NotifyExportProgress()
+    {
+        Notify(nameof(ExportProgressPercent));
+        Notify(nameof(IsExportProgressIndeterminate));
     }
 
     public Task ReviewAsync(ReviewAction action, bool queueForYouTube = false) => ReviewCoreAsync(action, null, queueForYouTube);
@@ -1199,7 +1216,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 try
                 {
                     YouTubeQueue.EnqueueWithDefaults(movedPath);
-                    youTubeNote = " Queued for YouTube upload.";
+                    youTubeNote = " Added to YouTube queue. Review its details there before uploading.";
                 }
                 catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
                     or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException or InvalidDataException)

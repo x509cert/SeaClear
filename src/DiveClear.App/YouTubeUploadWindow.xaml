@@ -105,7 +105,7 @@
                           AutomationProperties.AutomationId="YouTubeTripDefaultsExpander">
                     <StackPanel Margin="0,8,0,0">
                         <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="11.5" Margin="0,0,0,8"
-                                   Text="Set these once per dive trip. They pre-fill new uploads and are used automatically when queueing from Save edited or Queue all remaining."/>
+                                   Text="Set these once per dive trip. They pre-fill new drafts; review and edit each video's details before uploading."/>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -140,7 +140,9 @@
                 <Border x:Name="ComposeSection" Background="#101D26" BorderBrush="#263B48" BorderThickness="1"
                         CornerRadius="6" Padding="14,12" Margin="0,0,0,12">
                     <StackPanel>
-                        <TextBlock Text="Queue a video from this session" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,8"/>
+                        <TextBlock Text="Review video details before uploading" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,4"/>
+                        <TextBlock Text="Pick a video below or choose Edit details on a queued item. Save a draft now, or explicitly approve its upload when ready."
+                                   Foreground="#9EB2BE" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
                         <Grid x:Name="VideoFields">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -182,11 +184,13 @@
                                        Text="Unverified Google Cloud projects keep API uploads Private until audited; change visibility anytime in YouTube Studio."/>
                         </Grid>
                         <WrapPanel Margin="0,12,0,0">
-                            <Button x:Name="QueueButton" Content="Add to upload queue" Click="Queue_Click" Margin="0,0,8,0"
+                            <Button x:Name="SaveDetailsButton" Content="Save details" Click="SaveDetails_Click" Margin="0,0,8,0"
+                                    AutomationProperties.AutomationId="YouTubeSaveDetails"/>
+                            <Button x:Name="QueueButton" Content="Upload selected video" Click="Queue_Click" Margin="0,0,8,0"
                                     Background="#4DDCC3" Foreground="#10252B" FontWeight="SemiBold"
                                     AutomationProperties.AutomationId="YouTubeUpload"/>
                             <Button x:Name="QueueAllButton" Content="Queue all remaining" Click="QueueAll_Click"
-                                    ToolTip="Queue every un-uploaded exported or kept video from this session using your trip defaults"
+                                    ToolTip="Add all remaining session videos as local drafts. No uploads start until you review and approve each video."
                                     AutomationProperties.AutomationId="YouTubeQueueAll"/>
                         </WrapPanel>
                         <TextBlock x:Name="StatusText" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="12"
@@ -201,7 +205,7 @@
                                 AutomationProperties.AutomationId="YouTubeCancelAll"/>
                         <TextBlock x:Name="QueueHeaderText" Text="Upload queue" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <TextBlock x:Name="QueueEmptyText" Text="No uploads queued yet. Add a video above or check 'Queue for YouTube upload after export' when saving a video."
+                    <TextBlock x:Name="QueueEmptyText" Text="No videos queued yet. Save details above, use Keep &amp; YouTube, or check 'Add to YouTube queue after export' when saving a video. These actions do not upload."
                                Foreground="#8FA5B3" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
                     <ItemsControl x:Name="QueueList" AutomationProperties.AutomationId="YouTubeQueueList">
                         <ItemsControl.ItemTemplate>
@@ -229,6 +233,9 @@
                                                      Foreground="#4DDCC3" Background="#0E1A22" BorderBrush="#263B48"/>
                                         <TextBlock Text="{Binding StatusText}" Margin="0,6,0,0" FontSize="11.5" Foreground="#B8CAD5" TextWrapping="Wrap"/>
                                         <WrapPanel Margin="0,8,0,0">
+                                            <Button Content="Edit details" Click="EditDetails_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
+                                                    AutomationProperties.AutomationId="YouTubeEditDetails"
+                                                    Visibility="{Binding CanEditDetails, Converter={StaticResource BoolVisibility}}"/>
                                             <Button Content="Cancel" Click="CancelJob_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
                                                     Visibility="{Binding CanCancel, Converter={StaticResource BoolVisibility}}"/>
                                             <Button Content="Retry" Click="RetryJob_Click" Margin="0,0,6,0" Padding="9,3" FontSize="11"
