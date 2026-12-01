@@ -130,6 +130,11 @@ internal static partial class Program
                     await RunYouTubeTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--blurry-only"))
+                {
+                    await RunBlurryPhotosTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--fullscreen-photos-only"))
                 {
                     await RunFullscreenPhotoTests();
@@ -265,6 +270,7 @@ internal static partial class Program
                 await RunIdentifyTests();
                 await RunLlmConnectionTests();
                 await RunYouTubeTests();
+                await RunBlurryPhotosTests();
             }
             catch (Exception ex)
             {

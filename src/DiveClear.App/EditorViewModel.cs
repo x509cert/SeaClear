@@ -562,7 +562,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         int selectIndex = selectPath is null ? -1 : IndexOfMedia(Path.GetFullPath(selectPath));
         await SelectMediaAsync(Math.Max(selectIndex, 0));
         if (!disposed)
+        {
             ThumbnailsLoaded = LoadThumbnailsAsync(MediaItems.Where(item => item.Thumbnail is null).ToArray());
+            FolderOpened?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void UpdateMediaFilters(bool photos, bool videos)

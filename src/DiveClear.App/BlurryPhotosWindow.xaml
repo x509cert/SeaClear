@@ -1,0 +1,80 @@
+<Window x:Class="DiveClear.App.BlurryPhotosWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:DiveClear.App"
+        Title="SeaClear | Blurry photos" Icon="Assets/SeaClear.ico"
+        Width="1280" Height="820" MinWidth="680" MinHeight="480"
+        MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width}"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#14232D" Foreground="#E8F0F4" FontFamily="Segoe UI" FontSize="13"
+        Deactivated="Window_Deactivated" Closed="Window_Closed" PreviewKeyDown="Window_PreviewKeyDown">
+    <DockPanel Margin="18">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold"
+                       AutomationProperties.AutomationId="BlurryPhotosTitle"/>
+            <TextBlock Text="Hover over any photo to view it full screen. All photos are marked for deletion (Recycle Bin) by default — uncheck any you want to keep."
+                       Foreground="#9EB2BE" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="DeleteMarkedButton" Content="Delete marked" Click="DeleteMarked_Click"
+                        Padding="14,7" Margin="0,0,10,0" Foreground="#FF8C95" FontWeight="SemiBold"
+                        ToolTip="Move all checked photos to the Windows Recycle Bin"
+                        AutomationProperties.AutomationId="BlurryDeleteMarked"/>
+                <Button x:Name="CloseButton" Content="Close" Click="Close_Click" IsCancel="True" Padding="14,7"
+                        ToolTip="Close this dialog without deleting any photos"
+                        AutomationProperties.AutomationId="BlurryClose"/>
+            </StackPanel>
+            <TextBlock x:Name="SummaryText" VerticalAlignment="Center" Foreground="#9EB2BE" FontSize="12" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="BlurrySummary"/>
+        </DockPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="PhotoList" AutomationProperties.AutomationId="BlurryPhotoList">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type local:BlurryPhotoCandidate}">
+                        <Border Width="390" Margin="0,0,14,14" Padding="10" CornerRadius="6"
+                                Background="#101E27" BorderThickness="2">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="BorderBrush" Value="#2D4250"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsMarkedForDeletion}" Value="True">
+                                            <Setter Property="BorderBrush" Value="#CC5660"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <Border Background="#09131A" CornerRadius="4" Padding="4" Height="260"
+                                        MouseEnter="PhotoImage_MouseEnter" MouseLeave="PhotoImage_MouseLeave"
+                                        ToolTip="Hover to inspect full screen"
+                                        AutomationProperties.AutomationId="BlurryPhotoPreviewHost">
+                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform"
+                                           RenderOptions.BitmapScalingMode="HighQuality"
+                                           AutomationProperties.Name="{Binding FileName}"/>
+                                </Border>
+                                <DockPanel Margin="2,10,2,0">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding SharpnessLabel}" Foreground="#8FA5B3"
+                                               FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                    <CheckBox Content="Mark for deletion" IsChecked="{Binding IsMarkedForDeletion, Mode=TwoWay}"
+                                              Foreground="#E8F0F4" FontWeight="SemiBold" VerticalAlignment="Center"
+                                              AutomationProperties.AutomationId="BlurryPhotoMarkCheckBox"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding FileName}" Foreground="#B8CAD5" FontSize="11.5"
+                                           Margin="2,4,2,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

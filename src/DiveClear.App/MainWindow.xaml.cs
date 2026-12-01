@@ -43,6 +43,7 @@ public partial class MainWindow : Window
     private double videoCutPosition;
     private readonly SemaphoreSlim photoHoverDecoder = new(1, 1);
     private CancellationTokenSource? photoHoverCancellation;
+    private CancellationTokenSource? blurScanCancellation;
     private MediaItem? hoveredPhoto;
     private Cursor? pickNeutralCursor;
     public EditorViewModel Editor { get; }
@@ -50,6 +51,8 @@ public partial class MainWindow : Window
     internal Window? FloatingAdjustmentsWindow => adjustmentsWindow;
     internal Window? FloatingMediaRibbonWindow => mediaRibbonWindow;
     internal LlmPromptWindow? PromptWindow => promptWindow;
+    internal BlurryPhotosWindow? BlurryWindow { get; private set; }
+    internal Task BlurScanTask { get; private set; } = Task.CompletedTask;
     /// <summary>The last LLM prompt gathering started from this window.</summary>
     internal Task LlmPromptTask { get; private set; } = Task.CompletedTask;
     /// <summary>Completes once the startup hardware summary box has been populated.</summary>
@@ -106,6 +109,7 @@ public partial class MainWindow : Window
         Editor.PropertyChanged += Editor_TimelineChanged;
         ((INotifyCollectionChanged)Editor.CorrectionKeyframes).CollectionChanged += Editor_CorrectionKeyframesChanged;
         Editor.AutoRgbApplied += Editor_AutoRgbApplied;
+        Editor.FolderOpened += Editor_FolderOpened;
         Deactivated += (_, _) => HidePhotoHover();
         LocationChanged += (_, _) => UpdateFullscreenCoverage();
         SizeChanged += (_, _) => UpdateFullscreenCoverage();
@@ -117,9 +121,13 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             HidePhotoHover();
+            blurScanCancellation?.Cancel();
+            blurScanCancellation?.Dispose();
+            blurScanCancellation = null;
             Editor.PropertyChanged -= Editor_TimelineChanged;
             ((INotifyCollectionChanged)Editor.CorrectionKeyframes).CollectionChanged -= Editor_CorrectionKeyframesChanged;
             Editor.AutoRgbApplied -= Editor_AutoRgbApplied;
+            Editor.FolderOpened -= Editor_FolderOpened;
             Editor.Dispose();
             pickNeutralCursor?.Dispose();
         };
@@ -568,6 +576,50 @@ public partial class MainWindow : Window
         var dialog = new OpenFolderDialog { Title = "Open a folder of photos and videos" };
         if (dialog.ShowDialog(this) == true)
             await Editor.OpenFolderAsync(dialog.FolderName);
+    }
+
+    private void Editor_FolderOpened(object? sender, EventArgs e)
+    {
+        blurScanCancellation?.Cancel();
+        BlurryWindow?.Close();
+        if (App.IsInteractive)
+            BlurScanTask = CheckForBlurryPhotosAsync();
+    }
+
+    internal async Task<BlurryPhotosWindow?> CheckForBlurryPhotosAsync(
+        double blurThreshold = DiveClear.Core.PhotoBlurDetector.DefaultBlurThreshold)
+    {
+        blurScanCancellation?.Cancel();
+        blurScanCancellation?.Dispose();
+        var cancellation = new CancellationTokenSource();
+        blurScanCancellation = cancellation;
+        string scannedFolder = Editor.WorkingFolder;
+
+        IReadOnlyList<BlurryPhotoCandidate> blurry;
+        try
+        {
+            blurry = await Editor.FindBlurryPhotosAsync(cancellation.Token, blurThreshold);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+
+        if (cancellation.IsCancellationRequested || isClosing || !IsVisible
+            || !string.Equals(Editor.WorkingFolder, scannedFolder, StringComparison.OrdinalIgnoreCase)
+            || blurry.Count == 0)
+            return null;
+
+        BlurryWindow?.Close();
+        var dialog = new BlurryPhotosWindow(Editor, blurry) { Owner = this };
+        BlurryWindow = dialog;
+        dialog.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(BlurryWindow, dialog))
+                BlurryWindow = null;
+        };
+        dialog.Show();
+        return dialog;
     }
 
     private void About_Click(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
