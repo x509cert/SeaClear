@@ -51,92 +51,10 @@
                 <TextBlock x:Name="AccountStatusText" Margin="0,4,0,0" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"
                            AutomationProperties.AutomationId="YouTubeAccountStatus"/>
             </StackPanel>
-            <ToggleButton x:Name="AccountToggleButton" Grid.Column="1" VerticalAlignment="Center" Padding="10,5"
-                          Background="#1B2E3A" Foreground="#7FD4FF" BorderBrush="#355061" FontSize="12"
-                          Content="Account / Switch..." Click="AccountToggle_Click"
-                          ToolTip="Show or hide Google OAuth credentials and YouTube channel sign-in"
-                          AutomationProperties.AutomationId="YouTubeAccountToggle"/>
         </Grid>
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
-                <Border x:Name="AccountPanel" Visibility="Collapsed" Background="#101D26" BorderBrush="#263B48" BorderThickness="1"
-                        CornerRadius="6" Padding="14,12" Margin="0,0,0,12"
-                        AutomationProperties.AutomationId="YouTubeAccountPanel">
-                    <StackPanel>
-                        <TextBlock Text="YouTube account &amp; OAuth credentials" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,4"/>
-                        <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="11.5" Margin="0,0,0,10"
-                                   Text="Create a Desktop app OAuth 2.0 Client ID in Google Cloud Console with YouTube Data API v3 enabled. Client Secret and refresh token are encrypted for your Windows user alongside your LLM keys in config.json."/>
-                        <Grid x:Name="CredentialFields">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <Label Content="Client _ID" Target="{Binding ElementName=ClientIdText}"/>
-                            <TextBox x:Name="ClientIdText" Grid.Column="1"
-                                     AutomationProperties.Name="Google OAuth Client ID" AutomationProperties.AutomationId="YouTubeClientId"/>
-                            <Label Grid.Row="1" Content="Client _Secret" Target="{Binding ElementName=ClientSecretBox}"/>
-                            <PasswordBox x:Name="ClientSecretBox" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"
-                                         AutomationProperties.Name="Google OAuth Client Secret" AutomationProperties.AutomationId="YouTubeClientSecret"/>
-                        </Grid>
-                        <WrapPanel Margin="0,10,0,0">
-                            <Button x:Name="SignInButton" Content="Sign in with Google" Click="SignIn_Click" Margin="0,0,8,0"
-                                    Background="#4DDCC3" Foreground="#10252B" FontWeight="SemiBold"
-                                    AutomationProperties.AutomationId="YouTubeSignIn"/>
-                            <Button x:Name="CancelSignInButton" Content="Cancel sign-in" Click="CancelSignIn_Click" Margin="0,0,8,0" IsEnabled="False"
-                                    AutomationProperties.AutomationId="YouTubeCancelSignIn"/>
-                            <Button x:Name="SignOutButton" Content="Sign out" Click="SignOut_Click" Margin="0,0,8,0"
-                                    AutomationProperties.AutomationId="YouTubeSignOut"/>
-                            <Button x:Name="SaveCredentialsButton" Content="Save credentials" Click="SaveCredentials_Click"
-                                    AutomationProperties.AutomationId="YouTubeSaveCredentials"/>
-                        </WrapPanel>
-                        <TextBlock x:Name="AccountMessageText" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="12" Foreground="#9EB2BE"
-                                   Visibility="Collapsed" AutomationProperties.AutomationId="YouTubeAccountMessage"/>
-                    </StackPanel>
-                </Border>
-
-                <Expander x:Name="TripDefaultsExpander" Header="Trip defaults (description, tags, visibility)"
-                          Foreground="#E8F0F4" Background="#101D26" BorderBrush="#263B48" BorderThickness="1"
-                          Padding="14,10" Margin="0,0,0,12"
-                          AutomationProperties.AutomationId="YouTubeTripDefaultsExpander">
-                    <StackPanel Margin="0,8,0,0">
-                        <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="11.5" Margin="0,0,0,8"
-                                   Text="Set these once per dive trip. They pre-fill new drafts; review and edit each video's details before uploading."/>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <Label Content="Default _visibility" Target="{Binding ElementName=DefaultPrivacyChoice}"/>
-                            <ComboBox x:Name="DefaultPrivacyChoice" Grid.Column="1" Width="150" HorizontalAlignment="Left"
-                                      AutomationProperties.Name="Default YouTube visibility" AutomationProperties.AutomationId="YouTubeDefaultPrivacy"/>
-                            <Label Grid.Row="1" Content="Default ta_gs" Target="{Binding ElementName=DefaultTagsText}"/>
-                            <TextBox x:Name="DefaultTagsText" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"
-                                     ToolTip="Comma-separated tags reused across clips (for example: scuba, underwater, cozumel)"
-                                     AutomationProperties.Name="Default YouTube tags" AutomationProperties.AutomationId="YouTubeDefaultTags"/>
-                            <Label Grid.Row="2" Content="Default _description" Target="{Binding ElementName=DefaultDescriptionText}"
-                                   VerticalAlignment="Top" Margin="0,10,12,0"/>
-                            <TextBox x:Name="DefaultDescriptionText" Grid.Row="2" Grid.Column="1" Margin="0,6,0,0"
-                                     MinHeight="48" MaxHeight="100" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
-                                     AutomationProperties.Name="Default YouTube description" AutomationProperties.AutomationId="YouTubeDefaultDescription"/>
-                        </Grid>
-                        <WrapPanel Margin="0,10,0,0">
-                            <Button x:Name="SaveTripDefaultsButton" Content="Save trip defaults" Click="SaveTripDefaults_Click"
-                                    AutomationProperties.AutomationId="YouTubeSaveTripDefaults"/>
-                            <TextBlock x:Name="TripDefaultsStatus" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="12" Foreground="#4DDCC3"/>
-                        </WrapPanel>
-                    </StackPanel>
-                </Expander>
-
                 <Border x:Name="ComposeSection" Background="#101D26" BorderBrush="#263B48" BorderThickness="1"
                         CornerRadius="6" Padding="14,12" Margin="0,0,0,12">
                     <StackPanel>

@@ -49,7 +49,7 @@
                 <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Foreground="#9EB2BE" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"
                            Text="Dive site, region, or country, e.g. &quot;Blue Corner, Palau&quot; or &quot;Red Sea, Egypt&quot;. Leave blank if you'd rather not say; the location narrows the likely species a lot. SeaClear never reads GPS tags for this."/>
                 <RadioButton x:Name="UseLlmChoice" GroupName="RequestMode" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0"
-                          Content="Use configured LLM (send prompt and image)" Foreground="#E8F0F5"
+                          Content="Use configured LLM (send prompt and image)" Style="{StaticResource LlmModeChoice}"
                           Checked="UseLlm_Changed" Unchecked="UseLlm_Changed"
                           AutomationProperties.AutomationId="IdentifyUseLlm"/>
                 <RadioButton x:Name="ClipboardChoice" GroupName="RequestMode" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0"

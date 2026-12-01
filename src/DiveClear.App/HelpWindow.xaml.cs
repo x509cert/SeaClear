@@ -15,6 +15,8 @@ public partial class HelpWindow : Window
     {
         this.openFolder = openFolder;
         HelpDirectory = helpDirectory ?? Path.Combine(AppContext.BaseDirectory, HelpFolderName);
+        string workflowPath = Path.Combine(HelpDirectory, "workflow.png");
+        WorkflowDiagram = File.Exists(workflowPath) ? ReadImage(workflowPath) : null;
         Overview = Load("00-overview-annotated", "Overview", 260, "Annotated overview, PNG; keep the original resolution",
             "The arrows identify the comparison previews, RGB balance controls, video timeline, review actions, and thumbnail queue: the core tools for a quick pass through your dive.");
         Steps =
@@ -66,7 +68,7 @@ public partial class HelpWindow : Window
                 "Press S to star a keeper as you go. Later, View Starred gathers every starred photo and video from the folder and its subfolders in one window.",
                 [
                     "Activity lists every file saved, moved, or recycled this session, with a thumbnail.",
-                    "The AI box groups Configure LLM, Identify Marine Life, and Restoration. Both request dialogs let you use an LLM or choose Copy/paste details instead. Identify Marine Life opens maximized and lets you choose a configured provider and model in LLM mode. For Restoration, test and save connections to choose between working providers. Neither action applies correction settings automatically.",
+                    "The AI box groups Identify Marine Life and Restoration Advice. Configure sits outside the AI box, with separate LLM and YouTube tabs for provider settings, YouTube credentials, sign-in, and trip defaults. Both AI request dialogs let you use the default LLM saved in Configure or choose Copy/paste details instead. Neither action applies correction settings automatically.",
                 ],
                 Load("05-starred", "Step 5", 292, StepSize,
                     "The View Starred window showing several starred photos and videos.")),
@@ -98,6 +100,8 @@ public partial class HelpWindow : Window
     private const string StepSize = "1600 × 900 px or larger (16:9), PNG";
 
     internal string HelpDirectory { get; }
+    public BitmapSource? WorkflowDiagram { get; }
+    public bool HasWorkflowDiagram => WorkflowDiagram is not null;
     public HelpScreenshot Overview { get; }
     public IReadOnlyList<HelpStep> Steps { get; }
     public IReadOnlyList<HelpKey> Keys { get; }

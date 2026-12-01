@@ -68,7 +68,120 @@ internal static partial class Program
                 $"Unexpected byte formatting: {YouTubeUploadWindow.FormatBytes(240L * 1024 * 1024)}");
         });
 
-        await TestAsync("YouTube OAuth sign-in verifies PKCE and state over loopback and loads channel title", async () =>
+        Test("Configure separates YouTube settings from video details, preserves LLM edits, and refreshes an open queue", () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "youtube tabs", "config.json"));
+            var initial = new LlmConnectionSettings
+            {
+                OpenAI = new("https://openai.example.test/responses", "original-model", "demo-key"),
+                YouTube = new("demo-client", "demo-secret", "demo-refresh", "Test channel",
+                    DefaultDescription: "Original trip", AccountEmail: "diver@example.test")
+            };
+            store.Save(initial);
+            string path = Path.Combine(TemporaryDirectory, "youtube-tabs.mp4");
+            File.WriteAllBytes(path, [1, 2, 3]);
+            int calls = 0;
+            using var client = new HttpClient(new LlmTestHandler((_, _) =>
+            {
+                calls++;
+                throw new InvalidOperationException("Saving configuration must not send requests.");
+            }));
+            using var editor = new EditorViewModel();
+            editor.YouTubeQueue.Store = store;
+            editor.YouTubeQueue.Service = new YouTubeUploadService(client);
+            var draft = editor.YouTubeQueue.EnqueueWithDefaults(path);
+            var queueWindow = new YouTubeUploadWindow(editor, path, store);
+            var dialog = new LlmConnectionWindow(store, new LlmConnectionService(client), editor.YouTubeQueue.Service);
+            try
+            {
+                queueWindow.Show();
+                dialog.Show();
+                dialog.YouTubeTab.IsSelected = true;
+                dialog.UpdateLayout();
+                Check(dialog.ClientIdText.Text == "demo-client" && dialog.ClientSecretBox.Password == "demo-secret"
+                    && dialog.DefaultDescriptionText.Text == "Original trip" && dialog.SignOutButton.IsEnabled
+                    && queueWindow.FindName("AccountPanel") is null && queueWindow.FindName("TripDefaultsExpander") is null
+                    && !FindVisuals<PasswordBox>(queueWindow).Any(),
+                    "YouTube configuration was not moved intact from the upload queue.");
+                queueWindow.TitleText.Text = "Unsaved video title";
+                queueWindow.DescriptionText.Text = "Unsaved video description";
+                dialog.ModelText.Text = "unsaved-llm-model";
+                dialog.DefaultDescriptionText.Text = "New trip";
+                dialog.DefaultTagsText.Text = "scuba, reef";
+                dialog.DefaultPrivacyChoice.SelectedItem = YouTubePrivacy.Private;
+                dialog.SaveYouTubeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(store.Load().OpenAI == initial.OpenAI && store.Load().YouTube.RefreshToken == "demo-refresh"
+                    && store.Load().YouTube.DefaultDescription == "New trip" && store.Load().YouTube.DefaultPrivacy == YouTubePrivacy.Private
+                    && queueWindow.TitleText.Text == "Unsaved video title" && queueWindow.DescriptionText.Text == "Unsaved video description"
+                    && draft.Metadata.Description == "Original trip" && calls == 0,
+                    "Saving YouTube settings saved unrelated LLM edits, lost authorization, overwrote video details, or contacted an API.");
+                dialog.LlmTab.IsSelected = true;
+                dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(store.Load().OpenAI.Model == "unsaved-llm-model" && store.Load().YouTube.DefaultTags == "scuba, reef",
+                    "Saving LLM profiles overwrote the newly saved YouTube settings.");
+                dialog.YouTubeTab.IsSelected = true;
+                dialog.ClientSecretBox.Password = "replacement-secret";
+                dialog.SaveYouTubeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var changed = store.Load().YouTube;
+                Check(changed.ClientSecret == "replacement-secret" && changed.RefreshToken == ""
+                    && changed.ChannelTitle == "" && changed.AccountEmail == "" && !queueWindow.QueueButton.IsEnabled
+                    && queueWindow.AccountStatusText.Text.Contains("Configure > YouTube", StringComparison.Ordinal)
+                    && queueWindow.SaveDetailsButton.IsEnabled && queueWindow.TitleText.Text == "Unsaved video title",
+                    "Changing OAuth credentials retained the old account token, left uploads enabled, or lost draft edits.");
+                store.SaveYouTube(changed with { RefreshToken = "new-refresh", ChannelTitle = "New channel" });
+                Check(queueWindow.QueueButton.IsEnabled && queueWindow.AccountStatusText.Text.Contains("New channel", StringComparison.Ordinal),
+                    "An open queue did not pick up newly authorized YouTube settings.");
+                dialog.Close();
+                var reopened = new LlmConnectionWindow(store, new LlmConnectionService(client));
+                try
+                {
+                    reopened.Show();
+                    reopened.YouTubeTab.IsSelected = true;
+                    reopened.SignOutButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(!store.Load().YouTube.IsSignedIn && !queueWindow.QueueButton.IsEnabled
+                        && store.Load().OpenAI.Model == "unsaved-llm-model" && calls == 0,
+                        "Signing out failed to update the open queue or damaged saved LLM settings.");
+                }
+                finally { reopened.Close(); }
+            }
+            finally
+            {
+                dialog.Close();
+                queueWindow.Close();
+            }
+        });
+
+        await TestAsync("Configure cancels YouTube sign-in explicitly and when closed without saving", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "youtube tab cancel", "config.json"));
+            var original = new YouTubeConnectionSettings("demo-client", "demo-secret");
+            store.SaveYouTube(original);
+            int browsers = 0;
+            var service = new YouTubeUploadService(openBrowser: _ => browsers++);
+            var dialog = new LlmConnectionWindow(store, new LlmConnectionService(), service);
+            try
+            {
+                dialog.Show();
+                dialog.YouTubeTab.IsSelected = true;
+                dialog.SignInButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(browsers == 1 && dialog.CancelSignInButton.IsEnabled && !dialog.CredentialFields.IsEnabled
+                    && !dialog.TripDefaultFields.IsEnabled && !dialog.SaveYouTubeButton.IsEnabled,
+                    "Sign-in did not start or left settings editable while authorization was pending.");
+                dialog.CancelSignInButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.SignInTask;
+                Check(dialog.SignInButton.IsEnabled && !dialog.CancelSignInButton.IsEnabled
+                    && dialog.AccountMessageText.Text.Contains("canceled", StringComparison.Ordinal)
+                    && store.Load().YouTube == original, "Cancel sign-in failed to restore controls or saved partial authorization.");
+                dialog.SignInButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.Close();
+                await dialog.SignInTask;
+                Check(browsers == 2 && store.Load().YouTube == original,
+                    "Closing Configure did not cancel its pending YouTube authorization without saving.");
+            }
+            finally { dialog.Close(); }
+        });
+
+        await TestAsync("Configure YouTube sign-in verifies PKCE and state over loopback and saves the channel", async () =>
         {
             string? expectedChallenge = null;
             using var callbackClient = new HttpClient();
@@ -125,9 +238,22 @@ internal static partial class Program
                 });
             });
 
-            var signedIn = await service.SignInAsync(
-                new YouTubeConnectionSettings("demo-client-id", "demo-client-secret", DefaultPrivacy: YouTubePrivacy.Unlisted),
-                default);
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "youtube tab signin", "config.json"));
+            var dialog = new LlmConnectionWindow(store, new LlmConnectionService(apiClient), service);
+            try
+            {
+                dialog.Show();
+                dialog.YouTubeTab.IsSelected = true;
+                dialog.ClientIdText.Text = "demo-client-id";
+                dialog.ClientSecretBox.Password = "demo-client-secret";
+                dialog.SignInButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.SignInTask;
+                Check(dialog.SignOutButton.IsEnabled
+                    && dialog.AccountStatusText.Text.Contains("Austin Scuba Clips", StringComparison.Ordinal),
+                    "Configure did not display the signed-in YouTube account.");
+            }
+            finally { dialog.Close(); }
+            var signedIn = store.Load().YouTube;
             Check(signedIn.IsSignedIn
                 && signedIn.RefreshToken == "demo-refresh-token"
                 && signedIn.ChannelTitle == "Austin Scuba Clips"
@@ -336,11 +462,11 @@ internal static partial class Program
                     && ytWindow.TitleText.Text == "yt-workflow-clip-2"
                     && ytWindow.DescriptionText.Text == "Cozumel trip"
                     && ytWindow.TagsText.Text == "scuba, cozumel"
-                    && ytWindow.AccountPanel.Visibility == Visibility.Collapsed
+                    && ytWindow.FindName("AccountPanel") is null
                     && ytWindow.AccountStatusText.Text.Contains("My Dive Channel", StringComparison.Ordinal)
                     && ytWindow.QueueButton.IsEnabled
                     && ytWindow.FindName("QueueAllButton") is null,
-                    "YouTube uploads dialog did not pre-fill trip defaults, hide account setup when signed in, or omit Queue all remaining.");
+                    "YouTube uploads dialog did not pre-fill trip defaults, exclude account setup, or omit Queue all remaining.");
 
                 // Staging drafts for both videos creates local drafts without starting uploads.
                 var queue = window.Editor.YouTubeQueue;
@@ -493,7 +619,7 @@ internal static partial class Program
                 "A busy clipboard hid the warning or changed a successful upload into a failed upload.");
             var copies = new List<string>();
             queue.ClipboardWriter = copies.Add;
-            var dialog = new YouTubeUploadWindow(editor, path, store, queue.Service);
+            var dialog = new YouTubeUploadWindow(editor, path, store);
             try
             {
                 dialog.Show();

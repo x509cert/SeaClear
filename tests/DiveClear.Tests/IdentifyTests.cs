@@ -106,10 +106,10 @@ internal static partial class Program
                 Check(identifyButton.IsDescendantOf(aiGroup) && identifyButton.IsEnabled
                     && Equals(identifyButton.Content, "Identify Marine Life"), "Identify Marine Life was not an enabled AI button.");
                 Check(FindVisuals<Button>(aiGroup).Select(button => button.Content)
-                    .SequenceEqual(new object[] { "Configure LLM", "Identify Marine Life", "Restoration" })
+                    .SequenceEqual(new object[] { "Identify Marine Life", "Restoration Advice" })
                     && !FindVisuals<Button>((Border)window.FindName("FilesGroup")).Contains(identifyButton)
                     && !FindVisuals<Button>((Border)window.FindName("AdjustmentsGroup")).Contains((Button)window.FindName("LlmPromptButton")),
-                    "The AI group did not contain exactly the three requested actions, or their old locations were retained.");
+                    "The AI group did not contain exactly the two requested actions, or their old locations were retained.");
 
                 identifyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var identify = window.IdentifyWindow ?? throw new InvalidOperationException("Identify did not open: " + editor.Status);
@@ -550,12 +550,19 @@ internal static partial class Program
                 {
                     clipboard.ShowStill(still);
                     clipboard.Show();
+                    Check(!clipboard.UseLlmChoice.IsEnabled
+                        && clipboard.UseLlmChoice.Foreground is SolidColorBrush unavailable && unavailable.Color == Colors.Gray
+                        && clipboard.ClipboardChoice.Foreground is SolidColorBrush available && available.Color != Colors.Gray,
+                        "An unavailable Marine Life LLM option did not look disabled while clipboard mode stayed available.");
                     newStore.Save(store.Load());
                     clipboard.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Check(calls == 5, "Saving a connection changed an already-open clipboard action into an unexpected upload.");
                     await clipboard.IdentificationTask;
                     Check(clipboard.UseLlmChoice.IsChecked == false && clipboard.UseLlmChoice.IsEnabled && copies.Count == 2,
                         "An already-open clipboard dialog did not retain its mode when a connection became available.");
+                    Check(clipboard.UseLlmChoice.Foreground is SolidColorBrush enabled
+                        && enabled.Color == ((SolidColorBrush)clipboard.ClipboardChoice.Foreground).Color,
+                        "Configuring an LLM left the Marine Life option gray.");
                 }
                 finally { clipboard.Close(); }
             }

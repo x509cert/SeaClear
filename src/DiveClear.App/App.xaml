@@ -8,6 +8,14 @@
         <SolidColorBrush x:Key="MutedBrush" Color="#9EB2BE"/>
         <SolidColorBrush x:Key="AccentBrush" Color="#4DDCC3"/>
         <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+        <Style x:Key="LlmModeChoice" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#E8F0F5"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="Gray"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <Style TargetType="Button">
             <Setter Property="Foreground" Value="#E8F0F4"/>
             <Setter Property="Background" Value="#263B47"/>

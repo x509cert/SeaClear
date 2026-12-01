@@ -117,7 +117,7 @@ public partial class IdentifyWindow : Window
         PromptAdvice.Text = use
             ? $"Sends the full prompt and this edited image to {connection!.SelectedProvider}, model {connection.Profile(connection.SelectedProvider).Model}, "
                 + $"at {connection.Profile(connection.SelectedProvider).Uri}. The prompt includes the typed location, capture date, filename, and still time. "
-                + "API charges may apply. Change the default provider or model in Configure LLM. Edit MarineLifePrompt.md beside SeaClear.exe to change the wording."
+                + "API charges may apply. Change the default provider or model in Configure > LLM. Edit MarineLifePrompt.md beside SeaClear.exe to change the wording."
             : "Paste the prompt and image into an image-capable AI chat. If the image doesn't appear, use Copy Prompt (Text only) and Copy Prompt (Image) separately. "
                 + "Edit MarineLifePrompt.md beside SeaClear.exe to change the wording.";
         SetStatus(connectionWarning + (use

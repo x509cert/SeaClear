@@ -109,6 +109,8 @@ function Step-BuildVersion {
 }
 
 $project = Join-Path $PSScriptRoot 'tests\DiveClear.Tests\DiveClear.Tests.csproj'
+$appProject = Join-Path $PSScriptRoot 'src\DiveClear.App\DiveClear.App.csproj'
+$appProcess = $null
 if ($Setup) {
     & (Join-Path $PSScriptRoot 'setup-video.ps1')
 }
@@ -132,9 +134,22 @@ foreach ($target in $architectures) {
             }
         }
     }
-    Write-Host "Building optimized Release for $runtime (native CPU: $nativeArchitecture)..."
+    $testBuildArguments = @()
+    if ($Run -and $target -eq $nativeArchitecture) {
+        Write-Host "Building optimized SeaClear Release for $runtime..."
+        & dotnet build $appProject --configuration Release --runtime $runtime --self-contained false --nologo `
+            "-p:PlatformTarget=$target" -p:Optimize=true
+        if ($LASTEXITCODE -ne 0) {
+            throw "SeaClear $runtime Release build failed with exit code $LASTEXITCODE."
+        }
+        $appExecutable = Join-Path $PSScriptRoot "src\DiveClear.App\bin\Release\net10.0-windows\$runtime\SeaClear.exe"
+        $appProcess = Start-Process -FilePath $appExecutable -PassThru
+        # Do not rebuild application files while the editor is using them.
+        $testBuildArguments = @('--no-dependencies')
+    }
+    Write-Host "Building optimized Release tests for $runtime (native CPU: $nativeArchitecture)..."
     & dotnet build $project --configuration Release --runtime $runtime --self-contained false --nologo `
-        "-p:PlatformTarget=$target" -p:Optimize=true
+        "-p:PlatformTarget=$target" -p:Optimize=true @testBuildArguments
     if ($LASTEXITCODE -ne 0) {
         throw "SeaClear $runtime Release build failed with exit code $LASTEXITCODE."
     }
@@ -151,7 +166,6 @@ if ($Test) {
 }
 
 if ($Bundle) {
-    $appProject = Join-Path $PSScriptRoot 'src\DiveClear.App\DiveClear.App.csproj'
     $artifacts = Join-Path $PSScriptRoot 'artifacts'
     New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
     $staging = Join-Path $artifacts ('bundle-' + [Guid]::NewGuid().ToString('N'))
@@ -224,9 +238,8 @@ Third-party licenses and notices are included alongside the runtime and in tools
 }
 
 if ($Run) {
-    $appExecutable = Join-Path $PSScriptRoot "src\DiveClear.App\bin\Release\net10.0-windows\win-$nativeArchitecture\SeaClear.exe"
-    $process = Start-Process -FilePath $appExecutable -Wait -PassThru
-    if ($process.ExitCode -ne 0) {
-        throw "SeaClear exited with code $($process.ExitCode)."
+    $appProcess.WaitForExit()
+    if ($appProcess.ExitCode -ne 0) {
+        throw "SeaClear exited with code $($appProcess.ExitCode)."
     }
 }

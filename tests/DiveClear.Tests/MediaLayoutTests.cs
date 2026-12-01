@@ -137,6 +137,26 @@ internal static partial class Program
                 helpButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var help = window.HelpWindow ?? throw new InvalidOperationException("How it works did not open.");
                 help.UpdateLayout();
+                double helpWidth = help.Width;
+                foreach (double width in new[] { helpWidth, help.MinWidth })
+                {
+                    help.Width = width;
+                    help.UpdateLayout();
+                    var diagram = help.WorkflowDiagramImage;
+                    Check(help.WorkflowDiagram is { PixelWidth: > 1000, PixelHeight: > 0 } source
+                        && help.WorkflowDiagramPanel.IsVisible && diagram.IsVisible && diagram.ActualWidth > 0
+                        && ReferenceEquals(diagram.Source, source)
+                        && diagram.Stretch == Stretch.Uniform
+                        && Math.Abs(diagram.ActualWidth / diagram.ActualHeight - (double)source.PixelWidth / source.PixelHeight) < 0.02
+                        && RenderOptions.GetBitmapScalingMode(diagram) == BitmapScalingMode.HighQuality
+                        && help.WorkflowIntro.TranslatePoint(new Point(0, help.WorkflowIntro.ActualHeight), help).Y
+                            <= help.WorkflowDiagramPanel.TranslatePoint(new Point(), help).Y
+                        && help.WorkflowDiagramPanel.TranslatePoint(new Point(0, help.WorkflowDiagramPanel.ActualHeight), help).Y
+                            <= help.OverviewSlot.TranslatePoint(new Point(), help).Y,
+                        "The shipped workflow diagram was missing, cropped, or not between the introduction and overview at the current help width.");
+                }
+                help.Width = helpWidth;
+                help.UpdateLayout();
                 var placeholders = FindVisuals<Grid>(help).Where(grid => grid.IsVisible
                     && System.Windows.Automation.AutomationProperties.GetAutomationId(grid) == "HelpPlaceholder").ToList();
                 int missing = help.Screenshots.Count(screenshot => !screenshot.HasImage);
@@ -165,6 +185,8 @@ internal static partial class Program
                 custom = new HelpWindow(helpDirectory: helpFolder) { Owner = window };
                 custom.Show();
                 custom.UpdateLayout();
+                Check(!custom.HasWorkflowDiagram && custom.WorkflowDiagramPanel.Visibility == Visibility.Collapsed,
+                    "A missing optional workflow diagram left an empty panel in Help.");
                 Check(custom.WorkflowIntro.IsVisible && custom.WorkflowIntro.ActualHeight > 0
                     && custom.WorkflowIntro.TranslatePoint(new Point(0, custom.WorkflowIntro.ActualHeight), custom).Y
                         <= custom.OverviewSlot.TranslatePoint(new Point(), custom).Y,
@@ -241,8 +263,16 @@ internal static partial class Program
                     window.UpdateLayout();
                     var header = (Grid)window.FindName("HeaderGrid");
                     var identify = (Button)window.FindName("IdentifyButton");
-                    Check(connection.IsVisible && connection.IsEnabled && connection.IsDescendantOf(aiGroup)
-                        && Grid.GetRow(identify) == (width == window.MinWidth ? 1 : 0)
+                    var orderedActions = new FrameworkElement[]
+                    {
+                        (Button)window.FindName("StarredButton"), (Button)window.FindName("FileActivityButton"),
+                        aiGroup, open, connection, (Border)window.FindName("FilesGroup"), (Border)window.FindName("AdjustmentsGroup")
+                    };
+                    Check(orderedActions.Zip(orderedActions.Skip(1)).All(pair => Bounds(pair.First).Right <= Bounds(pair.Second).Left),
+                        "Header actions were not ordered View Starred, Activity, AI, Open folder, Configure, Files, Adjustments.");
+                    Check(connection.IsVisible && connection.IsEnabled && !connection.IsDescendantOf(aiGroup)
+                        && Grid.GetRow((Button)window.FindName("LlmPromptButton")) == (width == window.MinWidth ? 1 : 0)
+                        && identify.IsDescendantOf(aiGroup)
                         && FindVisuals<Button>(aiGroup).All(button => Bounds(aiGroup).Contains(Bounds(button)))
                         && FindVisuals<Button>(toolbar).All(button => Bounds(header).Contains(Bounds(button)))
                         && about.IsVisible && about.IsEnabled && Bounds(about).Left >= Bounds(open).Right + 7

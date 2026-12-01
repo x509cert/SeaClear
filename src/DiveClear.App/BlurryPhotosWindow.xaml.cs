@@ -54,7 +54,7 @@ public partial class BlurryPhotosWindow : Window
     {
         double threshold = SensitivitySlider.Value;
         string level = threshold <= 3.0 ? "Relaxed" : threshold >= 5.5 ? "Strict" : "Normal";
-        SensitivityValueText.Text = $"{level} ({threshold:0.0})";
+        SensitivityValueText.Text = $"{level} ({threshold:0.0#})";
 
         visibleCandidates = allCandidates.Where(item => item.SharpnessScore < threshold).ToArray();
         PhotoList.ItemsSource = visibleCandidates;

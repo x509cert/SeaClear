@@ -15,7 +15,7 @@
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="Sensitivity:" VerticalAlignment="Center" Foreground="#B8CAD5" FontSize="12" Margin="0,0,8,0"/>
                     <Slider x:Name="SensitivitySlider" Width="170" Minimum="2.0" Maximum="8.0" Value="4.0"
-                            TickFrequency="0.5" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                            TickFrequency="0.25" SmallChange="0.25" IsSnapToTickEnabled="True" VerticalAlignment="Center"
                             ValueChanged="SensitivitySlider_ValueChanged"
                             ToolTip="Adjust how aggressively soft photos are included without rescanning the folder"
                             AutomationProperties.Name="Blur sensitivity" AutomationProperties.AutomationId="BlurrySensitivity"/>

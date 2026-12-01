@@ -2,7 +2,6 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
@@ -24,43 +23,34 @@ public partial class YouTubeUploadWindow : Window
     private readonly EditorViewModel? editor;
     private readonly YouTubeUploadQueue? queue;
     private readonly LlmConnectionStore store;
-    private readonly YouTubeUploadService service;
     private readonly Action<Uri> openUrl;
-    private readonly bool accountOnly;
     private string? explicitVideoPath;
     private YouTubeConnectionSettings settings = new();
-    private CancellationTokenSource? signInCancellation;
     private bool updatingSelection;
 
-    internal Task SignInTask { get; private set; } = Task.CompletedTask;
     internal string? SelectedVideoPath => (VideoChoice.SelectedItem as SessionVideoChoice)?.Path;
     private YouTubeUploadJob? SelectedJob => queue?.Jobs.FirstOrDefault(job =>
         string.Equals(job.VideoPath, SelectedVideoPath, StringComparison.OrdinalIgnoreCase) && (job.IsPending || job.CanEditDetails));
 
     public YouTubeUploadWindow(EditorViewModel editor, string? initialVideoPath = null)
-        : this(editor, initialVideoPath, editor.YouTubeQueue.Store, editor.YouTubeQueue.Service)
+        : this(editor, initialVideoPath, editor.YouTubeQueue.Store)
     {
     }
 
     internal YouTubeUploadWindow(
-        EditorViewModel? editor,
+        EditorViewModel editor,
         string? initialVideoPath,
         LlmConnectionStore store,
-        YouTubeUploadService service,
-        bool accountOnly = false,
         Action<Uri>? openUrl = null)
     {
         this.editor = editor;
         queue = editor?.YouTubeQueue;
         this.store = store;
-        this.service = service;
-        this.accountOnly = accountOnly || editor is null;
         this.openUrl = openUrl ?? (uri => Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }));
         InitializeComponent();
 
         var privacies = Enum.GetValues<YouTubePrivacy>();
         PrivacyChoice.ItemsSource = privacies;
-        DefaultPrivacyChoice.ItemsSource = privacies;
 
         if (queue is not null)
         {
@@ -72,50 +62,23 @@ public partial class YouTubeUploadWindow : Window
             editor.ActivityLog.Entries.CollectionChanged += Activity_Changed;
 
         LoadStoredSettings();
-        ConfigureMode(initialVideoPath);
-    }
-
-    private void ConfigureMode(string? initialVideoPath)
-    {
-        if (accountOnly)
-        {
-            Title = "SeaClear | YouTube account";
-            HeadingText.Text = "YouTube account & trip defaults";
-            Height = 560;
-            AccountToggleButton.Visibility = Visibility.Collapsed;
-            AccountPanel.Visibility = Visibility.Visible;
-            TripDefaultsExpander.IsExpanded = true;
-            ComposeSection.Visibility = Visibility.Collapsed;
-            QueueSection.Visibility = Visibility.Collapsed;
-            FooterNoteText.Text = $"Saved encrypted in: {store.FilePath}";
-        }
-        else
-        {
-            Title = "SeaClear | YouTube queue";
-            HeadingText.Text = "YouTube queue";
-            bool showAccount = !settings.IsSignedIn;
-            AccountPanel.Visibility = showAccount ? Visibility.Visible : Visibility.Collapsed;
-            AccountToggleButton.IsChecked = showAccount;
-            FooterNoteText.Text = "Queued drafts stay local until you select Upload selected video. This queue lasts for this SeaClear session; approved uploads continue if you close this window.";
-            SelectVideo(initialVideoPath);
-            RefreshQueueSummary();
-        }
+        store.SettingsSaved += Settings_Saved;
+        Title = "SeaClear | YouTube queue";
+        HeadingText.Text = "YouTube queue";
+        FooterNoteText.Text = "Manage credentials, sign-in, and trip defaults in Configure > YouTube. Queued drafts stay local until you select Upload selected video; approved uploads continue if you close this window.";
+        SelectVideo(initialVideoPath);
+        RefreshQueueSummary();
         UpdateButtonStates();
     }
 
     internal void SelectVideo(string? videoPath)
     {
-        if (accountOnly)
-            return;
         explicitVideoPath = string.IsNullOrWhiteSpace(videoPath) ? null : Path.GetFullPath(videoPath);
         RefreshVideoChoices(preferPath: explicitVideoPath);
     }
 
     private void RefreshVideoChoices(string? preferPath = null)
     {
-        if (accountOnly)
-            return;
-
         string? currentSelection = preferPath ?? SelectedVideoPath;
         var choices = new List<SessionVideoChoice>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -196,41 +159,18 @@ public partial class YouTubeUploadWindow : Window
             or CryptographicException or InvalidDataException or ArgumentException or FormatException)
         {
             settings = new();
-            ShowAccountMessage($"Could not read saved YouTube credentials ({ex.Message}). Starting with blank fields.", WarningBrush);
+            SetStatus($"Could not read saved YouTube settings ({ex.Message}). Check Configure > YouTube.", WarningBrush);
         }
 
-        ClientIdText.Text = settings.ClientId;
-        ClientSecretBox.Password = settings.ClientSecret;
-        DefaultPrivacyChoice.SelectedItem = settings.DefaultPrivacy;
-        DefaultDescriptionText.Text = settings.DefaultDescription;
-        DefaultTagsText.Text = settings.DefaultTags;
-        PrivacyChoice.SelectedItem = settings.DefaultPrivacy;
-        DescriptionText.Text = settings.DefaultDescription;
-        TagsText.Text = settings.DefaultTags;
         UpdateAccountStatus();
     }
 
-    private YouTubeConnectionSettings CaptureEditedSettings()
+    private void Settings_Saved()
     {
-        string clientId = ClientIdText.Text.Trim();
-        string clientSecret = ClientSecretBox.Password.Trim();
-        var defaultPrivacy = DefaultPrivacyChoice.SelectedItem is YouTubePrivacy privacy ? privacy : YouTubePrivacy.Unlisted;
-        string defaultDescription = DefaultDescriptionText.Text.Trim();
-        string defaultTags = DefaultTagsText.Text.Trim();
-        // Changing the OAuth client invalidates any refresh token minted for a different client.
-        bool clientChanged = !string.Equals(clientId, settings.ClientId, StringComparison.Ordinal)
-            || !string.Equals(clientSecret, settings.ClientSecret, StringComparison.Ordinal);
-        return settings with
-        {
-            ClientId = clientId,
-            ClientSecret = clientSecret,
-            RefreshToken = clientChanged ? "" : settings.RefreshToken,
-            ChannelTitle = clientChanged ? "" : settings.ChannelTitle,
-            AccountEmail = clientChanged ? "" : settings.AccountEmail,
-            DefaultPrivacy = defaultPrivacy,
-            DefaultDescription = defaultDescription,
-            DefaultTags = defaultTags
-        };
+        if (!Dispatcher.CheckAccess())
+            Dispatcher.Invoke(LoadStoredSettings);
+        else
+            LoadStoredSettings();
     }
 
     private void UpdateAccountStatus()
@@ -243,41 +183,31 @@ public partial class YouTubeUploadWindow : Window
         else if (settings.HasOAuthClient)
         {
             AccountStatusText.Foreground = WarningBrush;
-            AccountStatusText.Text = "OAuth Client saved — sign in with Google to authorize uploads.";
+            AccountStatusText.Text = "OAuth Client saved. Sign in through Configure > YouTube to authorize uploads.";
         }
         else
         {
             AccountStatusText.Foreground = WarningBrush;
-            AccountStatusText.Text = "Not signed in — enter your Google OAuth Client ID and Secret.";
+            AccountStatusText.Text = "Not configured. Set up your account in Configure > YouTube.";
         }
         UpdateButtonStates();
     }
 
     private void UpdateButtonStates()
     {
-        bool signingIn = signInCancellation is not null;
-        CredentialFields.IsEnabled = !signingIn;
-        SignInButton.IsEnabled = !signingIn;
-        CancelSignInButton.IsEnabled = signingIn;
-        SignOutButton.IsEnabled = !signingIn && !string.IsNullOrWhiteSpace(settings.RefreshToken);
-        SaveCredentialsButton.IsEnabled = !signingIn;
-
-        if (accountOnly)
-            return;
-
         bool hasVideo = SelectedVideoPath is not null;
         bool editable = hasVideo && (SelectedJob is null || SelectedJob.CanEditDetails);
         TitleText.IsEnabled = DescriptionText.IsEnabled = TagsText.IsEnabled = editable;
         PrivacyChoice.IsEnabled = MadeForKidsChoice.IsEnabled = editable;
-        SaveDetailsButton.IsEnabled = !signingIn && editable;
-        QueueButton.IsEnabled = !signingIn && editable && settings.IsSignedIn;
+        SaveDetailsButton.IsEnabled = editable;
+        QueueButton.IsEnabled = editable && settings.IsSignedIn;
         CancelAllButton.Visibility = queue is not null && (queue.HasActiveUploads || queue.DraftCount > 0)
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshQueueSummary()
     {
-        if (accountOnly || queue is null)
+        if (queue is null)
             return;
         int total = queue.Jobs.Count;
         QueueHeaderText.Text = total == 0 ? "YouTube queue"
@@ -286,128 +216,12 @@ public partial class YouTubeUploadWindow : Window
         UpdateButtonStates();
     }
 
-    private void AccountToggle_Click(object sender, RoutedEventArgs e)
-    {
-        bool open = AccountToggleButton.IsChecked == true;
-        AccountPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-    }
-
     private void VideoChoice_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (updatingSelection)
             return;
         ApplySelectedVideoToForm(VideoChoice.SelectedItem as SessionVideoChoice);
         UpdateButtonStates();
-    }
-
-    private void SaveCredentials_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var edited = CaptureEditedSettings();
-            store.SaveYouTube(edited);
-            settings = edited;
-            UpdateAccountStatus();
-            ShowAccountMessage("Saved YouTube credentials alongside LLM keys.", ReadyBrush);
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
-            or CryptographicException or JsonException or InvalidDataException)
-        {
-            ShowAccountMessage($"Could not save YouTube credentials: {ex.Message}", ErrorBrush);
-        }
-    }
-
-    private void SaveTripDefaults_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var edited = CaptureEditedSettings();
-            store.SaveYouTube(edited);
-            settings = edited;
-            TripDefaultsStatus.Foreground = ReadyBrush;
-            TripDefaultsStatus.Text = "Saved trip defaults.";
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
-            or CryptographicException or JsonException or InvalidDataException)
-        {
-            TripDefaultsStatus.Foreground = ErrorBrush;
-            TripDefaultsStatus.Text = ex.Message;
-        }
-    }
-
-    private void SignIn_Click(object sender, RoutedEventArgs e)
-    {
-        if (signInCancellation is not null)
-            return;
-        SignInTask = SignInAsync();
-    }
-
-    private async Task SignInAsync()
-    {
-        YouTubeConnectionSettings edited;
-        try
-        {
-            edited = CaptureEditedSettings();
-            edited.Validate(requireClient: true, requireSignIn: false);
-        }
-        catch (ArgumentException ex)
-        {
-            ShowAccountMessage(ex.Message, ErrorBrush);
-            return;
-        }
-
-        using var cancellation = new CancellationTokenSource();
-        signInCancellation = cancellation;
-        UpdateButtonStates();
-        ShowAccountMessage("Browser opened — choose your Google account and grant YouTube upload permission...", ReadyBrush);
-        try
-        {
-            var signedIn = await service.SignInAsync(edited, cancellation.Token);
-            store.SaveYouTube(signedIn);
-            settings = signedIn;
-            UpdateAccountStatus();
-            ShowAccountMessage($"Connected to YouTube as {settings.AccountLabel}.", ReadyBrush);
-            if (!accountOnly)
-            {
-                AccountPanel.Visibility = Visibility.Collapsed;
-                AccountToggleButton.IsChecked = false;
-                SetStatus($"Signed in as {settings.AccountLabel}. Review a video's details, then select Upload selected video.", ReadyBrush);
-            }
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-            ShowAccountMessage("Google sign-in canceled.", NeutralBrush);
-        }
-        catch (Exception ex) when (ex is ArgumentException or HttpRequestException or InvalidOperationException
-            or InvalidDataException or JsonException or TimeoutException or IOException or UnauthorizedAccessException
-            or CryptographicException or Win32Exception)
-        {
-            ShowAccountMessage($"YouTube sign-in failed: {ex.Message}", ErrorBrush);
-        }
-        finally
-        {
-            signInCancellation = null;
-            UpdateButtonStates();
-        }
-    }
-
-    private void CancelSignIn_Click(object sender, RoutedEventArgs e) => signInCancellation?.Cancel();
-
-    private void SignOut_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var cleared = CaptureEditedSettings() with { RefreshToken = "", ChannelTitle = "", AccountEmail = "" };
-            store.SaveYouTube(cleared);
-            settings = cleared;
-            UpdateAccountStatus();
-            ShowAccountMessage("Signed out of YouTube. Stored refresh token removed.", NeutralBrush);
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
-            or CryptographicException or JsonException or InvalidDataException)
-        {
-            ShowAccountMessage($"Could not sign out: {ex.Message}", ErrorBrush);
-        }
     }
 
     private YouTubeUploadMetadata CaptureMetadata() => new(
@@ -525,13 +339,6 @@ public partial class YouTubeUploadWindow : Window
         }
     }
 
-    private void ShowAccountMessage(string message, Brush brush)
-    {
-        AccountMessageText.Visibility = Visibility.Visible;
-        AccountMessageText.Foreground = brush;
-        AccountMessageText.Text = message;
-    }
-
     private void SetStatus(string message, Brush brush)
     {
         StatusText.Foreground = brush;
@@ -573,7 +380,7 @@ public partial class YouTubeUploadWindow : Window
 
     private void Window_Closed(object? sender, EventArgs e)
     {
-        signInCancellation?.Cancel();
+        store.SettingsSaved -= Settings_Saved;
         if (queue is not null)
         {
             queue.Jobs.CollectionChanged -= QueueJobs_Changed;

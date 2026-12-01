@@ -264,7 +264,20 @@ internal static partial class Program
                     Check(dialog.ClipboardChoice.IsChecked == true && !dialog.UseLlmChoice.IsEnabled
                         && Equals(dialog.RequestButton.Content, "Build prompt") && !dialog.PromptDetails.IsExpanded,
                         "An unconfigured saved default enabled LLM mode or silently selected another provider.");
+                    Check(dialog.UseLlmChoice.Foreground is SolidColorBrush disabled && disabled.Color == Colors.Gray,
+                        "The unavailable Restoration LLM option was not gray.");
                 }
+                store.Save(settings with { SelectedProvider = LlmProvider.Claude });
+                dialog.ShowPrompt(new(prompt, null));
+                Check(dialog.UseLlmChoice.IsEnabled
+                    && dialog.UseLlmChoice.Foreground is SolidColorBrush enabled
+                    && enabled.Color == ((SolidColorBrush)dialog.ClipboardChoice.Foreground).Color,
+                    "Configuring an LLM left the Restoration option gray.");
+                store.Save(settings);
+                dialog.ShowPrompt(new(prompt, null));
+                Check(!dialog.UseLlmChoice.IsEnabled
+                    && dialog.UseLlmChoice.Foreground is SolidColorBrush unavailable && unavailable.Color == Colors.Gray,
+                    "Removing the configured default did not gray out the Restoration LLM option again.");
             }
             finally { dialog.Close(); }
         });
@@ -654,9 +667,9 @@ internal static partial class Program
                 "Device and encoder tags: make = GoPro.", "Duration 00:00:30.000 at 30 fps.",
                 "Trimmed in SeaClear: exports keep only 00:00:01.000 to 00:00:30.000.",
                 "The source has 10 bits per channel, so SeaClear's result has less tonal precision than the source.",
-                "**Image A** is the original, uncorrected frame at 00:00:15.000 (15 s from the start of the source), the middle of the retained range 00:00:01.000 to 00:00:29.967",
+                "**Image A** is the original, uncorrected frame at 00:00:15.000 (15 s from the start of the source), selected in the editor when Restoration opened (retained range 00:00:01.000 to 00:00:29.967)",
                 "frame 1/3: timestamp_s=1 ", "frame 2/3 (image A): timestamp_s=15 ", "frame 3/3: timestamp_s=29 ",
-                "Inputs has statistics for 3 frames sampled across that range.",
+                "Inputs has statistics for 3 frames, including the selected frame and samples across the retained range.",
                 "Correction keyframes (30, at source times):", "... and 6 more, up to 29 s.", "Display unit: meters.",
                 "For this video, return one keyframe per frame in `<channel_stats>` (3)", "Set Depth to 15 m");
             int listed = markdown.Split('\n').Count(line => Regex.IsMatch(line, @"^- `\d+ s`: `\{"));
@@ -745,7 +758,7 @@ internal static partial class Program
                 await ShowLinkedRgbWindowAsync(window);
                 var editor = window.Editor;
                 var button = (Button)window.FindName("LlmPromptButton");
-                Check(!button.IsEnabled && (string)button.Content == "Restoration" && !editor.CanGatherLlmPrompt,
+                Check(!button.IsEnabled && (string)button.Content == "Restoration Advice" && !editor.CanGatherLlmPrompt,
                     "LLM prompt was available without media.");
 
                 var adjustments = FindLogical<AdjustmentControl>(window).ToArray();
@@ -915,7 +928,7 @@ internal static partial class Program
             "color=c=0x406080:size=64x48:rate=10:duration=1[a];color=c=0x806040:size=64x48:rate=10:duration=1[b];[a][b]concat=n=2:v=1:a=0[v]",
             "-map", "[v]", "-c:v", "ffv1", videoPath
         ]);
-        await TestAsync("LLM prompt samples video frames around the middle frame, follows keyframes, and cancels cleanly", async () =>
+        await TestAsync("LLM prompt keeps the selected unedited video frame, samples the clip, follows keyframes, and cancels cleanly", async () =>
         {
             var copies = new List<IDataObject>();
             var sink = LlmPromptClipboard.Sink;
@@ -946,6 +959,8 @@ internal static partial class Program
                 editor.Warmth = 40;
                 editor.SetCorrectionKeyframe();
                 Check(editor.CorrectionKeyframes.Count == 2, "The keyframes were not set.");
+                editor.VideoPosition = 0.4;
+                await WaitForPreview(editor);
 
                 Click();
                 var dialog = window.PromptWindow!;
@@ -954,6 +969,8 @@ internal static partial class Program
                 Check(dialog.CompositePreview.Source is BitmapSource { PixelWidth: >= 992, PixelHeight: > 360 }
                     && dialog.Prompt is null && copies.Count == 0 && !editor.IsBusy,
                     "Opening video Restoration omitted the parade or started prompt gathering.");
+                editor.VideoPosition = 1.5;
+                await WaitForPreview(editor);
                 void Build() => dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Build();
                 Check(editor.IsGatheringLlmPrompt && editor.IsBusy && (string)button.Content == "Cancel prompt" && button.IsEnabled,
@@ -961,7 +978,7 @@ internal static partial class Program
                 Check(Escape(), "Esc did not cancel gathering.");
                 await dialog.RequestTask;
                 Check(editor.Status == "AI prompt cancelled." && copies.Count == 0 && dialog.Prompt is null && !editor.IsBusy
-                    && (string)button.Content == "Restoration", "Esc did not cancel cleanly: " + editor.Status);
+                    && (string)button.Content == "Restoration Advice", "Esc did not cancel cleanly: " + editor.Status);
                 Build();
                 Click();
                 await dialog.RequestTask;
@@ -971,35 +988,53 @@ internal static partial class Program
 
                 Build();
                 await dialog.RequestTask;
-                const string headline = "Measured channels for image A: red absent, no strong cast";
+                const string headline = "Measured channels for image A: red absent, blue cast";
                 var prompt = window.PromptWindow?.Prompt ?? throw new InvalidOperationException("No prompt window: " + editor.Status);
                 Check(copies.Count == 1 && prompt.Headline == headline
                     && editor.Status == $"AI prompt ready. {headline}.",
                     "The video prompt was not copied: " + editor.Status);
-                var times = Regex.Matches(prompt.Markdown, @"^frame \d/5(?: \(image A\))?: timestamp_s=([\d.]+) ", RegexOptions.Multiline)
+                var times = Regex.Matches(prompt.Markdown, @"^frame \d/6(?: \(image A\))?: timestamp_s=([\d.]+) ", RegexOptions.Multiline)
                     .Select(match => match.Groups[1].Value).ToArray();
-                Check(times.SequenceEqual(["0.2", "0.6", "1", "1.3", "1.7"])
-                    && prompt.Markdown.Contains("frame 3/5 (image A): timestamp_s=1 measured_at=64x48 pixels=3072", StringComparison.Ordinal),
+                Check(times.SequenceEqual(["0.2", "0.4", "0.6", "1", "1.3", "1.7"])
+                    && prompt.Markdown.Contains("frame 2/6 (image A): timestamp_s=0.4 measured_at=64x48 pixels=3072", StringComparison.Ordinal),
                     "Sampled times were " + string.Join(", ", times));
-                double[] first = Means(prompt.Markdown, 1), middle = Means(prompt.Markdown, 3);
+                double[] first = Means(prompt.Markdown, 1), middle = Means(prompt.Markdown, 4);
                 Check(Near(first, [64, 96, 128]) && Near(middle, [128, 96, 64]),
                     $"Frame means were {string.Join("/", first)} and {string.Join("/", middle)}.");
-                CheckContains(prompt.Markdown, "gathered video prompt", "media_type: VIDEO", "Video stream: ffv1", "\"warmth\": 21.1,",
+                CheckContains(prompt.Markdown, "gathered video prompt", "media_type: VIDEO", "Video stream: ffv1", "\"warmth\": 8.4,",
                     "Correction keyframes (2, at source times):",
                     "seaclear_reading: red_channel=absent cast=blue", "seaclear_reading: red_channel=absent cast=none");
                 Check(!prompt.Markdown.Contains("outlook=", StringComparison.Ordinal),
                     "The video prompt included SeaClear's guessed outlook.");
-                Check(prompt.ClipboardHtml.Contains("Image A: original frame at 00:00:01.000, 64 x 48", StringComparison.Ordinal),
-                    "The HTML caption did not name the middle frame.");
+                Check(prompt.ClipboardHtml.Contains("Image A: original frame at 00:00:00.400, 64 x 48", StringComparison.Ordinal),
+                    "The HTML caption did not name the selected frame.");
                 var jpeg = Regex.Match(prompt.ClipboardHtml, "src=\"data:image/jpeg;base64,([A-Za-z0-9+/=]+)\"");
                 var imageA = ReadPixels(Decode(Convert.FromBase64String(jpeg.Groups[1].Value)));
                 int center = (24 * 64 + 32) * 4;
-                Check(Math.Abs(imageA[center + 2] - 128) <= 4 && Math.Abs(imageA[center] - 64) <= 4, "Image A was not the middle frame.");
+                Check(Math.Abs(imageA[center + 2] - 64) <= 4 && Math.Abs(imageA[center + 1] - 96) <= 4
+                    && Math.Abs(imageA[center] - 128) <= 4,
+                    "Image A was not the selected, unedited frame, or changed after seeking in the editor.");
                 Build();
                 dialog.Close();
                 await dialog.RequestTask;
                 Check(!editor.IsBusy && !editor.IsGatheringLlmPrompt && copies.Count == 1,
                     "Closing during video gathering did not stop it before copying.");
+                foreach (double seconds in new[] { 0, 0.6 })
+                {
+                    editor.VideoPosition = seconds;
+                    await WaitForPreview(editor);
+                    Click();
+                    var selectedDialog = window.PromptWindow!;
+                    selectedDialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await selectedDialog.RequestTask;
+                    var selectedPrompt = selectedDialog.Prompt ?? throw new InvalidOperationException(editor.Status);
+                    int frameCount = seconds == 0 ? 6 : 5;
+                    var sampled = Regex.Matches(selectedPrompt.Markdown, @"^frame \d/\d(?: \(image A\))?: timestamp_s=([\d.]+) ", RegexOptions.Multiline);
+                    Check(sampled.Count == frameCount && selectedPrompt.Markdown.Contains(
+                        $"(image A): timestamp_s={seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)} measured_at=", StringComparison.Ordinal),
+                        "The selected endpoint was skipped, or an already sampled frame was measured twice.");
+                    selectedDialog.Close();
+                }
             }
             finally
             {

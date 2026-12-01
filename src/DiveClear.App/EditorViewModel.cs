@@ -146,7 +146,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public bool IsGatheringLlmPrompt => llmPromptCancellation is not null;
     /// <summary>The LLM prompt button gathers a prompt or, while one is being gathered, cancels it.</summary>
     public bool CanToggleLlmPrompt => IsGatheringLlmPrompt || CanGatherLlmPrompt;
-    public string LlmPromptLabel => IsGatheringLlmPrompt ? "Cancel prompt" : "Restoration";
+    public string LlmPromptLabel => IsGatheringLlmPrompt ? "Cancel prompt" : "Restoration Advice";
     public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos); }
     public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
     internal bool IsRefreshingMediaItems { get; private set; }
@@ -1969,10 +1969,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     }
 
     /// <summary>
-    /// Gathers a color-correction prompt for the photo or the middle frame of the video's retained range without copying it.
+    /// Gathers a color-correction prompt for the photo or selected video frame without copying it.
     /// </summary>
     internal async Task<LlmPromptResult> GatherLlmPromptAsync(string additionalDetails = "", CancellationToken token = default,
-        string? expectedPath = null)
+        string? expectedPath = null, double? selectedVideoSeconds = null)
     {
         if (!CanGatherLlmPrompt || original is null || sourcePath is null || disposed)
             throw new InvalidOperationException("The current media is not ready. Reopen Restoration after it finishes loading.");
@@ -1989,6 +1989,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             // A video's frame buffers are reused by seeking and playback, so the service reads its own frames instead.
             Photo = video is null ? original with { Pixels = original.Pixels.ToArray() } : null,
             Video = video,
+            VideoSeconds = selectedVideoSeconds ?? framePosition,
             PreviouslyEdited = PreviouslyEditedBySeaClear,
             Feet = feet,
             Settings = settings,

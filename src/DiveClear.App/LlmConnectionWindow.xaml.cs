@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace DiveClear.App;
@@ -15,6 +16,9 @@ public partial class LlmConnectionWindow : Window
 {
     private readonly LlmConnectionStore store;
     private readonly LlmConnectionService service;
+    private readonly YouTubeUploadService youtubeService;
+    private YouTubeConnectionSettings youtubeSettings = new();
+    private CancellationTokenSource? signInCancellation;
     private LlmConnectionSettings settings = new();
     private LlmProvider provider;
     private bool initializing = true;
@@ -24,10 +28,11 @@ public partial class LlmConnectionWindow : Window
 
     public LlmConnectionWindow() : this(new LlmConnectionStore(), new LlmConnectionService()) { }
 
-    internal LlmConnectionWindow(LlmConnectionStore store, LlmConnectionService service)
+    internal LlmConnectionWindow(LlmConnectionStore store, LlmConnectionService service, YouTubeUploadService? youtubeService = null)
     {
         this.store = store;
         this.service = service;
+        this.youtubeService = youtubeService ?? new YouTubeUploadService();
         InitializeComponent();
         try
         {
@@ -46,10 +51,25 @@ public partial class LlmConnectionWindow : Window
         ShowDefault();
         TestMessage.Text = UseImageChoice.IsChecked == true ? LlmConnectionService.ImageTestPrompt : LlmConnectionService.TestPrompt;
         ConfigPathText.Text = $"Config: {store.FilePath}";
+        youtubeSettings = settings.YouTube;
+        ClientIdText.Text = youtubeSettings.ClientId;
+        ClientSecretBox.Password = youtubeSettings.ClientSecret;
+        DefaultPrivacyChoice.ItemsSource = Enum.GetValues<YouTubePrivacy>();
+        DefaultPrivacyChoice.SelectedItem = youtubeSettings.DefaultPrivacy;
+        DefaultDescriptionText.Text = youtubeSettings.DefaultDescription;
+        DefaultTagsText.Text = youtubeSettings.DefaultTags;
+        ExportDefaultOptions.Configure(settings.Export.Format, settings.Export.Resolution, fade: settings.Export.Fade);
+        DefaultQueueYouTubeChoice.IsChecked = settings.Export.QueueForYouTube;
+        DefaultUnitsChoice.SelectedIndex = settings.General.UseFeet ? 0 : 1;
+        AutoBlurScanChoice.IsChecked = settings.General.ScanBlurryPhotos;
+        DefaultBlurSensitivity.Value = settings.General.BlurSensitivity;
+        ShowBlurSensitivity();
+        UpdateYouTubeState();
         initializing = false;
     }
 
     internal Task TestTask { get; private set; } = Task.CompletedTask;
+    internal Task SignInTask { get; private set; } = Task.CompletedTask;
 
     private void ShowProfile()
     {
@@ -133,21 +153,23 @@ public partial class LlmConnectionWindow : Window
             return;
         try
         {
-            var latestYouTube = settings.YouTube;
+            var latest = settings;
             try
             {
                 if (File.Exists(store.FilePath))
-                    latestYouTube = store.Load().YouTube;
+                    latest = store.Load();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
                 or CryptographicException or InvalidDataException or ArgumentException or FormatException)
             {
-                // Keep in-memory YouTube settings if the existing file is unreadable.
+                // Keep in-memory settings if the existing file is unreadable.
             }
             var saved = settings.WithProfile(provider, ReadProfile()) with
             {
                 SelectedProvider = makeDefault ? provider : settings.SelectedProvider,
-                YouTube = latestYouTube
+                YouTube = latest.YouTube,
+                Export = latest.Export,
+                General = latest.General
             };
             store.Save(saved);
             settings = saved;
@@ -160,18 +182,180 @@ public partial class LlmConnectionWindow : Window
         }
     }
 
-    private void YouTubeAccount_Click(object sender, RoutedEventArgs e)
+    private void SaveExportDefaults_Click(object sender, RoutedEventArgs e)
     {
-        var window = new YouTubeUploadWindow(null, null, store, new YouTubeUploadService(), accountOnly: true) { Owner = this };
-        window.ShowDialog();
+        if (!ExportDefaultOptions.ValidateFades())
+            return;
         try
         {
-            if (File.Exists(store.FilePath))
-                settings = settings with { YouTube = store.Load().YouTube };
+            var fade = ExportDefaultOptions.SelectedFade;
+            store.SaveExportDefaults(new(ExportDefaultOptions.SelectedFormat, ExportDefaultOptions.SelectedResolution,
+                fade.FadeIn, fade.FadeInSeconds, fade.FadeOut, fade.FadeOutSeconds, DefaultQueueYouTubeChoice.IsChecked == true));
+            ExportDefaultsStatus.Foreground = Brushes.Turquoise;
+            ExportDefaultsStatus.Text = "Saved export defaults.";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
-            or CryptographicException or InvalidDataException or ArgumentException or FormatException)
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+            or CryptographicException or JsonException or InvalidDataException or FormatException)
         {
+            ExportDefaultsStatus.Foreground = Brushes.LightCoral;
+            ExportDefaultsStatus.Text = $"Could not save export defaults: {ex.Message}";
+        }
+    }
+
+    private void DefaultBlurSensitivity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!initializing)
+            ShowBlurSensitivity();
+    }
+
+    private void ShowBlurSensitivity()
+    {
+        double threshold = DefaultBlurSensitivity.Value;
+        string level = threshold <= 3 ? "Relaxed" : threshold >= 5.5 ? "Strict" : "Normal";
+        DefaultBlurSensitivityText.Text = $"{level} ({threshold:0.0#})";
+    }
+
+    private void SaveGeneralSettings_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            store.SaveGeneral(new(DefaultUnitsChoice.SelectedIndex == 0,
+                AutoBlurScanChoice.IsChecked == true, DefaultBlurSensitivity.Value));
+            GeneralSettingsStatus.Foreground = Brushes.Turquoise;
+            GeneralSettingsStatus.Text = "Saved general preferences.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+            or CryptographicException or JsonException or InvalidDataException or FormatException)
+        {
+            GeneralSettingsStatus.Foreground = Brushes.LightCoral;
+            GeneralSettingsStatus.Text = $"Could not save general preferences: {ex.Message}";
+        }
+    }
+
+    private YouTubeConnectionSettings ReadYouTubeSettings()
+    {
+        string clientId = ClientIdText.Text.Trim();
+        string clientSecret = ClientSecretBox.Password.Trim();
+        bool clientChanged = clientId != youtubeSettings.ClientId || clientSecret != youtubeSettings.ClientSecret;
+        return youtubeSettings with
+        {
+            ClientId = clientId,
+            ClientSecret = clientSecret,
+            RefreshToken = clientChanged ? "" : youtubeSettings.RefreshToken,
+            ChannelTitle = clientChanged ? "" : youtubeSettings.ChannelTitle,
+            AccountEmail = clientChanged ? "" : youtubeSettings.AccountEmail,
+            DefaultPrivacy = DefaultPrivacyChoice.SelectedItem is YouTubePrivacy privacy ? privacy : YouTubePrivacy.Unlisted,
+            DefaultDescription = DefaultDescriptionText.Text.Trim(),
+            DefaultTags = DefaultTagsText.Text.Trim()
+        };
+    }
+
+    private void UpdateYouTubeState()
+    {
+        bool signingIn = signInCancellation is not null;
+        CredentialFields.IsEnabled = TripDefaultFields.IsEnabled = SaveYouTubeButton.IsEnabled = SignInButton.IsEnabled = !signingIn;
+        CancelSignInButton.IsEnabled = signingIn;
+        SignOutButton.IsEnabled = !signingIn && !string.IsNullOrWhiteSpace(youtubeSettings.RefreshToken);
+        AccountStatusText.Text = youtubeSettings.IsSignedIn
+            ? $"Channel: {youtubeSettings.AccountLabel}"
+            : youtubeSettings.HasOAuthClient
+                ? "OAuth Client saved. Sign in with Google to authorize uploads."
+                : "Not configured. Enter your Google OAuth Client ID and Secret.";
+    }
+
+    private void ShowYouTubeMessage(string message, bool error = false)
+    {
+        AccountMessageText.Text = message;
+        AccountMessageText.Foreground = error ? Brushes.LightCoral : Brushes.Turquoise;
+    }
+
+    private void SaveYouTube_Click(object sender, RoutedEventArgs e)
+    {
+        if (signInCancellation is not null)
+            return;
+        try
+        {
+            var edited = ReadYouTubeSettings();
+            store.SaveYouTube(edited);
+            youtubeSettings = edited;
+            UpdateYouTubeState();
+            ShowYouTubeMessage("Saved YouTube credentials and trip defaults.");
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+            or CryptographicException or JsonException or InvalidDataException or FormatException)
+        {
+            ShowYouTubeMessage($"Could not save YouTube settings: {ex.Message}", error: true);
+        }
+    }
+
+    private async void SignIn_Click(object sender, RoutedEventArgs e)
+    {
+        if (signInCancellation is not null)
+            return;
+        SignInTask = SignInYouTubeAsync();
+        await SignInTask;
+    }
+
+    private async Task SignInYouTubeAsync()
+    {
+        YouTubeConnectionSettings edited;
+        try
+        {
+            edited = ReadYouTubeSettings();
+            edited.Validate(requireClient: true);
+        }
+        catch (ArgumentException ex)
+        {
+            ShowYouTubeMessage(ex.Message, error: true);
+            return;
+        }
+        using var cancellation = new CancellationTokenSource();
+        signInCancellation = cancellation;
+        UpdateYouTubeState();
+        ShowYouTubeMessage("Browser opened. Choose your Google account and grant YouTube upload permission...");
+        try
+        {
+            var signedIn = await youtubeService.SignInAsync(edited, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            store.SaveYouTube(signedIn);
+            youtubeSettings = signedIn;
+            ShowYouTubeMessage($"Connected to YouTube as {signedIn.AccountLabel}.");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            ShowYouTubeMessage("Google sign-in canceled.");
+        }
+        catch (Exception ex) when (ex is ArgumentException or HttpRequestException or InvalidOperationException
+            or InvalidDataException or JsonException or TimeoutException or IOException or UnauthorizedAccessException
+            or CryptographicException or System.ComponentModel.Win32Exception or FormatException)
+        {
+            ShowYouTubeMessage($"YouTube sign-in failed: {ex.Message}", error: true);
+        }
+        finally
+        {
+            signInCancellation = null;
+            UpdateYouTubeState();
+        }
+    }
+
+    private void CancelSignIn_Click(object sender, RoutedEventArgs e) => signInCancellation?.Cancel();
+
+    private void SignOut_Click(object sender, RoutedEventArgs e)
+    {
+        if (signInCancellation is not null)
+            return;
+        try
+        {
+            var cleared = ReadYouTubeSettings() with { RefreshToken = "", ChannelTitle = "", AccountEmail = "" };
+            store.SaveYouTube(cleared);
+            youtubeSettings = cleared;
+            UpdateYouTubeState();
+            ShowYouTubeMessage("Signed out of YouTube. Stored refresh token removed.");
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+            or CryptographicException or JsonException or InvalidDataException or FormatException)
+        {
+            ShowYouTubeMessage($"Could not sign out: {ex.Message}", error: true);
         }
     }
 
@@ -296,6 +480,7 @@ public partial class LlmConnectionWindow : Window
     {
         HideTestImagePopup();
         testing?.Cancel();
+        signInCancellation?.Cancel();
     }
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {

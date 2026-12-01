@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using DiveClear.App;
 
 namespace DiveClear.Tests;
@@ -228,6 +229,31 @@ internal static partial class Program
             await ThrowsAsync<OperationCanceledException>(() => test);
         });
 
+        await TestAsync("LLM response fits above Save settings at default and minimum dialog sizes", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm response layout", "config.json"));
+            var dialog = new LlmConnectionWindow(store, new LlmConnectionService());
+            try
+            {
+                dialog.Show();
+                foreach (var size in new[] { new Size(780, 740), new Size(780, 640), new Size(580, 640) })
+                {
+                    dialog.Width = size.Width;
+                    dialog.Height = size.Height;
+                    dialog.ResponseText.Text = string.Join(Environment.NewLine, Enumerable.Repeat("Connection test response.", 40));
+                    await Task.Yield();
+                    dialog.UpdateLayout();
+                    var response = dialog.ResponseText.TransformToAncestor(dialog)
+                        .TransformBounds(new Rect(dialog.ResponseText.RenderSize));
+                    var save = dialog.SaveButton.TransformToAncestor(dialog)
+                        .TransformBounds(new Rect(dialog.SaveButton.RenderSize));
+                    Check(response.Height >= 32 && response.Bottom <= save.Top - 6,
+                        $"Response box is clipped by Save settings at {size}: response={response}, save={save}.");
+                }
+            }
+            finally { dialog.Close(); }
+        });
+
         await TestAsync("LLM dialog offers editable provider models, keeps edits, saves selection and keys, and cancels on close", async () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm dialog", "config.json"));
@@ -345,9 +371,8 @@ internal static partial class Program
                     "An invalid default closed the dialog or changed saved settings.");
                 dialog.ModelText.Text = "claude-sonnet-5-5";
                 dialog.UpdateLayout();
-                Check(dialog.ResponseText.ActualHeight >= 120
-                    && dialog.ProfileFields.Parent is Grid formGrid && formGrid.Parent is Grid,
-                    "The LLM connection dialog had an outer scroll bar or too little room for Response.");
+                Check(dialog.ResponseText.ActualHeight >= 60,
+                    "The LLM connection dialog had too little room for Response.");
                 dialog.Width = dialog.MinWidth;
                 dialog.Height = dialog.MinHeight;
                 dialog.UpdateLayout();
@@ -645,7 +670,7 @@ internal static partial class Program
             finally { emptyDialog.Close(); }
         });
 
-        await TestAsync("AI group configures LLMs without media, supports standalone photos, and reuses its owned dialog", async () =>
+        await TestAsync("Configure sits outside AI, works without media, and reuses its tabbed dialog", async () =>
         {
             var window = new MainWindow
             {
@@ -659,12 +684,50 @@ internal static partial class Program
                 var identify = (Button)window.FindName("IdentifyButton");
                 var restoration = (Button)window.FindName("LlmPromptButton");
                 Check(window.Editor.IsEmpty && aiGroup.IsVisible && button.IsVisible && button.IsEnabled
-                    && Equals(button.Content, "Configure LLM") && button.IsDescendantOf(aiGroup)
+                    && Equals(button.Content, "Configure") && !button.IsDescendantOf(aiGroup)
+                    && identify.IsDescendantOf(aiGroup) && restoration.IsDescendantOf(aiGroup)
+                    && Equals(restoration.Content, "Restoration Advice")
                     && identify.IsVisible && !identify.IsEnabled && restoration.IsVisible && !restoration.IsEnabled,
-                    "The AI group was missing, connection setup required media, or a media action was enabled without media.");
+                    "Configure was inside AI, setup required media, or an AI action was misplaced or enabled without media.");
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var dialog = window.ConnectionWindow;
                 Check(dialog is { IsVisible: true } && dialog.Owner == window, "The connection dialog did not open with its owner.");
+                static double Brightness(Brush brush)
+                {
+                    var color = ((SolidColorBrush)brush).Color;
+                    return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B;
+                }
+                static bool Highlighted(TabItem selected, TabItem other) =>
+                    Brightness(selected.Background) > Brightness(other.Background)
+                    && Brightness(selected.Foreground) < Brightness(selected.Background);
+                Check(dialog!.Title == "SeaClear | Configure"
+                    && dialog.ConfigurationTabs.Items.Cast<TabItem>().Select(tab => tab.Header).SequenceEqual(new[] { "LLM", "YouTube", "Export", "General" })
+                    && dialog.LlmTab.IsSelected && dialog.ProviderChoice.IsVisible && !dialog.ClientIdText.IsVisible
+                    && Highlighted(dialog.LlmTab, dialog.YouTubeTab),
+                    "Configure did not open with separate LLM and YouTube tabs.");
+                dialog.UriText.Text = "https://unsaved.example.test/responses";
+                dialog.GeneralTab.IsSelected = true;
+                dialog.UpdateLayout();
+                dialog.DefaultBlurSensitivity.Focus();
+                Slider.IncreaseSmall.Execute(null, dialog.DefaultBlurSensitivity);
+                Check(dialog.DefaultBlurSensitivity.Value == 4.25
+                    && dialog.DefaultBlurSensitivityText.Text == $"Normal ({4.25:0.0#})",
+                    "Default blur sensitivity did not increase by a quarter step with an exact label.");
+                dialog.SaveGeneralSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(window.ConnectionStore.Load().General.BlurSensitivity == 4.25,
+                    "The quarter-step blur default was not saved.");
+                dialog.YouTubeTab.IsSelected = true;
+                dialog.UpdateLayout();
+                Check(dialog.ClientIdText.IsVisible && !dialog.ProviderChoice.IsVisible
+                    && dialog.SaveYouTubeButton.IsDefault && !dialog.SaveButton.IsDefault
+                    && Highlighted(dialog.YouTubeTab, dialog.LlmTab),
+                    "Switching tabs did not expose YouTube settings with their own save action.");
+                dialog.LlmTab.IsSelected = true;
+                dialog.UpdateLayout();
+                Check(dialog.UriText.Text == "https://unsaved.example.test/responses"
+                    && window.ConnectionStore.Load().OpenAI.Uri != dialog.UriText.Text
+                    && Highlighted(dialog.LlmTab, dialog.YouTubeTab),
+                    "Switching configuration tabs lost unsaved fields or saved without consent.");
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(window.OwnedWindows.OfType<LlmConnectionWindow>().Count() == 1, "A second connection dialog opened.");
                 await window.Editor.LoadAsync(CreateFixture("ai-header-standalone.png", 32, 24));

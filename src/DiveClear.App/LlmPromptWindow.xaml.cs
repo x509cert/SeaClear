@@ -50,7 +50,7 @@ public partial class LlmPromptWindow : Window
         UpdateTitle();
         PromptHeadline.Text = "Add any restoration details, then build the prompt or request advice.";
         CompositePreview.Source = preview;
-        CompositePreview.ToolTip = "Current original preview; preparing its RGB parade. Video prompts use the middle of the retained range.";
+        CompositePreview.ToolTip = "Selected original photo or video frame; preparing its RGB parade.";
         PromptText.Text = "";
         ClearResponse();
         buildPrompt = builder;
@@ -68,7 +68,7 @@ public partial class LlmPromptWindow : Window
             if (generation != previewGeneration || Prompt is not null)
                 return;
             CompositePreview.Source = preview;
-            CompositePreview.ToolTip = "Current original preview and its RGB parade. Video prompts use the middle of the retained range.";
+            CompositePreview.ToolTip = "Selected original photo or video frame and its RGB parade.";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
         {
@@ -143,7 +143,7 @@ public partial class LlmPromptWindow : Window
         PromptText.Height = use ? 130 : double.NaN;
         PromptAdvice.Text = connectionWarning + (use
             ? $"API charges may apply. Sends the full prompt, original image, and RGB parade to {connection!.SelectedProvider}, model {connection.Profile(connection.SelectedProvider).Model}, "
-                + $"at {connection.Profile(connection.SelectedProvider).Uri}. Click Get Restoration Advice to send; advice is not applied automatically. Change the provider or model in Configure LLM."
+                + $"at {connection.Profile(connection.SelectedProvider).Uri}. Click Get Restoration Advice to send; advice is not applied automatically. Change the provider or model in Configure > LLM."
             : "Paste into Claude, ChatGPT, Copilot, or another image-capable AI chat. No API request is made. "
                 + "If the images do not appear, use Copy Prompt (Text only) and Copy Prompt (Image) separately.");
     }

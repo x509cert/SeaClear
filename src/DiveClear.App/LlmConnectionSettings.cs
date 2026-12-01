@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace DiveClear.App;
 
@@ -106,6 +107,8 @@ internal sealed record LlmConnectionSettings
     public LlmConnectionProfile XAI { get; init; } = LlmConnectionProfile.Default(LlmProvider.xAI);
     public LlmConnectionProfile Gemini { get; init; } = LlmConnectionProfile.Default(LlmProvider.Gemini);
     public YouTubeConnectionSettings YouTube { get; init; } = new();
+    public ExportDefaultSettings Export { get; init; } = new();
+    public GeneralSettings General { get; init; } = new();
 
     internal LlmConnectionProfile Profile(LlmProvider provider) => provider switch
     {
@@ -158,14 +161,19 @@ internal sealed class LlmConnectionStore(string? path = null)
         string ChannelTitle = "", string DefaultPrivacy = "Unlisted",
         string DefaultDescription = "", string DefaultTags = "", string AccountEmail = "");
     private sealed record StoredSettings(string SelectedProvider, StoredProfile OpenAI, StoredProfile Claude,
-        StoredProfile? XAI = null, StoredProfile? Gemini = null, StoredYouTube? YouTube = null);
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+        StoredProfile? XAI = null, StoredProfile? Gemini = null, StoredYouTube? YouTube = null,
+        ExportDefaultSettings? Export = null, GeneralSettings? General = null);
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
 
     internal LlmConnectionSettings Load()
     {
         if (!File.Exists(FilePath))
             return new();
-        var stored = JsonSerializer.Deserialize<StoredSettings>(File.ReadAllBytes(FilePath))
+        var stored = JsonSerializer.Deserialize<StoredSettings>(File.ReadAllBytes(FilePath), JsonOptions)
             ?? throw new InvalidDataException("The config file is empty.");
         if (!Enum.TryParse<LlmProvider>(stored.SelectedProvider, out var selected) || !Enum.IsDefined(selected)
             || stored.OpenAI is null || stored.Claude is null
@@ -196,6 +204,10 @@ internal sealed class LlmConnectionStore(string? path = null)
             result.Validate(requireClient: false, requireSignIn: false);
             return result;
         }
+        var export = stored.Export ?? new();
+        var general = stored.General ?? new();
+        export.Validate();
+        general.Validate();
         return new()
         {
             SelectedProvider = selected,
@@ -203,7 +215,9 @@ internal sealed class LlmConnectionStore(string? path = null)
             Claude = Read(stored.Claude),
             XAI = stored.XAI is null ? LlmConnectionProfile.Default(LlmProvider.xAI) : Read(stored.XAI),
             Gemini = stored.Gemini is null ? LlmConnectionProfile.Default(LlmProvider.Gemini) : Read(stored.Gemini),
-            YouTube = ReadYouTube(stored.YouTube)
+            YouTube = ReadYouTube(stored.YouTube),
+            Export = export,
+            General = general
         };
     }
 
@@ -216,6 +230,8 @@ internal sealed class LlmConnectionStore(string? path = null)
         settings.XAI.Validate(requireKey: false);
         settings.Gemini.Validate(requireKey: false);
         settings.YouTube.Validate(requireClient: false, requireSignIn: false);
+        settings.Export.Validate();
+        settings.General.Validate();
         StoredProfile Write(LlmConnectionProfile profile) => new(profile.Uri.Trim(), profile.Model.Trim(), Protect(profile.AccessKey.Trim()), profile.ConnectionVerified);
         var yt = settings.YouTube;
         var storedYouTube = new StoredYouTube(
@@ -228,7 +244,7 @@ internal sealed class LlmConnectionStore(string? path = null)
             yt.DefaultTags.Trim(),
             yt.AccountEmail.Trim());
         var stored = new StoredSettings(settings.SelectedProvider.ToString(), Write(settings.OpenAI), Write(settings.Claude),
-            Write(settings.XAI), Write(settings.Gemini), storedYouTube);
+            Write(settings.XAI), Write(settings.Gemini), storedYouTube, settings.Export, settings.General);
         string directory = Path.GetDirectoryName(Path.GetFullPath(FilePath))!;
         Directory.CreateDirectory(directory);
         string temporary = Path.Combine(directory, $"config-{Guid.NewGuid():N}.tmp");
@@ -250,6 +266,18 @@ internal sealed class LlmConnectionStore(string? path = null)
         youtube.Validate(requireClient: false, requireSignIn: false);
         var current = File.Exists(FilePath) ? Load() : new LlmConnectionSettings();
         Save(current with { YouTube = youtube });
+    }
+
+    internal void SaveExportDefaults(ExportDefaultSettings export)
+    {
+        export.Validate();
+        Save(Load() with { Export = export });
+    }
+
+    internal void SaveGeneral(GeneralSettings general)
+    {
+        general.Validate();
+        Save(Load() with { General = general });
     }
 
     private static string Protect(string key)

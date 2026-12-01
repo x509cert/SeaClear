@@ -398,7 +398,7 @@ internal static class LlmPromptBuilder
         {
             double seconds = a.Seconds ?? 0;
             imageA = $"**Image A** is the original, uncorrected frame at {Clock(seconds)} ({Number(seconds, 3)} s from the start of the source), "
-                + $"the middle of the retained range {Clock(video.TrimStartSeconds)} to {Clock(video.LastFrameSeconds)}: 8-bit sRGB, {size}.";
+                + $"selected in the editor when Restoration opened (retained range {Clock(video.TrimStartSeconds)} to {Clock(video.LastFrameSeconds)}): 8-bit sRGB, {size}.";
         }
         else
             imageA = $"**Image A** is the original, uncorrected photo: 8-bit sRGB, {size}.";

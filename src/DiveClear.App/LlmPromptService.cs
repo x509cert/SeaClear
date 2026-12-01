@@ -33,6 +33,8 @@ internal sealed class LlmPromptRequest
     /// <summary>The preview frame of a photo, which becomes image A; null for a video.</summary>
     public PhotoFrame? Photo { get; init; }
     public VideoInfo? Video { get; init; }
+    /// <summary>The source time of the video frame selected when Restoration opened.</summary>
+    public double VideoSeconds { get; init; }
     public bool PreviouslyEdited { get; init; }
     public bool Feet { get; init; }
     /// <summary>The current correction. When a video has keyframes, they decide the correction at image A instead.</summary>
@@ -45,7 +47,7 @@ internal static class LlmPromptService
 {
     /// <summary>Statistics are measured with at most this long edge, so noise estimates see close to source detail.</summary>
     internal const int StatisticsEdge = 4096;
-    /// <summary>Video statistics come from frames at these fractions of the retained range; image A is the middle one.</summary>
+    /// <summary>Video statistics sample these fractions of the retained range as well as the selected frame.</summary>
     internal static readonly IReadOnlyList<double> VideoSampleFractions = [0.1, 0.3, 0.5, 0.7, 0.9];
     internal const int MinimumParadeWidth = 960;
     /// <summary>Image B's header strip above the plot: room for its title and, in the combined picture, the Image B tag.</summary>
@@ -138,7 +140,11 @@ internal static class LlmPromptService
         double first = source.TrimStartSeconds, last = source.LastFrameSeconds;
         double Snap(double seconds) => Math.Clamp(
             Math.Round(seconds * source.FrameRate, MidpointRounding.AwayFromZero) / source.FrameRate, first, last);
-        double imageSeconds = Snap(first + (last - first) / 2);
+        if (!double.IsFinite(request.VideoSeconds))
+            throw new ArgumentOutOfRangeException(nameof(request), "The selected video time must be finite.");
+        double imageSeconds = Math.Clamp(
+            Math.Round(request.VideoSeconds * source.FrameRate, MidpointRounding.AwayFromZero) / source.FrameRate,
+            0, Math.Max(0, source.DurationSeconds - 1 / source.FrameRate));
         double[] times = VideoSampleFractions.Select(fraction => Snap(first + (last - first) * fraction))
             .Append(imageSeconds).Distinct().Order().ToArray();
         int imageFrame = Array.IndexOf(times, imageSeconds);

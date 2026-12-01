@@ -162,6 +162,61 @@
                 </StackPanel>
                 <StackPanel x:Name="HeaderActions" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
                             VerticalAlignment="Center" SizeChanged="Header_SizeChanged">
+                    <Button x:Name="StarredButton" Click="Starred_Click" Margin="0,0,6,0" Padding="8,7"
+                        ToolTip="View starred photos and videos in this folder and its subfolders (Ctrl+Shift+F). Press S to star the open item."
+                        AutomationProperties.Name="View starred" AutomationProperties.AutomationId="ViewStarred">
+                        <TextBlock><Run Text="&#x2605;" Foreground="#F2B544"/> View Starred</TextBlock>
+                    </Button>
+                    <Button x:Name="FileActivityButton" Click="FileActivity_Click" MinWidth="86" Margin="0,0,6,0"
+                        ToolTip="Files saved, moved, or recycled this session: view, reload, or recycle them (Ctrl+Shift+A)"
+                        AutomationProperties.Name="File activity" AutomationProperties.AutomationId="FileActivity">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Activity" VerticalAlignment="Center"/>
+                            <Border x:Name="FileActivityBadge" Background="#4DDCC3" CornerRadius="8" MinWidth="16" Height="16"
+                                    Padding="4,0" Margin="7,0,0,0" VerticalAlignment="Center">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ActivityLog.IsEmpty}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding ActivityLog.Count}" Foreground="#0C171F" FontSize="10" FontWeight="Bold"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </StackPanel>
+                    </Button>
+                    <Border x:Name="AiGroup" Style="{StaticResource HeaderGroup}" AutomationProperties.AutomationId="AiGroup">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="AI" Style="{StaticResource HeaderGroupLabel}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Button x:Name="IdentifyButton" Content="Identify Marine Life" Click="Identify_Click"
+                                        Padding="6,5" FontSize="11" IsEnabled="{Binding CanIdentify}"
+                                        ToolTip="Identify marine life and its position in this photo or video still using your configured LLM, or build a prompt to copy (Ctrl+Shift+I)"
+                                        AutomationProperties.Name="Identify Marine Life" AutomationProperties.AutomationId="Identify"/>
+                                <Button x:Name="LlmPromptButton" Grid.Column="1" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
+                                        IsEnabled="{Binding CanToggleLlmPrompt}" Padding="6,5" FontSize="11" Margin="4,0,0,0"
+                                        ToolTip="Build a restoration prompt for AI: the selected original photo or video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
+                                        AutomationProperties.Name="Restoration Advice" AutomationProperties.AutomationId="LlmPrompt"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}" Padding="10,10" Margin="0,0,6,0"
+                        ToolTip="Open a folder of photos and videos (Ctrl+Shift+O)"
+                        AutomationProperties.Name="Open folder" AutomationProperties.AutomationId="OpenFolder"/>
+                    <Button x:Name="LlmConnectionButton" Content="Configure" Click="LlmConnection_Click" Padding="8,7" FontSize="11" Margin="0,0,6,0"
+                            ToolTip="Configure LLM providers and YouTube credentials, sign-in, and defaults (Ctrl+Shift+K)"
+                            AutomationProperties.Name="Configure" AutomationProperties.AutomationId="LlmConnection"/>
                     <Border x:Name="FilesGroup" Style="{StaticResource HeaderGroup}"
                             Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}"
                             AutomationProperties.AutomationId="FilesGroup">
@@ -189,62 +244,6 @@
                                     AutomationProperties.Name="Hide adjustments" AutomationProperties.AutomationId="ToggleAdjustments"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="AiGroup" Style="{StaticResource HeaderGroup}" AutomationProperties.AutomationId="AiGroup">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="AI" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
-                                <Button x:Name="LlmConnectionButton" Content="Configure LLM" Click="LlmConnection_Click" Padding="6,5" FontSize="11"
-                                        ToolTip="Configure and test OpenAI, Claude, xAI, or Gemini (Ctrl+Shift+K)"
-                                        AutomationProperties.Name="Configure LLM" AutomationProperties.AutomationId="LlmConnection"/>
-                                <Button x:Name="IdentifyButton" Grid.Column="1" Content="Identify Marine Life" Click="Identify_Click"
-                                        Padding="6,5" FontSize="11" Margin="4,0,0,0" IsEnabled="{Binding CanIdentify}"
-                                        ToolTip="Identify marine life and its position in this photo or video still using your configured LLM, or build a prompt to copy (Ctrl+Shift+I)"
-                                        AutomationProperties.Name="Identify Marine Life" AutomationProperties.AutomationId="Identify"/>
-                                <Button x:Name="LlmPromptButton" Grid.Column="2" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
-                                        IsEnabled="{Binding CanToggleLlmPrompt}" Padding="6,5" FontSize="11" Margin="4,0,0,0"
-                                        ToolTip="Build a restoration prompt for AI: the photo or middle video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
-                                        AutomationProperties.Name="Restoration" AutomationProperties.AutomationId="LlmPrompt"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                    <Button x:Name="StarredButton" Click="Starred_Click" Margin="0,0,6,0" Padding="8,7"
-                        ToolTip="View starred photos and videos in this folder and its subfolders (Ctrl+Shift+F). Press S to star the open item."
-                        AutomationProperties.Name="View starred" AutomationProperties.AutomationId="ViewStarred">
-                        <TextBlock><Run Text="&#x2605;" Foreground="#F2B544"/> View Starred</TextBlock>
-                    </Button>
-                    <Button x:Name="FileActivityButton" Click="FileActivity_Click" MinWidth="86" Margin="0,0,6,0"
-                        ToolTip="Files saved, moved, or recycled this session: view, reload, or recycle them (Ctrl+Shift+A)"
-                        AutomationProperties.Name="File activity" AutomationProperties.AutomationId="FileActivity">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="Activity" VerticalAlignment="Center"/>
-                            <Border x:Name="FileActivityBadge" Background="#4DDCC3" CornerRadius="8" MinWidth="16" Height="16"
-                                    Padding="4,0" Margin="7,0,0,0" VerticalAlignment="Center">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ActivityLog.IsEmpty}" Value="True">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <TextBlock Text="{Binding ActivityLog.Count}" Foreground="#0C171F" FontSize="10" FontWeight="Bold"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Border>
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}" Padding="10,10"
-                        ToolTip="Open a folder of photos and videos (Ctrl+Shift+O)"
-                        AutomationProperties.Name="Open folder" AutomationProperties.AutomationId="OpenFolder"/>
                     <Button x:Name="AboutButton" Click="About_Click" Padding="10" Margin="8,0,0,0"
                             ToolTip="About SeaClear" AutomationProperties.Name="About SeaClear"
                             AutomationProperties.AutomationId="About">

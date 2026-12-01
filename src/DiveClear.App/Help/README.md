@@ -4,6 +4,7 @@ The **How SeaClear works** guide (the link on the start screen, or **F1**) shows
 
 | File | Where it appears | What to capture | Size |
 | --- | --- | --- | --- |
+| `workflow.png` | Workflow at a glance, above the annotated overview | End-to-end workflow diagram covering folder opening, culling, editing, review actions, and optional YouTube uploads. Hidden when the image is unavailable. | Keep the original resolution |
 | `00-overview-annotated.png` | Banner at the top | Annotated overview with arrows identifying comparison, RGB balance, timeline, review actions, and the queue. Keep `00-overview.png` as the unannotated source. | Keep the original resolution |
 | `01-auto-correction.png` | Step 1, Check the automatic correction | A typical blue-green photo in Split view: the original on the left, the Auto RGB result on the right. | 1600 × 900 px or larger (16:9) |
 | `02-rgb-balance.png` | Step 2, Balance the RGB channels gently | A close crop of the corrected RGB parade, original outline, and RGB gain sliders. | Portrait crop; keep the original resolution |

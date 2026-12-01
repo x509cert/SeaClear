@@ -131,6 +131,11 @@ internal static partial class Program
 
                 // Live sensitivity slider re-filters without rescanning, and Clear all / Select all toggle all visible cards.
                 double originalThreshold = dialog.SensitivitySlider.Value;
+                System.Windows.Controls.Slider.IncreaseSmall.Execute(null, dialog.SensitivitySlider);
+                Check(dialog.SensitivitySlider.Value == originalThreshold + 0.25
+                    && dialog.SensitivityValueText.Text == $"Normal ({originalThreshold + 0.25:0.0#})",
+                    "Blur review sensitivity did not increase by a quarter step with an exact label.");
+                dialog.SensitivitySlider.Value = originalThreshold;
                 dialog.ClearAllButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(dialog.Candidates.All(item => !item.IsMarkedForDeletion) && !dialog.DeleteMarkedButton.IsEnabled,
                     "Clear all did not uncheck all blurry photos or disable Delete marked.");

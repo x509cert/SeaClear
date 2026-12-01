@@ -111,6 +111,8 @@ public partial class MainWindow : Window
         MediaToolbar.SizeChanged += (_, _) => ReserveMissingRedSpace();
         NameScope.SetNameScope(AdjustmentsPanel, NameScope.GetNameScope(this));
         DataContext = Editor;
+        ConnectPreferencesStore(loadSaved: App.IsInteractive);
+        Editor.PropertyChanged += Editor_PreferencesChanged;
         // Keep selection bindings intact while the ribbon moves between windows.
         MediaRibbonPanel.DataContext = Editor;
         PixelInspector = new PixelInspector(this, Editor);
@@ -143,6 +145,9 @@ public partial class MainWindow : Window
             blurScanCancellation?.Dispose();
             blurScanCancellation = null;
             Editor.PropertyChanged -= Editor_TimelineChanged;
+            Editor.PropertyChanged -= Editor_PreferencesChanged;
+            if (preferencesStore is not null)
+                preferencesStore.SettingsSaved -= Preferences_Saved;
             ((INotifyCollectionChanged)Editor.CorrectionKeyframes).CollectionChanged -= Editor_CorrectionKeyframesChanged;
             Editor.AutoRgbApplied -= Editor_AutoRgbApplied;
             Editor.FolderOpened -= Editor_FolderOpened;
@@ -376,11 +381,9 @@ public partial class MainWindow : Window
         bool compact = HeaderGrid.ActualWidth < 1200;
         FilesGroupLabel.Visibility = AdjustmentsGroupLabel.Visibility =
             compact ? Visibility.Collapsed : Visibility.Visible;
-        Grid.SetRow(IdentifyButton, compact ? 1 : 0);
-        Grid.SetColumn(IdentifyButton, compact ? 0 : 1);
-        Grid.SetColumnSpan(IdentifyButton, compact ? 3 : 1);
-        IdentifyButton.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(4, 0, 0, 0);
-        Grid.SetColumn(LlmPromptButton, compact ? 1 : 2);
+        Grid.SetRow(LlmPromptButton, compact ? 1 : 0);
+        Grid.SetColumn(LlmPromptButton, compact ? 0 : 1);
+        LlmPromptButton.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(4, 0, 0, 0);
         BrandText.Visibility = Visibility.Visible;
         BrandText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double room = HeaderGrid.ActualWidth - HeaderActions.ActualWidth - 52 - 16;
@@ -652,7 +655,7 @@ public partial class MainWindow : Window
             RecentFoldersList.ItemsSource = updated;
             RecentFoldersPanel.Visibility = updated.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        if (App.IsInteractive)
+        if (App.IsInteractive && generalPreferences.ScanBlurryPhotos)
             BlurScanTask = CheckForBlurryPhotosAsync();
     }
 
@@ -693,9 +696,10 @@ public partial class MainWindow : Window
     }
 
     internal async Task<BlurryPhotosWindow?> CheckForBlurryPhotosAsync(
-        double blurThreshold = DiveClear.Core.PhotoBlurDetector.DefaultBlurThreshold,
+        double? blurThreshold = null,
         bool openEvenIfNoneBelowDefault = false)
     {
+        double threshold = blurThreshold ?? generalPreferences.BlurSensitivity;
         blurScanCancellation?.Cancel();
         blurScanCancellation?.Dispose();
         var cancellation = new CancellationTokenSource();
@@ -707,7 +711,7 @@ public partial class MainWindow : Window
         try
         {
             scanned = await Editor.ScanBlurryCandidatesAsync(
-                cancellation.Token, Math.Max(blurThreshold, EditorViewModel.MaxBlurScanThreshold));
+                cancellation.Token, Math.Max(threshold, EditorViewModel.MaxBlurScanThreshold));
         }
         catch (OperationCanceledException)
         {
@@ -721,14 +725,14 @@ public partial class MainWindow : Window
 
         bool hasMatches = openEvenIfNoneBelowDefault
             ? scanned.Count > 0
-            : scanned.Any(item => item.SharpnessScore < blurThreshold);
+            : scanned.Any(item => item.SharpnessScore < threshold);
         if (cancellation.IsCancellationRequested || isClosing || !IsVisible
             || !string.Equals(Editor.WorkingFolder, scannedFolder, StringComparison.OrdinalIgnoreCase)
             || !hasMatches)
             return null;
 
         BlurryWindow?.Close();
-        var dialog = new BlurryPhotosWindow(Editor, scanned, blurThreshold) { Owner = this };
+        var dialog = new BlurryPhotosWindow(Editor, scanned, threshold) { Owner = this };
         BlurryWindow = dialog;
         dialog.Closed += (_, _) =>
         {
@@ -744,7 +748,11 @@ public partial class MainWindow : Window
     internal LlmConnectionStore ConnectionStore
     {
         get => Editor.YouTubeQueue.Store;
-        set => Editor.YouTubeQueue.Store = value;
+        set
+        {
+            Editor.YouTubeQueue.Store = value;
+            ConnectPreferencesStore(loadSaved: true);
+        }
     }
     internal LlmConnectionWindow? ConnectionWindow { get; private set; }
     internal YouTubeUploadService YouTubeService
@@ -771,7 +779,7 @@ public partial class MainWindow : Window
             YouTubeWindow.Activate();
             return;
         }
-        var window = new YouTubeUploadWindow(Editor, videoPath, ConnectionStore, YouTubeService) { Owner = this };
+        var window = new YouTubeUploadWindow(Editor, videoPath, ConnectionStore) { Owner = this };
         YouTubeWindow = window;
         window.Closed += (_, _) => YouTubeWindow = null;
         window.Show();
@@ -788,7 +796,7 @@ public partial class MainWindow : Window
             ConnectionWindow.Activate();
             return;
         }
-        var window = new LlmConnectionWindow(ConnectionStore, new LlmConnectionService()) { Owner = this };
+        var window = new LlmConnectionWindow(ConnectionStore, new LlmConnectionService(), YouTubeService) { Owner = this };
         ConnectionWindow = window;
         window.Closed += (_, _) => ConnectionWindow = null;
         window.Show();
@@ -1031,7 +1039,7 @@ public partial class MainWindow : Window
         var dialog = new ExportNameWindow(destination, SaveEditedButton,
             Editor.IsVideo ? Editor.ExportFormat : null,
             Editor.ExportResolution, Editor.SourceVideo, Editor.ExportFade,
-            youTubeSignedIn, youTubeChannel)
+            youTubeSignedIn, youTubeChannel, queueForYouTube: exportDefaults.QueueForYouTube)
         { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
@@ -1107,10 +1115,12 @@ public partial class MainWindow : Window
             promptWindow = new LlmPromptWindow(ConnectionStore, IdentificationService) { Owner = this };
             promptWindow.Closed += (_, _) => promptWindow = null;
         }
-        promptWindow.ShowRequest(Editor.FileName, Editor.CaptureRestorationPreview(),
+        var preview = Editor.CaptureRestorationPreview();
+        double selectedVideoSeconds = Editor.FramePosition;
+        promptWindow.ShowRequest(Editor.FileName, preview,
             (details, token) =>
             {
-                var task = Editor.GatherLlmPromptAsync(details, token, path);
+                var task = Editor.GatherLlmPromptAsync(details, token, path, selectedVideoSeconds);
                 LlmPromptTask = task;
                 return task;
             });
@@ -1481,7 +1491,7 @@ public partial class MainWindow : Window
         string destination = DefaultCorrectedDestination();
         if (Editor.IsVideo)
         {
-            await Editor.QueueBackgroundExportAsync(destination);
+            await Editor.QueueBackgroundExportAsync(destination, queueForYouTube: QueueExportForYouTubeByDefault);
             return;
         }
         var saved = await Editor.ExportVersionedAsync(destination);

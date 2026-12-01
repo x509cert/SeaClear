@@ -85,6 +85,18 @@
                 <TextBlock x:Name="WorkflowIntro" Margin="0,0,0,18" TextWrapping="Wrap" LineHeight="22" Foreground="#D5E1E8"
                            Text="SeaClear is built around a speedy workflow. Open a dive folder, check Auto RGB, make small adjustments only when needed, then save, keep, or delete and move straight to the next item. Copy/Paste and Use for next items speed up similar shots; star the best ones to revisit later."/>
 
+                <Border x:Name="WorkflowDiagramPanel" Background="#14232D" BorderBrush="#293C48" BorderThickness="1"
+                        CornerRadius="12" Padding="16" Margin="0,0,0,28"
+                        Visibility="{Binding HasWorkflowDiagram, Converter={StaticResource BoolVisibility}}">
+                    <StackPanel>
+                        <TextBlock Text="Workflow at a glance" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                        <Image x:Name="WorkflowDiagramImage" Source="{Binding WorkflowDiagram}" Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               AutomationProperties.Name="SeaClear workflow diagram: open a folder, cull blurry photos and bursts, edit, then save, keep, delete, or queue videos for YouTube"
+                               AutomationProperties.AutomationId="HelpWorkflowDiagram"/>
+                    </StackPanel>
+                </Border>
+
                 <ContentPresenter x:Name="OverviewSlot" Content="{Binding Overview}" ContentTemplate="{StaticResource ScreenshotSlot}"
                                   Margin="0,0,0,28"/>
 

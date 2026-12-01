@@ -228,7 +228,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
         {
             throw new TimeoutException(image is null
                 ? "The LLM did not respond within the connection timeout. Check the URI and try again."
-                : "The LLM did not finish its reply within 5 minutes. Try again, or choose a faster model in Configure LLM.");
+                : "The LLM did not finish its reply within 5 minutes. Try again, or choose a faster model in Configure > LLM.");
         }
     }
 
