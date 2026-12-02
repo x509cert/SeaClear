@@ -53,7 +53,7 @@
         </Grid.RowDefinitions>
         <TabControl x:Name="ConfigurationTabs" Background="#14232D" BorderBrush="#3A5566"
                     AutomationProperties.AutomationId="ConfigurationTabs">
-            <TabItem x:Name="LlmTab" Header="LLM" AutomationProperties.AutomationId="ConfigureLlmTab">
+            <TabItem x:Name="LlmTab" Header="AI Provider" AutomationProperties.AutomationId="ConfigureLlmTab">
                 <Grid Margin="12" TextElement.Foreground="#E8F0F4" Grid.IsSharedSizeScope="True">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*"/>
@@ -63,9 +63,9 @@
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
                             <StackPanel Margin="0,0,0,10">
-                                <TextBlock Text="LLM connection" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="AI Provider" FontSize="18" FontWeight="SemiBold"/>
                                 <TextBlock Margin="0,2,0,0" TextWrapping="Wrap" Foreground="#B8CAD5"
-                                           Text="Each provider keeps its own URI, model, and access key. Save settings stores all profiles. Make Default saves the displayed provider and model as the default LLM."/>
+                                           Text="Each provider keeps its own URI, model, and access key. Save settings stores all profiles. Make Default saves the displayed provider and model as the default AI provider."/>
                                 <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Foreground="#9EB2BE" FontSize="12"
                                            Text="Keys are encrypted for your Windows user. Consumer AI chat subscriptions do not include API access or credits. Test sends the test message (and the SeaClear icon when Use Image is checked) to the displayed URI and may incur charges. Restoration and Marine Life send their prompt and images only when you request it."/>
                                 <TextBlock x:Name="DefaultConnectionText" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="#4DDCC3"
@@ -93,9 +93,9 @@
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
-                                    <Label Content="_LLM to use" Target="{Binding ElementName=ProviderChoice}"/>
+                                    <Label Content="_AI provider" Target="{Binding ElementName=ProviderChoice}"/>
                                     <ComboBox x:Name="ProviderChoice" Grid.Column="1" SelectionChanged="Provider_SelectionChanged"
-                                              AutomationProperties.Name="LLM provider" AutomationProperties.AutomationId="LlmProvider"/>
+                                              AutomationProperties.Name="AI provider" AutomationProperties.AutomationId="LlmProvider"/>
                                     <Label Grid.Row="1" Content="API _URI" Target="{Binding ElementName=UriText}"/>
                                     <TextBox x:Name="UriText" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"
                                              ToolTip="Complete HTTPS request endpoint; changing it sends the access key to that server when you test."
@@ -136,7 +136,7 @@
                                                 AutomationProperties.AutomationId="LlmTest"/>
                                         <Button x:Name="CancelTestButton" Content="Cancel test" Click="CancelTest_Click" Margin="6,0,0,0" IsEnabled="False"/>
                                         <Button x:Name="MakeDefaultButton" Content="Make Default" Click="MakeDefault_Click" Margin="6,0,0,0"
-                                                ToolTip="Save the displayed provider and model as the default LLM. No API request is made."
+                                                ToolTip="Save the displayed provider and model as the default AI provider. No API request is made."
                                                 AutomationProperties.AutomationId="LlmMakeDefault"/>
                                     </WrapPanel>
                                     <TextBlock x:Name="ConnectionStatus" Margin="0,6,0,0" TextWrapping="Wrap"
@@ -162,7 +162,7 @@
                                Opened="TestImagePopup_Opened" Closed="TestImagePopup_Closed">
                             <Border Background="#F514212A" BorderBrush="#4DDCC3" BorderThickness="1" CornerRadius="6" Padding="8">
                                 <StackPanel>
-                                    <TextBlock Text="Image sent to LLM" Foreground="#4DDCC3" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <TextBlock Text="Image sent to AI provider" Foreground="#4DDCC3" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6"/>
                                     <Image x:Name="TestImagePreview" Width="192" Height="192" Stretch="Uniform"
                                            RenderOptions.BitmapScalingMode="HighQuality"
                                            AutomationProperties.Name="Image sent to LLM"/>

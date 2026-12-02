@@ -701,7 +701,7 @@ internal static partial class Program
                     Brightness(selected.Background) > Brightness(other.Background)
                     && Brightness(selected.Foreground) < Brightness(selected.Background);
                 Check(dialog!.Title == "SeaClear | Configure"
-                    && dialog.ConfigurationTabs.Items.Cast<TabItem>().Select(tab => tab.Header).SequenceEqual(new[] { "LLM", "YouTube", "Export", "General" })
+                    && dialog.ConfigurationTabs.Items.Cast<TabItem>().Select(tab => tab.Header).SequenceEqual(new[] { "AI Provider", "YouTube", "Export", "General" })
                     && dialog.LlmTab.IsSelected && dialog.ProviderChoice.IsVisible && !dialog.ClientIdText.IsVisible
                     && Highlighted(dialog.LlmTab, dialog.YouTubeTab),
                     "Configure did not open with separate LLM and YouTube tabs.");
