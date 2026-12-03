@@ -2521,7 +2521,7 @@ internal static partial class Program
         }
     }
 
-    private static readonly string[] AdjustmentSections = ["RgbGain", "RgbLuminosity", "ColorCorrection", "VideoExport"];
+    private static readonly string[] AdjustmentSections = ["RgbGain", "RgbLuminosity", "ColorCorrection"];
 
     // The app's startup window opens maximized with most sections collapsed; tests that reuse it expect the normal layout.
     private static void RestoreNormalLayout(MainWindow window)
@@ -2561,9 +2561,9 @@ internal static partial class Program
                     "The application or window icon could not load from the embedded resources.");
                 var emptyIcon = FindVisuals<Image>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "EmptyStateIcon");
-                Check(emptyIcon.IsVisible && emptyIcon.ActualWidth > appIcon.ActualWidth * 3
+                Check(emptyIcon.IsVisible && emptyIcon.ActualWidth > 0
                     && emptyIcon.Source is BitmapSource logo && ReadPixels(logo).SequenceEqual(ReadPixels((BitmapSource)appIcon.Source)),
-                    "The empty state did not display a large version of the application icon.");
+                    "The welcome screen did not display the SeaClear logo.");
                 await window.HardwareDetectionTask.WaitAsync(TimeSpan.FromSeconds(5));
                 var hardwareTrigger = (Border)window.FindName("StartupHardwareTrigger");
                 var hardwarePopup = (System.Windows.Controls.Primitives.Popup)window.FindName("StartupHardwarePopup");
@@ -2595,16 +2595,12 @@ internal static partial class Program
                     window.Height = window.MinHeight;
                     window.UpdateLayout();
                     var surface = (Border)window.FindName("PreviewSurface");
-                    var bounds = emptyIcon.TransformToAncestor(surface).TransformBounds(new Rect(emptyIcon.RenderSize));
-                    Check(bounds.Left >= 0 && bounds.Top >= 0 && bounds.Right <= surface.ActualWidth
-                        && bounds.Bottom <= surface.ActualHeight, "The empty-state icon is clipped at the minimum window height.");
-                    var welcome = (StackPanel)VisualTreeHelper.GetParent(emptyIcon);
-                    foreach (var element in welcome.Children.OfType<FrameworkElement>())
+                    foreach (var element in new FrameworkElement[] { window.WelcomeView, emptyIcon, helpButton, hardwareTrigger, chooseFolderButton })
                     {
                         var elementBounds = element.TransformToAncestor(surface).TransformBounds(new Rect(element.RenderSize));
-                        Check(elementBounds.Left >= 0 && elementBounds.Top >= 0
+                        Check(!elementBounds.IsEmpty && elementBounds.Width > 0 && elementBounds.Left >= 0 && elementBounds.Top >= 0
                             && elementBounds.Right <= surface.ActualWidth && elementBounds.Bottom <= surface.ActualHeight,
-                            "The welcome heading or folder action is clipped at the minimum window height.");
+                            "The welcome card or one of its actions is clipped at the minimum window height.");
                     }
                 }
                 finally

@@ -3,7 +3,10 @@ using System.Text.Json;
 
 namespace DiveClear.App;
 
-internal sealed record RecentFolderEntry(string Path, string Name, string Parent);
+internal sealed record RecentFolderEntry(string Path, string Name, string Parent)
+{
+    public string ParentName => System.IO.Path.GetFileName(Parent) is { Length: > 0 } name ? name : Parent;
+}
 
 internal sealed class RecentFoldersStore(string? path = null)
 {

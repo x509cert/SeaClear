@@ -538,23 +538,52 @@
                                 </Grid>
                             </Border>
                         </Grid>
-                        <Viewbox VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16"
+                        <Viewbox x:Name="WelcomeView" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16"
                                  Grid.ColumnSpan="2" StretchDirection="DownOnly" Visibility="{Binding IsWelcomeVisible, Converter={StaticResource BoolVisibility}}">
-                            <StackPanel>
-                                <Image Source="Assets/SeaClear.png" Width="200" Height="200" Margin="0,0,0,20"
-                                       RenderOptions.BitmapScalingMode="HighQuality"
-                                       AutomationProperties.Name="SeaClear" AutomationProperties.AutomationId="EmptyStateIcon"/>
-                                <TextBlock Text="Open a folder and let's get this done" FontSize="25" FontWeight="SemiBold"
-                                           TextAlignment="Center" HorizontalAlignment="Center"/>
-                                <TextBlock Text="Photos + MP4, MOV, MKV, AVI and more" Foreground="#6F8998" HorizontalAlignment="Center" Margin="0,8,0,0" FontSize="12"/>
-                                <Grid x:Name="WelcomeActionsGrid" Margin="0,24,0,0" MinWidth="600">
+                            <Border Width="664" Background="#10212A" BorderBrush="#2C4A54" BorderThickness="1" CornerRadius="16">
+                              <StackPanel>
+                                <Border CornerRadius="15,15,0,0" BorderBrush="#31535C" BorderThickness="0,0,0,1">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop Color="#18474F" Offset="0"/>
+                                            <GradientStop Color="#102934" Offset="0.62"/>
+                                            <GradientStop Color="#103746" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                    <Grid Margin="28,22">
+                                        <!-- Depth contours on the edge of a dive chart. -->
+                                        <Canvas Width="152" HorizontalAlignment="Right" ClipToBounds="True" IsHitTestVisible="False">
+                                            <Path Stroke="#437C83" StrokeThickness="1.2"
+                                                  Data="M 158,4 C 116,-10 125,28 88,32 S 52,72 29,77 S 3,99 -8,126
+                                                        M 163,15 C 120,0 132,39 93,43 S 61,84 35,88 S 10,108 1,133
+                                                        M 163,29 C 132,14 141,46 101,54 S 77,92 44,100 S 27,118 16,136
+                                                        M 160,45 C 135,33 138,63 109,65 S 86,102 56,111 S 39,127 33,143
+                                                        M 162,63 C 141,46 146,73 117,77 S 95,114 72,121"/>
+                                            <Ellipse Canvas.Left="87" Canvas.Top="36" Width="14" Height="14"
+                                                     Stroke="#F6C761" StrokeThickness="1"/>
+                                            <Ellipse Canvas.Left="91" Canvas.Top="40" Width="6" Height="6" Fill="#F6C761"/>
+                                        </Canvas>
+                                        <StackPanel HorizontalAlignment="Left">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Image Source="Assets/SeaClear.png" Width="32" Height="32" Margin="0,0,10,0"
+                                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                                       AutomationProperties.Name="SeaClear" AutomationProperties.AutomationId="EmptyStateIcon"/>
+                                                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#A1E6DE"
+                                                           Text="SeaClear"/>
+                                            </StackPanel>
+                                            <TextBlock Text="Surface interval?&#x0A;Let’s see what you shot." FontSize="34" FontWeight="SemiBold" Margin="0,8,0,2"/>
+                                            <TextBlock Text="Open a folder to review your dive photos and videos." FontSize="14" Foreground="#C3D7DA"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <Grid x:Name="WelcomeActionsGrid" Margin="28,20,28,22">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="268"/>
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,0,32,0">
-                                        <Button x:Name="HelpButton" Click="Help_Click" HorizontalAlignment="Left" Padding="12,6"
-                                                Background="Transparent" BorderBrush="#2F4654" Foreground="#7FD4FF" FontSize="13"
+                                    <StackPanel Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,0,16,0">
+                                        <Button x:Name="HelpButton" Click="Help_Click" HorizontalAlignment="Left" Padding="0,10"
+                                                Background="Transparent" Foreground="#BFE7F6" FontSize="13"
                                                 ToolTip="A quick tour of the SeaClear workflow for new users (F1)"
                                                 AutomationProperties.Name="How SeaClear works" AutomationProperties.AutomationId="HowItWorks">
                                             <StackPanel Orientation="Horizontal">
@@ -566,8 +595,8 @@
                                                 <TextBlock Text="New to SeaClear? See how it works" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
-                                        <Border x:Name="StartupHardwareTrigger" HorizontalAlignment="Left" Margin="0,12,0,0" Padding="10,6"
-                                                Background="Transparent" BorderBrush="#263B48" BorderThickness="1" CornerRadius="6"
+                                        <Border x:Name="StartupHardwareTrigger" HorizontalAlignment="Left" Margin="0,4,0,0" Padding="0,5"
+                                                Background="Transparent"
                                                 Cursor="Hand" MouseEnter="StartupHardwareTrigger_MouseEnter" MouseLeave="StartupHardwareTrigger_MouseLeave"
                                                 AutomationProperties.Name="Technical rendering details"
                                                 AutomationProperties.AutomationId="StartupHardwareTrigger">
@@ -604,29 +633,37 @@
                                             </Border>
                                         </Popup>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Top">
                                         <Button x:Name="ChooseFolderButton" Content="Choose a folder" Click="OpenFolder_Click"
-                                                HorizontalAlignment="Right" IsEnabled="{Binding CanOpen}"
-                                                Background="#4DDCC3" Foreground="#10252B" FontWeight="SemiBold"
+                                                HorizontalAlignment="Right" IsEnabled="{Binding CanOpen}" Padding="24,10"
+                                                Background="{StaticResource AccentBrush}" Foreground="#10252B" FontSize="15" FontWeight="SemiBold"
                                                 AutomationProperties.AutomationId="ChooseFolderButton"/>
-                                        <StackPanel x:Name="RecentFoldersPanel" Visibility="Collapsed" Margin="0,16,0,0" HorizontalAlignment="Right"
+                                        <StackPanel x:Name="RecentFoldersPanel" Visibility="Collapsed" Margin="0,16,0,0"
                                                     AutomationProperties.AutomationId="RecentFoldersPanel">
-                                            <TextBlock Text="RECENT FOLDERS" Foreground="#6F8998" FontSize="10.5" FontWeight="Bold"
-                                                       HorizontalAlignment="Right" Margin="0,0,0,6"/>
-                                            <ItemsControl x:Name="RecentFoldersList" HorizontalAlignment="Right"
+                                            <TextBlock Text="Recent folders" Foreground="#B0C7CA" FontSize="12" FontWeight="SemiBold"
+                                                       HorizontalAlignment="Right" Margin="0,0,0,4"/>
+                                            <ItemsControl x:Name="RecentFoldersList"
                                                           AutomationProperties.AutomationId="RecentFoldersList">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <Button Click="RecentFolder_Click" Margin="0,0,0,5" Padding="12,5"
-                                                                HorizontalAlignment="Right" HorizontalContentAlignment="Left"
-                                                                Background="#13222C" BorderBrush="#263B48"
+                                                        <Button Click="RecentFolder_Click" Margin="0,4,0,0" Padding="12,7"
+                                                                IsEnabled="{Binding DataContext.CanOpen, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                Background="#1B323D"
                                                                 ToolTip="{Binding Path}" AutomationProperties.Name="{Binding Name}"
                                                                 AutomationProperties.AutomationId="RecentFolderItem">
-                                                            <StackPanel Orientation="Horizontal">
-                                                                <TextBlock Text="{Binding Name}" Foreground="#E8F0F4" FontSize="12" FontWeight="SemiBold"/>
-                                                                <TextBlock Text="{Binding Parent}" Foreground="#7D96A4" FontSize="11" Margin="8,0,0,0"
-                                                                           MaxWidth="240" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                            </StackPanel>
+                                                            <Grid Width="244">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="24"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <Path VerticalAlignment="Center" Stroke="#79CDC6" StrokeThickness="1.4"
+                                                                      StrokeLineJoin="Round" Data="M 1,2 H 7 L 9,5 H 17 V 15 H 1 Z"/>
+                                                                <StackPanel Grid.Column="1">
+                                                                    <TextBlock Text="{Binding Name}" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                                                                    <TextBlock Text="{Binding ParentName}" Foreground="#A9BFC6" FontSize="11" FontWeight="Normal"
+                                                                               TextTrimming="CharacterEllipsis"/>
+                                                                </StackPanel>
+                                                            </Grid>
                                                         </Button>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
@@ -634,7 +671,8 @@
                                         </StackPanel>
                                     </StackPanel>
                                 </Grid>
-                            </StackPanel>
+                              </StackPanel>
+                            </Border>
                         </Viewbox>
                         <Viewbox VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16"
                                  Grid.ColumnSpan="2" StretchDirection="DownOnly" Visibility="{Binding IsFolderComplete, Converter={StaticResource BoolVisibility}}">
@@ -1179,42 +1217,6 @@
                                             ToolTip="Adjust tonal separation around the midtones."/>
                                         <local:AdjustmentControl Label="Haze reduction (%)" CompactLabel="Haze reduction (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Dehaze}" Maximum="50"
                                             ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-                            <Border x:Name="VideoExportGroup" Style="{StaticResource AdjustmentGroup}"
-                                    AutomationProperties.Name="Video export" AutomationProperties.AutomationId="VideoExportGroup">
-                                <StackPanel>
-                                    <ToggleButton x:Name="VideoExportToggle" Content="VIDEO EXPORT" Style="{StaticResource SectionToggle}"
-                                                  AutomationProperties.Name="Video export section" AutomationProperties.AutomationId="VideoExportToggle"/>
-                                    <StackPanel x:Name="VideoExportContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
-                                                Visibility="{Binding IsChecked, ElementName=VideoExportToggle, Converter={StaticResource BoolVisibility}}">
-                                        <ComboBox x:Name="VideoExportFormat" SelectedValue="{Binding ExportFormat}" SelectedValuePath="Tag"
-                                                  AutomationProperties.Name="Video export format" AutomationProperties.AutomationId="VideoExportFormat"
-                                                  ToolTip="H.264 is the compatible, high-quality default. HEVC can produce smaller files. Lossless archival preserves corrected pixels but creates very large files.">
-                                            <ComboBoxItem Content="H.264 - high quality (default)" Tag="{x:Static local:VideoExportFormat.H264}"/>
-                                            <ComboBoxItem Content="HEVC / H.265 - high quality" Tag="{x:Static local:VideoExportFormat.Hevc}"/>
-                                            <ComboBoxItem Content="Lossless RGB + PCM - archival" Tag="{x:Static local:VideoExportFormat.Lossless}"/>
-                                        </ComboBox>
-                                        <ComboBox x:Name="VideoExportResolution" SelectedValue="{Binding ExportResolution}" SelectedValuePath="Tag" Margin="0,6,0,0"
-                                                  AutomationProperties.Name="Video export size" AutomationProperties.AutomationId="VideoExportResolution"
-                                                  ToolTip="Fit the selected size without cropping or enlarging smaller sources. Portrait orientation and frame rate are preserved.">
-                                            <ComboBoxItem Content="Original size" Tag="{x:Static local:VideoExportResolution.Original}"/>
-                                            <ComboBoxItem Content="4K UHD - up to 3840 x 2160" Tag="{x:Static local:VideoExportResolution.Uhd4K}"/>
-                                            <ComboBoxItem Content="1080p - up to 1920 x 1080" Tag="{x:Static local:VideoExportResolution.FullHd1080}"/>
-                                            <ComboBoxItem Content="720p - up to 1280 x 720" Tag="{x:Static local:VideoExportResolution.Hd720}"/>
-                                        </ComboBox>
-                                        <CheckBox Content="DirectX FP64 correction" IsChecked="{Binding UseDirectXExport}" FontSize="11" Margin="0,2"
-                                                  AutomationProperties.AutomationId="DirectXExport"
-                                                  ToolTip="Use a compatible GPU for large video frames, including keyframed exports. Strict double precision; the first frame of each correction path is checked against CPU. Falls back to CPU without changing pixels. Preview and photo export remain CPU-based."/>
-                                        <CheckBox Content="Hardware encoding (when available)" IsChecked="{Binding UseHardwareEncoding}" FontSize="11" Margin="0,2"
-                                                  AutomationProperties.AutomationId="HardwareExport"
-                                                  ToolTip="Prefer a hardware encoder for the selected format: NVIDIA NVENC, then Intel Quick Sync, AMD AMF, and Windows Media Foundation. Unavailable or failed hardware retries the next encoder, then software, in the same format. Archival mode uses NVIDIA or software only and never falls back to lossy encoding."/>
-                                        <Button x:Name="ExportOptions" Content="Export options..." Click="ExportOptions_Click"
-                                                HorizontalAlignment="Left" Padding="8,4" Margin="0,6,0,0"
-                                                AutomationProperties.AutomationId="ExportOptions"
-                                                ToolTip="Choose compression, size and fades. These options are shown before every video export or Save edited."/>
-                                        <TextBlock Text="{Binding ExportDetails}" FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>

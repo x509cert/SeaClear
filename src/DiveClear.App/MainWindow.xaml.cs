@@ -159,7 +159,7 @@ public partial class MainWindow : Window
     internal void ApplyStartupLayout()
     {
         WindowState = WindowState.Maximized;
-        foreach (var section in new[] { RgbGainToggle, RgbLuminosityToggle, ColorCorrectionToggle, VideoExportToggle })
+        foreach (var section in new[] { RgbGainToggle, RgbLuminosityToggle, ColorCorrectionToggle })
             section.IsChecked = section == RgbGainToggle;
     }
 
@@ -1086,8 +1086,6 @@ public partial class MainWindow : Window
         Editor.ExportResolution = options.SelectedResolution;
         Editor.ExportFade = options.SelectedFade;
     }
-
-    private void ExportOptions_Click(object sender, RoutedEventArgs e) => ConfigureVideoExportOptions(force: true);
 
     private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
     private void SetCorrectionKeyframe_Click(object sender, RoutedEventArgs e) => Editor.SetCorrectionKeyframe();

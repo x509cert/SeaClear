@@ -575,11 +575,10 @@ internal static partial class Program
                 try
                 {
                     var editor = window.Editor;
-                    var selector = (System.Windows.Controls.ComboBox)window.FindName("VideoExportFormat");
-                    Check(editor.ExportFormat == VideoExportFormat.H264 && Equals(selector.SelectedValue, VideoExportFormat.H264),
-                        "The editor did not visibly default to H.264.");
+                    Check(editor.ExportFormat == VideoExportFormat.H264 && window.FindName("VideoExportGroup") is null,
+                        "The editor did not default to H.264 or still showed the removed VideoExportGroup.");
                     if (!review)
-                        selector.SelectedValue = VideoExportFormat.Hevc;
+                        editor.ExportFormat = VideoExportFormat.Hevc;
                     var selected = editor.ExportFormat;
                     editor.UseDirectXExport = editor.UseHardwareEncoding = false;
                     string input = Path.Combine(TemporaryDirectory, $"compressed-ui-{review}.mkv");
