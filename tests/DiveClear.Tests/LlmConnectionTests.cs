@@ -761,6 +761,71 @@ internal static partial class Program
             finally { emptyDialog.Close(); }
         });
 
+        await TestAsync("Advanced keyframe controls are opt-in, save independently, and upgrade older preferences safely", async () =>
+        {
+            string path = Path.Combine(TemporaryDirectory, "advanced preferences", "config.json");
+            var store = new LlmConnectionStore(path);
+            var window = new MainWindow { ConnectionStore = store };
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                ((Button)window.FindName("LlmConnectionButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var dialog = window.ConnectionWindow!;
+                dialog.AdvancedTab.IsSelected = true;
+                dialog.UpdateLayout();
+                Check(dialog.ShowKeyframeOptionsChoice.IsVisible && dialog.ShowKeyframeOptionsChoice.IsChecked == false
+                    && !window.Editor.ShowKeyframeOptions && !store.Load().Advanced.ShowKeyframeOptions
+                    && dialog.SaveAdvancedSettingsButton.IsDefault && !dialog.SaveButton.IsDefault,
+                    "Keyframe options were not off by default or Advanced lacked its own save action.");
+                var before = store.Load();
+                dialog.ShowKeyframeOptionsChoice.IsChecked = true;
+                Check(!window.Editor.ShowKeyframeOptions && store.Load() == before,
+                    "An unsaved Advanced edit changed the editor or stored preferences.");
+                dialog.SaveAdvancedSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(window.Editor.ShowKeyframeOptions && store.Load() == (before with { Advanced = new(true) }),
+                    "Saving Advanced did not apply immediately or changed another preference.");
+                dialog.LlmTab.IsSelected = true;
+                dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.GeneralTab.IsSelected = true;
+                dialog.SaveGeneralSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.ExportTab.IsSelected = true;
+                dialog.SaveExportDefaultsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                store.SaveYouTube(store.Load().YouTube with { DefaultDescription = "Saved separately" });
+                Check(store.Load().Advanced.ShowKeyframeOptions && window.Editor.ShowKeyframeOptions,
+                    "Saving another Configure section discarded the Advanced preference.");
+                dialog.Close();
+
+                var reopened = new LlmConnectionWindow(new LlmConnectionStore(path), new LlmConnectionService());
+                try
+                {
+                    Check(reopened.ShowKeyframeOptionsChoice.IsChecked == true,
+                        "Reopening Configure did not retain the Advanced choice.");
+                    reopened.ShowKeyframeOptionsChoice.IsChecked = false;
+                }
+                finally { reopened.Close(); }
+                Check(store.Load().Advanced.ShowKeyframeOptions, "Closing Configure saved an unchecked option without consent.");
+                var restarted = new MainWindow { ConnectionStore = new LlmConnectionStore(path) };
+                try
+                {
+                    Check(restarted.Editor.ShowKeyframeOptions, "The saved Advanced preference was not applied to a new editor.");
+                }
+                finally { restarted.Close(); }
+
+                ((Button)window.FindName("LlmConnectionButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog = window.ConnectionWindow!;
+                dialog.ShowKeyframeOptionsChoice.IsChecked = false;
+                dialog.SaveAdvancedSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!window.Editor.ShowKeyframeOptions && !store.Load().Advanced.ShowKeyframeOptions,
+                    "Disabling keyframe options did not apply and persist.");
+            }
+            finally { window.Close(); }
+            var legacy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            legacy.Remove("Advanced");
+            File.WriteAllText(path, legacy.ToJsonString());
+            Check(!new LlmConnectionStore(path).Load().Advanced.ShowKeyframeOptions,
+                "A config saved before Advanced existed did not default keyframe options to off.");
+        });
+
         await TestAsync("Configure sits outside AI, works without media, and reuses its tabbed dialog", async () =>
         {
             var window = new MainWindow
@@ -792,7 +857,7 @@ internal static partial class Program
                     Brightness(selected.Background) > Brightness(other.Background)
                     && Brightness(selected.Foreground) < Brightness(selected.Background);
                 Check(dialog!.Title == "SeaClear | Configure"
-                    && dialog.ConfigurationTabs.Items.Cast<TabItem>().Select(tab => tab.Header).SequenceEqual(new[] { "AI Provider", "YouTube", "Export", "General" })
+                    && dialog.ConfigurationTabs.Items.Cast<TabItem>().Select(tab => tab.Header).SequenceEqual(new[] { "AI Provider", "YouTube", "Export", "General", "Advanced" })
                     && dialog.LlmTab.IsSelected && dialog.ProviderChoice.IsVisible && !dialog.ClientIdText.IsVisible
                     && Highlighted(dialog.LlmTab, dialog.YouTubeTab),
                     "Configure did not open with separate LLM and YouTube tabs.");

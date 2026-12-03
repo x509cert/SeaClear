@@ -105,6 +105,20 @@ internal static partial class Program
                 Check(keys.Length >= 3 && keys.Any(key => key.Seconds == 6 && key.Settings == CorrectionSettings.Neutral)
                     && referencePreview.SequenceEqual(ReadPixels(editor.EditedPreview!))
                     && !editor.IsBusy, $"Matching changed the reference look or failed to create keyframes: {editor.ReferenceMatchStatus}");
+                var options = (Border)window.FindName("VideoKeyframeControls");
+                var markers = (Canvas)window.FindName("VideoKeyframeMarkers");
+                window.UpdateLayout();
+                Check(!editor.ShowKeyframeOptions && !options.IsVisible && markers.IsVisible && markers.Children.Count == keys.Length,
+                    "Hidden keyframe options hid automatically generated keyframe markers.");
+                editor.ShowKeyframeOptions = true;
+                window.UpdateLayout();
+                Check(options.IsVisible && editor.CorrectionKeyframes.SequenceEqual(keys),
+                    "Showing the manual options changed the generated keyframes.");
+                editor.ShowKeyframeOptions = false;
+                window.UpdateLayout();
+                Check(!options.IsVisible && markers.IsVisible && editor.CorrectionKeyframes.SequenceEqual(keys)
+                    && referencePreview.SequenceEqual(ReadPixels(editor.EditedPreview!)),
+                    "Hiding the manual options changed the keyframe data, markers, or preview.");
                 Check(keys.Any(key => Math.Abs(key.Seconds - 2.9) < 1e-8) && keys.Any(key => key.Seconds == 3),
                     "An abrupt color shift did not receive adjacent-frame correction points.");
                 editor.VideoPosition = 0;

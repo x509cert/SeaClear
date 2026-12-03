@@ -33,6 +33,7 @@ public partial class MainWindow
         try
         {
             var saved = preferencesStore!.Load();
+            Editor.ShowKeyframeOptions = saved.Advanced.ShowKeyframeOptions;
             if (!preferencesLoaded || exportDefaults != saved.Export)
             {
                 exportDefaults = saved.Export;

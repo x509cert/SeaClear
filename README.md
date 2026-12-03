@@ -54,7 +54,7 @@ To get through a large folder faster:
 
 - **Pixel-level inspection.** Hover over a photo or video to compare original and corrected RGB values and luminosity at the same point. Hold Shift to average a small area instead of sampling one pixel.
 
-- **Correction keyframes for changing conditions.** Depth, lighting, and camera white balance can change during a single clip, so a correction that works at the start may be wrong later. Keyframes save corrections at chosen moments and blend numeric settings between them, letting the color follow the dive instead of forcing one setting onto the whole video.
+- **Correction keyframes for changing conditions.** Depth, lighting, and camera white balance can change during a single clip, so a correction that works at the start may be wrong later. Keyframes save corrections at chosen moments and blend numeric settings between them, letting the color follow the dive instead of forcing one setting onto the whole video. Manual controls are hidden by default; enable **Configure > Advanced > Show keyframe options** and save advanced preferences to display them. Hiding the controls does not hide timeline markers or disable corrections created by Match color or other tools.
 
 - **Match video color to a reference frame.** For a clip that shifts from green to blue, pause on a blue frame you like and open **Adjustments > Match color**. Choose **Use this frame as reference**, then **Match clip**. SeaClear creates editable correction keyframes automatically. Adjust **Strength** to compare without reanalyzing; 0% restores your pre-match edits.
 

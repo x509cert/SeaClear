@@ -138,6 +138,7 @@ internal static partial class Program
                 await ShowLinkedRgbWindowAsync(window);
                 var editor = window.Editor;
                 var markers = (Canvas)window.FindName("VideoKeyframeMarkers");
+                editor.ShowKeyframeOptions = true;
                 void CheckMarkers()
                 {
                     window.UpdateLayout();

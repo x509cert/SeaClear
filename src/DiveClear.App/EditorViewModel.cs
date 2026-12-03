@@ -20,6 +20,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private readonly ObservableCollection<CorrectionKeyframe> correctionKeyframes = [];
     private CorrectionTimeline? correctionTimeline;
     private bool updatingCorrectionKeyframes;
+    private bool showKeyframeOptions;
     private PhotoFrame? original;
     private int sourcePixelWidth;
     private int sourcePixelHeight;
@@ -138,6 +139,18 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public event EventHandler? AutoRgbApplied;
     public ObservableCollection<MediaItem> MediaItems { get; } = [];
     public ReadOnlyObservableCollection<CorrectionKeyframe> CorrectionKeyframes { get; }
+    public bool ShowKeyframeOptions
+    {
+        get => showKeyframeOptions;
+        set
+        {
+            if (showKeyframeOptions == value)
+                return;
+            showKeyframeOptions = value;
+            Notify();
+        }
+    }
+
     public bool CanSetCorrectionKeyframe => CanEdit && IsVideo && !IsPlaying && !IsSeeking;
     public bool CanRemoveCorrectionKeyframe => CanSetCorrectionKeyframe && KeyframeAtCurrentPosition() >= 0;
     public bool CanAnalyzeClip => CanEdit && IsVideo && !IsSeeking;

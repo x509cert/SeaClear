@@ -63,6 +63,7 @@ public partial class LlmConnectionWindow : Window
         DefaultUnitsChoice.SelectedIndex = settings.General.UseFeet ? 0 : 1;
         AutoBlurScanChoice.IsChecked = settings.General.ScanBlurryPhotos;
         DefaultBlurSensitivity.Value = settings.General.BlurSensitivity;
+        ShowKeyframeOptionsChoice.IsChecked = settings.Advanced.ShowKeyframeOptions;
         ShowBlurSensitivity();
         UpdateYouTubeState();
         initializing = false;
@@ -169,7 +170,8 @@ public partial class LlmConnectionWindow : Window
                 SelectedProvider = makeDefault ? provider : settings.SelectedProvider,
                 YouTube = latest.YouTube,
                 Export = latest.Export,
-                General = latest.General
+                General = latest.General,
+                Advanced = latest.Advanced
             };
             store.Save(saved);
             settings = saved;
@@ -229,6 +231,22 @@ public partial class LlmConnectionWindow : Window
         {
             GeneralSettingsStatus.Foreground = Brushes.LightCoral;
             GeneralSettingsStatus.Text = $"Could not save general preferences: {ex.Message}";
+        }
+    }
+
+    private void SaveAdvancedSettings_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            store.SaveAdvanced(new(ShowKeyframeOptionsChoice.IsChecked == true));
+            AdvancedSettingsStatus.Foreground = Brushes.Turquoise;
+            AdvancedSettingsStatus.Text = "Saved advanced preferences.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+            or CryptographicException or JsonException or InvalidDataException or FormatException)
+        {
+            AdvancedSettingsStatus.Foreground = Brushes.LightCoral;
+            AdvancedSettingsStatus.Text = $"Could not save advanced preferences: {ex.Message}";
         }
     }
 

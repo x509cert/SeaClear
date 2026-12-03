@@ -645,6 +645,8 @@ internal static partial class Program
                 var controls = (StackPanel)window.FindName("VideoControls");
                 var transport = (WrapPanel)window.FindName("VideoTransportControls");
                 var keys = (Border)window.FindName("VideoKeyframeControls");
+                editor.ShowKeyframeOptions = true;
+                window.UpdateLayout();
                 var timeline = (Slider)window.FindName("VideoTimeline");
                 var metadata = (TextBlock)window.FindName("VideoMetadata");
                 var photoMetadata = (StackPanel)window.FindName("PhotoMetadata");

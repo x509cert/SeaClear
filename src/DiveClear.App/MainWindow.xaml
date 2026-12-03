@@ -895,6 +895,7 @@
                         <local:VideoTransportBar x:Name="VideoTransportControls"
                                                  IsEnabled="{Binding CanPlay}" AutomationProperties.AutomationId="VideoTransportControls"/>
                         <Border x:Name="VideoKeyframeControls" BorderBrush="#344A57" BorderThickness="1,0,0,0"
+                                Visibility="{Binding ShowKeyframeOptions, Converter={StaticResource BoolVisibility}}"
                                 Padding="14,0,0,0" Margin="14,0,0,0">
                             <WrapPanel>
                                 <WrapPanel.Resources>

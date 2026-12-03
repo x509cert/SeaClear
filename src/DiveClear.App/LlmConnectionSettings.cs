@@ -109,6 +109,7 @@ internal sealed record LlmConnectionSettings
     public YouTubeConnectionSettings YouTube { get; init; } = new();
     public ExportDefaultSettings Export { get; init; } = new();
     public GeneralSettings General { get; init; } = new();
+    public AdvancedSettings Advanced { get; init; } = new();
 
     internal LlmConnectionProfile Profile(LlmProvider provider) => provider switch
     {
@@ -162,7 +163,7 @@ internal sealed class LlmConnectionStore(string? path = null)
         string DefaultDescription = "", string DefaultTags = "", string AccountEmail = "");
     private sealed record StoredSettings(string SelectedProvider, StoredProfile OpenAI, StoredProfile Claude,
         StoredProfile? XAI = null, StoredProfile? Gemini = null, StoredYouTube? YouTube = null,
-        ExportDefaultSettings? Export = null, GeneralSettings? General = null);
+        ExportDefaultSettings? Export = null, GeneralSettings? General = null, AdvancedSettings? Advanced = null);
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -217,7 +218,8 @@ internal sealed class LlmConnectionStore(string? path = null)
             Gemini = stored.Gemini is null ? LlmConnectionProfile.Default(LlmProvider.Gemini) : Read(stored.Gemini),
             YouTube = ReadYouTube(stored.YouTube),
             Export = export,
-            General = general
+            General = general,
+            Advanced = stored.Advanced ?? new()
         };
     }
 
@@ -244,7 +246,7 @@ internal sealed class LlmConnectionStore(string? path = null)
             yt.DefaultTags.Trim(),
             yt.AccountEmail.Trim());
         var stored = new StoredSettings(settings.SelectedProvider.ToString(), Write(settings.OpenAI), Write(settings.Claude),
-            Write(settings.XAI), Write(settings.Gemini), storedYouTube, settings.Export, settings.General);
+            Write(settings.XAI), Write(settings.Gemini), storedYouTube, settings.Export, settings.General, settings.Advanced);
         string directory = Path.GetDirectoryName(Path.GetFullPath(FilePath))!;
         Directory.CreateDirectory(directory);
         string temporary = Path.Combine(directory, $"config-{Guid.NewGuid():N}.tmp");
@@ -279,6 +281,8 @@ internal sealed class LlmConnectionStore(string? path = null)
         general.Validate();
         Save(Load() with { General = general });
     }
+
+    internal void SaveAdvanced(AdvancedSettings advanced) => Save(Load() with { Advanced = advanced });
 
     private static string Protect(string key)
     {

@@ -1,5 +1,7 @@
 namespace DiveClear.App;
 
+internal sealed record AdvancedSettings(bool ShowKeyframeOptions = false);
+
 internal sealed record ExportDefaultSettings(
     VideoExportFormat Format = VideoExportFormat.H264,
     VideoExportResolution Resolution = VideoExportResolution.Original,
