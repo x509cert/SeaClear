@@ -2077,12 +2077,14 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     private void RebuildCorrectionTimeline()
     {
+        InvalidateReferenceMatch();
         correctionTimeline = correctionKeyframes.Count == 0 ? null : new(correctionKeyframes);
         NotifyKeyframeControls();
     }
 
     private void ClearCorrectionKeyframes()
     {
+        ClearColorReference();
         correctionKeyframes.Clear();
         correctionTimeline = null;
         NotifyKeyframeControls();
@@ -2138,6 +2140,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     private void NotifyKeyframeControls()
     {
+        NotifyReferenceMatch();
         Notify(nameof(CanSetCorrectionKeyframe));
         Notify(nameof(CanRemoveCorrectionKeyframe));
         Notify(nameof(CanAnalyzeClip));
@@ -2210,6 +2213,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     private void ApplyVideoTrim(VideoInfo next)
     {
+        InvalidateReferenceMatch();
         bool resume = IsPlaying;
         playbackCancellation?.Cancel();
         playbackCancellation = null;
@@ -2310,6 +2314,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         next.Validate();
         if (settings == next)
             return;
+        InvalidateReferenceMatch();
         bool wasActive = DiveConditionsActive;
         settings = next;
         Notify(name);
@@ -2603,6 +2608,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         exportCancellation?.Cancel();
         autoRgbCancellation?.Cancel();
         analysisCancellation?.Cancel();
+        referenceMatchCancellation?.Cancel();
         llmPromptCancellation?.Cancel();
         thumbnailCancellation?.Cancel();
         CancelPreload();

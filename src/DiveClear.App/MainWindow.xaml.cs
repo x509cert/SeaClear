@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private DiagnosticsWindow? diagnosticsWindow;
     internal FileActivityWindow? ActivityWindow { get; private set; }
     private LlmPromptWindow? promptWindow;
+    internal ReferenceMatchWindow? ColorMatchWindow { get; private set; }
     private FullscreenWindow? fullscreenWindow;
     private Window? adjustmentsWindow;
     private Window? mediaRibbonWindow;
@@ -1088,6 +1089,18 @@ public partial class MainWindow : Window
     }
 
     private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
+    private void MatchVideoColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (ColorMatchWindow is { } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        Editor.PausePlayback();
+        ColorMatchWindow = new ReferenceMatchWindow(Editor) { Owner = this };
+        ColorMatchWindow.Closed += (_, _) => ColorMatchWindow = null;
+        ColorMatchWindow.Show();
+    }
     private void SetCorrectionKeyframe_Click(object sender, RoutedEventArgs e) => Editor.SetCorrectionKeyframe();
     private void RemoveCorrectionKeyframe_Click(object sender, RoutedEventArgs e) => Editor.RemoveCorrectionKeyframe();
     private async void LlmPrompt_Click(object sender, RoutedEventArgs e) => await ToggleLlmPrompt();
@@ -1587,7 +1600,9 @@ public partial class MainWindow : Window
     {
         if (e.Key != Key.Escape || Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true } or ComboBoxItem)
             return false;
-        if (Editor.IsAnalyzingClip)
+        if (Editor.IsMatchingColor)
+            Editor.CancelColorMatch();
+        else if (Editor.IsAnalyzingClip)
             Editor.CancelClipAnalysis();
         else if (Editor.IsGatheringLlmPrompt)
             Editor.CancelLlmPrompt();

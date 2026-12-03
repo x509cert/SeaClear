@@ -311,6 +311,8 @@ internal static partial class Program
                 "Canceled keyframed export changed files or leaked temporary output.");
         });
 
+        await RunReferenceMatchEditorTests();
+
         string stepSource = Path.Combine(TemporaryDirectory, "analyze-clip.mkv");
         await RunVideoToolAsync("ffmpeg", ["-v", "error", "-filter_complex",
             "color=c=0xC0D0E0:size=64x48:rate=10:duration=3[a];color=c=0xE0D0C0:size=64x48:rate=10:duration=5[b];[a][b]concat=n=2:v=1:a=0[v]",

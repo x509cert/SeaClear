@@ -116,14 +116,61 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="ScrollBarLineButton" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Foreground" Value="#DBE8EF"/>
+            <Setter Property="Background" Value="#263B47"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RepeatButton">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#405763"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#52717F"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.35"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="ScrollBar">
-            <Setter Property="Width" Value="10"/>
+            <Setter Property="Width" Value="18"/>
             <Setter Property="Background" Value="#17242D"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ScrollBar">
                         <Grid Background="{TemplateBinding Background}">
-                            <Track x:Name="PART_Track" IsDirectionReversed="True"
+                            <Grid.RowDefinitions>
+                                <RowDefinition x:Name="FirstRow" Height="*" MaxHeight="18"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition x:Name="LastRow" Height="*" MaxHeight="18"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="FirstColumn" Width="0" MaxWidth="18"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition x:Name="LastColumn" Width="0" MaxWidth="18"/>
+                            </Grid.ColumnDefinitions>
+                            <RepeatButton x:Name="DecreaseLine" Grid.Row="0" Grid.Column="1"
+                                          Style="{StaticResource ScrollBarLineButton}" Command="ScrollBar.LineUpCommand"
+                                          AutomationProperties.Name="Scroll up one line">
+                                <Path x:Name="DecreaseArrow" Data="M 0,4 L 4,0 L 8,4 Z"
+                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                            <RepeatButton x:Name="IncreaseLine" Grid.Row="2" Grid.Column="1"
+                                          Style="{StaticResource ScrollBarLineButton}" Command="ScrollBar.LineDownCommand"
+                                          AutomationProperties.Name="Scroll down one line">
+                                <Path x:Name="IncreaseArrow" Data="M 0,0 L 4,4 L 8,0 Z"
+                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                            <Track x:Name="PART_Track" Grid.Row="1" Grid.Column="1" IsDirectionReversed="True"
                                    Orientation="{TemplateBinding Orientation}">
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton x:Name="Decrease" Command="ScrollBar.PageUpCommand" Focusable="False">
@@ -159,6 +206,20 @@
                                 <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/>
                                 <Setter TargetName="Decrease" Property="Command" Value="ScrollBar.PageLeftCommand"/>
                                 <Setter TargetName="Increase" Property="Command" Value="ScrollBar.PageRightCommand"/>
+                                <Setter TargetName="FirstRow" Property="Height" Value="0"/>
+                                <Setter TargetName="LastRow" Property="Height" Value="0"/>
+                                <Setter TargetName="FirstColumn" Property="Width" Value="*"/>
+                                <Setter TargetName="LastColumn" Property="Width" Value="*"/>
+                                <Setter TargetName="DecreaseLine" Property="Grid.Row" Value="1"/>
+                                <Setter TargetName="DecreaseLine" Property="Grid.Column" Value="0"/>
+                                <Setter TargetName="IncreaseLine" Property="Grid.Row" Value="1"/>
+                                <Setter TargetName="IncreaseLine" Property="Grid.Column" Value="2"/>
+                                <Setter TargetName="DecreaseLine" Property="Command" Value="ScrollBar.LineLeftCommand"/>
+                                <Setter TargetName="IncreaseLine" Property="Command" Value="ScrollBar.LineRightCommand"/>
+                                <Setter TargetName="DecreaseLine" Property="AutomationProperties.Name" Value="Scroll left one step"/>
+                                <Setter TargetName="IncreaseLine" Property="AutomationProperties.Name" Value="Scroll right one step"/>
+                                <Setter TargetName="DecreaseArrow" Property="Data" Value="M 4,0 L 0,4 L 4,8 Z"/>
+                                <Setter TargetName="IncreaseArrow" Property="Data" Value="M 0,0 L 4,4 L 0,8 Z"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -167,7 +228,7 @@
             <Style.Triggers>
                 <Trigger Property="Orientation" Value="Horizontal">
                     <Setter Property="Width" Value="Auto"/>
-                    <Setter Property="Height" Value="10"/>
+                    <Setter Property="Height" Value="18"/>
                 </Trigger>
             </Style.Triggers>
         </Style>

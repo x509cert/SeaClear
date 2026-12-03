@@ -147,6 +147,7 @@ internal static partial class Program
                 }
                 if (Environment.GetCommandLineArgs().Contains("--correction-keyframes-only"))
                 {
+                    RunReferenceColorCoreTests();
                     await RunCorrectionKeyframeTests();
                     return;
                 }
@@ -766,6 +767,7 @@ internal static partial class Program
 
     private static void RunCoreTests()
     {
+        RunReferenceColorCoreTests();
         Test("Neutral correction is byte-exact and non-mutating", () =>
         {
             var bytes = Enumerable.Range(0, 256).SelectMany(i => new byte[] { (byte)i, (byte)(255 - i), (byte)((i * 3) % 256), (byte)i }).ToArray();
@@ -2432,8 +2434,9 @@ internal static partial class Program
                 var group = (Border)window.FindName("AdjustmentsGroup");
                 Check(toggle.IsVisible && Equals(toggle.Content, "Show") && toggle.IsDescendantOf(group)
                     && group.IsVisible && group.IsDescendantOf((Border)((Grid)window.Content).Children[0])
-                    && FindVisuals<Button>(group).Select(button => button.Content).SequenceEqual(new object[] { "Reset", "Float", "Show" }),
-                    "The header Adjustments box did not hold only Reset, Float, and Show while the pane was hidden.");
+                    && FindVisuals<Button>(group).Where(button => button.IsVisible).Select(button => button.Content)
+                        .SequenceEqual(new object[] { "Float", "Show" }),
+                    "The header Adjustments box did not hold only Float and Show while the pane was hidden.");
                 var filesGroup = (Border)window.FindName("FilesGroup");
                 Check(!filesGroup.IsVisible || filesGroup.TranslatePoint(new Point(), window).X < group.TranslatePoint(new Point(), window).X,
                     "The Adjustments box is not beside the Files box.");

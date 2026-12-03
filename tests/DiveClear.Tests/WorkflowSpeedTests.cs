@@ -81,6 +81,11 @@ internal static partial class Program
                 await ShowLinkedRgbWindowAsync(window);
                 var editor = window.Editor;
                 var paste = (Button)window.FindName("PasteCorrectionButton");
+                var transferRow = (WrapPanel)window.FindName("CorrectionTransferRow");
+                var reset = FindVisuals<Button>(window).Single(button =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "ResetCorrection");
+                Check(transferRow.Children[0] == reset && transferRow.Children[1] == window.FindName("CopyCorrectionButton"),
+                    "Reset did not appear immediately before Copy in the correction transfer row.");
                 await editor.OpenFolderAsync(folder);
                 await editor.ThumbnailsLoaded;
                 Check(!editor.CanPasteCorrection && !paste.IsEnabled, "Paste was available before anything was copied.");

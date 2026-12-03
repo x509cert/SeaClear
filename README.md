@@ -56,6 +56,8 @@ To get through a large folder faster:
 
 - **Correction keyframes for changing conditions.** Depth, lighting, and camera white balance can change during a single clip, so a correction that works at the start may be wrong later. Keyframes save corrections at chosen moments and blend numeric settings between them, letting the color follow the dive instead of forcing one setting onto the whole video.
 
+- **Match video color to a reference frame.** For a clip that shifts from green to blue, pause on a blue frame you like and open **Adjustments > Match color**. Choose **Use this frame as reference**, then **Match clip**. SeaClear creates editable correction keyframes automatically. Adjust **Strength** to compare without reanalyzing; 0% restores your pre-match edits.
+
 - **Non-destructive video trimming.** Pause on a frame and click **Trim left** or **Trim right** beside the timeline (or press **[** / **]**) to cut unwanted material from the beginning or end, then review the retained section before saving. Export includes only that range, with its matching audio, while the source stays unmodified.
 
 - **Save, sort, and move on.** Save edited versions into `Corrected`, optionally archive unchanged sources into `Original`, or move already-good files into `Unchanged`. Versioned output names avoid replacing earlier edits, and unwanted originals go to the Recycle Bin.

@@ -437,6 +437,10 @@ internal static partial class Program
                     && signedOutSaveDialog.QueueYouTubeChoice.Visibility == Visibility.Visible && !signedOutSaveDialog.QueueYouTubeChoice.IsEnabled
                     && photoSaveDialog.QueueYouTubeChoice.Visibility == Visibility.Collapsed,
                     "ExportNameWindow did not scope or enable the YouTube queue checkbox properly.");
+                Check(AutomationProperties.GetName(signedInSaveDialog.QueueYouTubeChoice) == "Add to YouTube queue after export"
+                    && signedInSaveDialog.FindName("YouTubeQueueBadge") is Border badge
+                    && badge.Child is System.Windows.Shapes.Path { Data: not null },
+                    "The YouTube queue choice did not have an accessible label and play badge.");
 
                 // Open the Activity window and verify it is wide enough that all action buttons stay on one row.
                 window.ToggleFileActivity();

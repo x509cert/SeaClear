@@ -9,7 +9,7 @@ namespace DiveClear.Core;
 public sealed record NeutralFit(CorrectionSettings Settings, bool IsLimited);
 
 /// <summary>Processes straight-alpha BGRA32 sRGB frames without changing the source buffer.</summary>
-public static class ColorProcessor
+public static partial class ColorProcessor
 {
     private static readonly double[] Linear = Enumerable.Range(0, 256)
         .Select(i => i / 255.0 <= 0.04045 ? i / 255.0 / 12.92 : Math.Pow((i / 255.0 + 0.055) / 1.055, 2.4))

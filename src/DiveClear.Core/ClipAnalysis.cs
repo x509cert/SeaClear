@@ -57,8 +57,10 @@ public static class ClipAnalysis
     /// 3-sample median. Then keeps only the samples needed for blending between keyframes to stay within about one 8-bit level
     /// of every fit. The first, last, and required samples are always kept. Other settings come from each fit unchanged and must
     /// blend linearly between required samples, as they do when the fits start from a correction timeline whose keyframes are required.
+    /// Set <paramref name="preserveRequiredFits"/> to keep a reference sample's exact fit instead of median-filtering it.
     /// </summary>
-    public static CorrectionKeyframe[] BuildKeyframes(IReadOnlyList<ClipSample> samples, IReadOnlyList<CorrectionSettings> fits)
+    public static CorrectionKeyframe[] BuildKeyframes(IReadOnlyList<ClipSample> samples, IReadOnlyList<CorrectionSettings> fits,
+        bool preserveRequiredFits = false)
     {
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(fits);
@@ -75,7 +77,7 @@ public static class ClipAnalysis
         for (int i = 0; i < count; i++)
         {
             var fit = fits[i];
-            if (i == 0 || i == count - 1)
+            if (i == 0 || i == count - 1 || preserveRequiredFits && samples[i].Required)
             {
                 smoothed[i] = fit;
                 continue;

@@ -14,10 +14,12 @@
         </StackPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
-                <TextBlock Text="Base filename" FontSize="18" FontWeight="SemiBold"/>
+                <Label x:Name="SaveAsLabel" Content="_Save as" Target="{Binding ElementName=BaseFileName}"
+                       Padding="0" Foreground="#E8F0F5" FontSize="18" FontWeight="SemiBold"/>
                 <TextBox x:Name="BaseFileName" Margin="0,12,0,10" Padding="6"
+                         AutomationProperties.LabeledBy="{Binding ElementName=SaveAsLabel}"
                          AutomationProperties.AutomationId="ExportBaseFileName"/>
-                <TextBlock Text="Keep the suggested name or enter a new one. The file extension, resolution, and next version number are added automatically."
+                <TextBlock Text="Edit this name to rename the saved copy. The file extension, resolution, and next version number are added automatically. The original keeps its name."
                            TextWrapping="Wrap" Foreground="#B7C8D2"/>
                 <local:VideoExportOptionsControl x:Name="VideoSettings" Visibility="Collapsed" Margin="0,18,0,0"/>
                 <TextBlock Text="After saving" FontWeight="SemiBold" Margin="0,18,0,8"/>
@@ -30,9 +32,28 @@
                 <TextBlock x:Name="BackgroundNote" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#F2B544" Margin="0,8,0,0"
                            Text="For videos, Archive opens the next item right away and encodes this one in the background. Progress appears in the status bar; the original moves to Original only after its save succeeds."/>
                 <CheckBox x:Name="QueueYouTubeChoice" Visibility="Collapsed" Margin="0,12,0,0"
-                          Content="Add to YouTube queue after export" Foreground="#4DDCC3" FontWeight="SemiBold"
+                          Foreground="#4DDCC3" FontWeight="SemiBold"
                           ToolTipService.ShowOnDisabled="True"
-                          AutomationProperties.AutomationId="ExportQueueYouTube"/>
+                          AutomationProperties.Name="Add to YouTube queue after export"
+                          AutomationProperties.AutomationId="ExportQueueYouTube">
+                    <CheckBox.Style>
+                        <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+                            <Style.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.5"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </CheckBox.Style>
+                    <StackPanel Orientation="Horizontal">
+                        <Border x:Name="YouTubeQueueBadge" Width="28" Height="20" CornerRadius="5"
+                                Background="#FF0033" Margin="6,0,8,0">
+                            <Path Data="M 0,0 L 0,10 L 8,5 Z" Fill="White"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="Add to YouTube queue after export" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </CheckBox>
                 <TextBlock x:Name="NameError" TextWrapping="Wrap" Foreground="#FFB5A7" Margin="0,10,0,0"
                            AutomationProperties.AutomationId="ExportNameError"/>
             </StackPanel>

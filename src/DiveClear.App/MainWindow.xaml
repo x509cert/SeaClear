@@ -233,9 +233,11 @@
                             AutomationProperties.AutomationId="AdjustmentsGroup">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="AdjustmentsGroupLabel" Text="Adjustments" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Button Content="Reset" Padding="6,5" FontSize="11" Click="Reset_Click" IsEnabled="{Binding CanEdit}"
-                                    ToolTip="Reset to neutral and restore rotation/full video range. Ctrl+Z instead restores the correction applied when the asset loaded."
-                                    AutomationProperties.AutomationId="ResetCorrection"/>
+                            <Button x:Name="MatchVideoColorButton" Content="Match color" Click="MatchVideoColor_Click"
+                                    Padding="6,5" FontSize="11" Margin="4,0,0,0" IsEnabled="{Binding CanAnalyzeClip}"
+                                    Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                                    AutomationProperties.AutomationId="MatchVideoColor"
+                                    ToolTip="Choose a reference frame and automatically match the video's color to it."/>
                             <Button x:Name="FloatAdjustmentsButton" Content="Float" Padding="6,5" FontSize="11" Margin="4,0,0,0"
                                     Click="FloatAdjustments_Click" ToolTip="Move adjustments into a separate window"
                                     AutomationProperties.AutomationId="FloatAdjustments"/>
@@ -783,8 +785,7 @@
                                     SmallChange="{Binding VideoFrameStep}" LargeChange="1" IsMoveToPointEnabled="True" Height="32"
                                     IsEnabled="{Binding CanScrub}" AutomationProperties.Name="Video position"
                                     AutomationProperties.AutomationId="VideoTimeline"
-                                    ContextMenuOpening="VideoTimeline_ContextMenuOpening"
-                                    ToolTip="Full source timeline. Purple diamonds mark correction keyframes; dimmed diamonds are outside the edited clip. Turquoise is playable; red cross-hatching marks cut sections. Click outside the clip to play from its start. Use Trim left/right, [ and ], or right-click to cut the edited video only; the original is never changed.">
+                                    ContextMenuOpening="VideoTimeline_ContextMenuOpening">
                                 <Slider.Resources>
                                     <DrawingBrush x:Key="VideoCutHatchBrush" TileMode="Tile" Viewport="0,0,8,8" ViewportUnits="Absolute"
                                                   Viewbox="0,0,8,8" ViewboxUnits="Absolute">
@@ -974,6 +975,10 @@
                 <DockPanel x:Name="AdjustmentsPanel" IsVisibleChanged="AdjustmentsPanel_IsVisibleChanged">
                     <WrapPanel x:Name="CorrectionTransferRow" DockPanel.Dock="Top" Margin="22,20,22,0"
                                AutomationProperties.AutomationId="CorrectionTransferRow">
+                        <Button Content="Reset" Padding="8,4" FontSize="11" Margin="0,0,4,0"
+                                Click="Reset_Click" IsEnabled="{Binding CanEdit}"
+                                ToolTip="Reset to neutral and restore rotation/full video range. Ctrl+Z instead restores the correction applied when the asset loaded."
+                                AutomationProperties.AutomationId="ResetCorrection"/>
                         <Button x:Name="CopyCorrectionButton" Content="Copy" Padding="8,4" FontSize="11" Margin="0,0,4,0"
                                 Click="CopyCorrection_Click" IsEnabled="{Binding CanEdit}"
                                 ToolTip="Copy this correction (Ctrl+Shift+C). Rotation, trims, and keyframes are not copied."

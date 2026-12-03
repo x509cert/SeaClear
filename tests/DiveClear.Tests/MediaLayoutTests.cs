@@ -658,9 +658,9 @@ internal static partial class Program
                     && new[] { "64 x 48", "5 fps", "00:00:02.000", "MP4", "MB" }.All(metadata.Text.Contains)
                     && FindVisuals<TextBlock>(window).Count(text => text.IsVisible && text.Text == editor.Metadata) == 1,
                     "Video dimensions/fps/duration/format/size were missing above the timeline or duplicated in the footer.");
-                Check(!FindVisuals<TextBlock>(window).Any(text => text.IsVisible
+                Check(timeline.ToolTip is null && !FindVisuals<TextBlock>(window).Any(text => text.IsVisible
                     && (text.Text.Contains("DRAG TO SCRUB") || text.Text.Contains("Drag left/right to scrub"))),
-                    "Scrub instruction text still uses video preview space.");
+                    "Scrub instructions still obscure the timeline or use video preview space.");
                 ((Button)window.FindName("SetCorrectionKeyframe")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(editor.CorrectionKeyframes.Count > 0, "The moved keyframe button no longer sets a keyframe.");
                 var trimLeft = (Button)window.FindName("TrimVideoLeft");

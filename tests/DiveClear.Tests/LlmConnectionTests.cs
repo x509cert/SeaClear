@@ -254,6 +254,97 @@ internal static partial class Program
             finally { dialog.Close(); }
         });
 
+        await TestAsync("Dialog text and rich-text scrollbars expose working line arrows in both directions", async () =>
+        {
+            string lines = string.Join(Environment.NewLine, Enumerable.Repeat(new string('W', 160), 60));
+            var text = new TextBox
+            {
+                Text = lines,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            var richText = new RichTextBox
+            {
+                Document = new System.Windows.Documents.FlowDocument(new System.Windows.Documents.Paragraph(
+                    new System.Windows.Documents.Run(lines))),
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            var panel = new Grid();
+            panel.RowDefinitions.Add(new RowDefinition());
+            panel.RowDefinitions.Add(new RowDefinition());
+            panel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
+            var shortText = new TextBox
+            {
+                Text = lines,
+                AcceptsReturn = true,
+                Padding = new Thickness(6, 4, 6, 4),
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            Grid.SetRow(richText, 1);
+            Grid.SetRow(shortText, 2);
+            panel.Children.Add(text);
+            panel.Children.Add(richText);
+            panel.Children.Add(shortText);
+            var dialog = new Window { Width = 420, Height = 320, Content = panel, ShowInTaskbar = false };
+            try
+            {
+                dialog.Show();
+                await Task.Yield();
+                dialog.UpdateLayout();
+                foreach (var control in new Control[] { text, richText })
+                {
+                    var viewer = FindVisuals<ScrollViewer>(control).First();
+                    var bar = FindVisuals<System.Windows.Controls.Primitives.ScrollBar>(control)
+                        .Single(value => value.Orientation == Orientation.Vertical);
+                    var up = (System.Windows.Controls.Primitives.RepeatButton)bar.Template.FindName("DecreaseLine", bar);
+                    var down = (System.Windows.Controls.Primitives.RepeatButton)bar.Template.FindName("IncreaseLine", bar);
+                    Check(up is { IsVisible: true, ActualHeight: > 0 } && down is { IsVisible: true, ActualHeight: > 0 }
+                        && FindVisuals<System.Windows.Shapes.Path>(up).Any()
+                        && FindVisuals<System.Windows.Shapes.Path>(down).Any()
+                        && up.Command == System.Windows.Controls.Primitives.ScrollBar.LineUpCommand
+                        && down.Command == System.Windows.Controls.Primitives.ScrollBar.LineDownCommand,
+                        $"{control.GetType().Name} did not show line-scrolling arrow buttons.");
+                    viewer.ScrollToTop();
+                    dialog.UpdateLayout();
+                    ((System.Windows.Input.RoutedCommand)down.Command).Execute(null, down);
+                    dialog.UpdateLayout();
+                    Check(viewer.VerticalOffset > 0 && viewer.VerticalOffset < viewer.ViewportHeight,
+                        $"{control.GetType().Name} down arrow did not scroll by less than one page.");
+                    ((System.Windows.Input.RoutedCommand)up.Command).Execute(null, up);
+                    dialog.UpdateLayout();
+                    Check(viewer.VerticalOffset == 0, $"{control.GetType().Name} up arrow did not reverse the line scroll.");
+                }
+                var horizontal = FindVisuals<System.Windows.Controls.Primitives.ScrollBar>(text)
+                    .Single(value => value.Orientation == Orientation.Horizontal);
+                var left = (System.Windows.Controls.Primitives.RepeatButton)horizontal.Template.FindName("DecreaseLine", horizontal);
+                var right = (System.Windows.Controls.Primitives.RepeatButton)horizontal.Template.FindName("IncreaseLine", horizontal);
+                Check(left is { IsVisible: true, ActualWidth: > 0 } && right is { IsVisible: true, ActualWidth: > 0 }
+                    && left.Command == System.Windows.Controls.Primitives.ScrollBar.LineLeftCommand
+                    && right.Command == System.Windows.Controls.Primitives.ScrollBar.LineRightCommand,
+                    "Horizontal text scrolling did not have left/right step arrows.");
+                var textViewer = FindVisuals<ScrollViewer>(text).First();
+                ((System.Windows.Input.RoutedCommand)right.Command).Execute(null, right);
+                dialog.UpdateLayout();
+                Check(textViewer.HorizontalOffset > 0 && textViewer.HorizontalOffset < textViewer.ViewportWidth,
+                    "The right arrow did not scroll horizontally by one step.");
+                ((System.Windows.Input.RoutedCommand)left.Command).Execute(null, left);
+                dialog.UpdateLayout();
+                Check(textViewer.HorizontalOffset == 0, "The left arrow did not reverse the horizontal step.");
+                var shortBar = FindVisuals<System.Windows.Controls.Primitives.ScrollBar>(shortText)
+                    .Single(value => value.Orientation == Orientation.Vertical);
+                var shortUp = (System.Windows.Controls.Primitives.RepeatButton)shortBar.Template.FindName("DecreaseLine", shortBar);
+                var shortDown = (System.Windows.Controls.Primitives.RepeatButton)shortBar.Template.FindName("IncreaseLine", shortBar);
+                Check(shortUp.IsVisible && shortDown.IsVisible && shortUp.ActualHeight > 0 && shortDown.ActualHeight > 0
+                    && shortUp.TranslatePoint(new Point(0, shortUp.ActualHeight), shortBar).Y
+                        <= shortDown.TranslatePoint(new Point(), shortBar).Y
+                    && shortDown.TranslatePoint(new Point(0, shortDown.ActualHeight), shortBar).Y <= shortBar.ActualHeight,
+                    "The line arrows overlapped or extended outside a short dialog text box.");
+            }
+            finally { dialog.Close(); }
+        });
+
         await TestAsync("LLM dialog offers editable provider models, keeps edits, saves selection and keys, and cancels on close", async () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm dialog", "config.json"));
