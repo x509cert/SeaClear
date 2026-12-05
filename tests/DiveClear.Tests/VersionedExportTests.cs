@@ -67,11 +67,10 @@ internal static partial class Program
                     && review.HorizontalAlignment == HorizontalAlignment.Center && review.IsVisible,
                     "Review controls were not between transport controls and metadata, or disappeared for photos.");
                 var save = review.Children.OfType<Button>().Single(button => button.Content.ToString() == "Save edited (Enter)");
-                var delete = review.Children.OfType<Button>().Single(button => button.Content.ToString() == "Delete (Del)");
+                var delete = review.Children.OfType<Button>().Single(button => button.Content.ToString() == "Recycle (Del)");
                 var keep = review.Children.OfType<Button>().Single(button => button.Content.ToString() == "Keep original (Space)");
-                Check(Equals(save.Background, delete.Background) && Equals(save.Foreground, delete.Foreground)
-                    && Equals(save.Background, keep.Background) && Equals(save.Foreground, keep.Foreground),
-                    "Save edited did not use the same colors as its neighboring review buttons.");
+                Check(!Equals(save.Background, keep.Background) && Equals(delete.Background, keep.Background),
+                    "Save edited should have a modest accent distinct from the neutral file actions.");
                 var header = ((Grid)window.Content).Children.OfType<Border>().Single(border => Grid.GetRow(border) == 0);
                 var openFolder = (Button)window.FindName("OpenFolderButton");
                 Check(openFolder == window.FindName("OpenFolderButton") && openFolder.IsVisible && openFolder.IsEnabled

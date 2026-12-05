@@ -13,6 +13,9 @@ public partial class ReferenceMatchWindow : Window
         this.editor = editor;
         InitializeComponent();
         DataContext = editor;
+        MatchStrength.PreviewMouseLeftButtonDown += (_, _) => editor.BeginEdit();
+        MatchStrength.PreviewMouseLeftButtonUp += (_, _) => editor.EndEdit();
+        MatchStrength.LostMouseCapture += (_, _) => editor.EndEdit();
     }
 
     private async void CaptureReference_Click(object sender, RoutedEventArgs e)
@@ -29,10 +32,26 @@ public partial class ReferenceMatchWindow : Window
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => editor.CancelColorMatch();
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
-    private void Window_Closed(object? sender, EventArgs e) => editor.CancelColorMatch();
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        editor.EndEdit();
+        editor.CancelColorMatch();
+    }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key is Key.Z or Key.Y && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (!e.IsRepeat)
+            {
+                if (e.Key == Key.Z)
+                    editor.UndoEdit();
+                else
+                    editor.RedoEdit();
+            }
+            e.Handled = true;
+            return;
+        }
         if (e.Key != Key.Escape)
             return;
         if (editor.IsMatchingColor)

@@ -84,7 +84,7 @@ internal static partial class Program
                 var transferRow = (WrapPanel)window.FindName("CorrectionTransferRow");
                 var reset = FindVisuals<Button>(window).Single(button =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "ResetCorrection");
-                Check(transferRow.Children[0] == reset && transferRow.Children[1] == window.FindName("CopyCorrectionButton"),
+                Check(transferRow.Children.IndexOf(reset) + 1 == transferRow.Children.IndexOf((UIElement)window.FindName("CopyCorrectionButton")),
                     "Reset did not appear immediately before Copy in the correction transfer row.");
                 await editor.OpenFolderAsync(folder);
                 await editor.ThumbnailsLoaded;
@@ -104,9 +104,9 @@ internal static partial class Program
                 var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(folder, "02-green.png"), preview: true), copied);
                 Check(EditorSettings(editor) == copied && ReadPixels(editor.EditedPreview!).SequenceEqual(expected.Pixels),
                     "Paste did not apply the copied correction to the preview.");
-                editor.RestoreLoadedCorrection();
+                editor.UndoEdit();
                 await WaitForPreview(editor);
-                Check(EditorSettings(editor) == loaded, "Restore after paste did not return to the photo's loaded correction.");
+                Check(EditorSettings(editor) == loaded, "Undo after paste did not return to the preceding correction.");
             }
             finally { window.Close(); }
         });

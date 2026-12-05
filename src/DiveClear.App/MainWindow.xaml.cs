@@ -14,8 +14,8 @@ namespace DiveClear.App;
 public partial class MainWindow : Window
 {
     public static RoutedUICommand DiagnosticsCommand { get; } = new("Diagnostics", nameof(DiagnosticsCommand), typeof(MainWindow));
-    public static RoutedUICommand RestoreCorrectionCommand { get; } = new("Restore loaded correction", nameof(RestoreCorrectionCommand),
-        typeof(MainWindow), new InputGestureCollection { new KeyGesture(Key.Z, ModifierKeys.Control) });
+    public static RoutedUICommand RestoreCorrectionCommand { get; } = new("Restore starting correction", nameof(RestoreCorrectionCommand),
+        typeof(MainWindow));
     private DiagnosticsWindow? diagnosticsWindow;
     internal FileActivityWindow? ActivityWindow { get; private set; }
     private LlmPromptWindow? promptWindow;
@@ -66,8 +66,6 @@ public partial class MainWindow : Window
     internal Task BlurScanTask { get; private set; } = Task.CompletedTask;
     /// <summary>The last LLM prompt gathering started from this window.</summary>
     internal Task LlmPromptTask { get; private set; } = Task.CompletedTask;
-    /// <summary>Completes once the startup hardware summary box has been populated.</summary>
-    internal Task HardwareDetectionTask { get; private set; } = Task.CompletedTask;
 
     public MainWindow() : this(new EditorViewModel()) { }
 
@@ -112,6 +110,7 @@ public partial class MainWindow : Window
         MediaToolbar.SizeChanged += (_, _) => ReserveMissingRedSpace();
         NameScope.SetNameScope(AdjustmentsPanel, NameScope.GetNameScope(this));
         DataContext = Editor;
+        InitializeWorkspace();
         ConnectPreferencesStore(loadSaved: App.IsInteractive);
         Editor.PropertyChanged += Editor_PreferencesChanged;
         // Keep selection bindings intact while the ribbon moves between windows.
@@ -126,21 +125,20 @@ public partial class MainWindow : Window
         Deactivated += (_, _) =>
         {
             HidePhotoHover();
-            HideStartupHardwarePopup();
+            EndOriginalHold();
+            Editor.EndEdit();
         };
         LocationChanged += (_, _) => UpdateFullscreenCoverage();
         SizeChanged += (_, _) => UpdateFullscreenCoverage();
         StateChanged += (_, _) => UpdateFullscreenCoverage();
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         BindRestoreCorrection(this);
-        HardwareDetectionTask = PopulateStartupHardwareAsync();
         if (App.IsInteractive)
             RefreshRecentFolders();
         Closing += Window_Closing;
         Closed += (_, _) =>
         {
             HidePhotoHover();
-            HideStartupHardwarePopup();
             SetBlurryScanIndicator(false);
             blurScanCancellation?.Cancel();
             blurScanCancellation?.Dispose();
@@ -160,47 +158,7 @@ public partial class MainWindow : Window
     internal void ApplyStartupLayout()
     {
         WindowState = WindowState.Maximized;
-        foreach (var section in new[] { RgbGainToggle, RgbLuminosityToggle, ColorCorrectionToggle })
-            section.IsChecked = section == RgbGainToggle;
-    }
-
-    private static readonly SolidColorBrush FullGpuBrush = CreateFrozenBrush(Color.FromRgb(0x4D, 0xDC, 0xC3));
-    private static readonly SolidColorBrush VideoGpuBrush = CreateFrozenBrush(Color.FromRgb(0x7F, 0xD4, 0xFF));
-    private static readonly SolidColorBrush CpuOnlyBrush = CreateFrozenBrush(Color.FromRgb(0xF6, 0xC7, 0x61));
-
-    private static SolidColorBrush CreateFrozenBrush(Color color)
-    {
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        return brush;
-    }
-
-    private async Task PopulateStartupHardwareAsync()
-    {
-        var detectTask = HardwareCapabilities.DetectAsync();
-        HardwareSummary summary = detectTask.IsCompletedSuccessfully
-            ? detectTask.Result
-            : await detectTask;
-        if (!isClosing)
-            ApplyHardwareSummary(summary);
-    }
-
-    internal void ShowStartupHardwarePopup() => StartupHardwarePopup.IsOpen = true;
-    internal void HideStartupHardwarePopup() => StartupHardwarePopup.IsOpen = false;
-
-    private void StartupHardwareTrigger_MouseEnter(object sender, MouseEventArgs e) => ShowStartupHardwarePopup();
-    private void StartupHardwareTrigger_MouseLeave(object sender, MouseEventArgs e) => HideStartupHardwarePopup();
-
-    internal void ApplyHardwareSummary(HardwareSummary summary)
-    {
-        StartupHardwareTitle.Text = summary.Title;
-        StartupHardwareDetails.Text = summary.Details;
-        StartupHardwareTitle.Foreground = summary.Mode switch
-        {
-            HardwareAccelerationMode.GpuFullFp64 => FullGpuBrush,
-            HardwareAccelerationMode.GpuVideoOnly => VideoGpuBrush,
-            _ => CpuOnlyBrush
-        };
+        LoadWorkspace();
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
@@ -380,8 +338,6 @@ public partial class MainWindow : Window
     private void Header_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         bool compact = HeaderGrid.ActualWidth < 1200;
-        FilesGroupLabel.Visibility = AdjustmentsGroupLabel.Visibility =
-            compact ? Visibility.Collapsed : Visibility.Visible;
         Grid.SetRow(LlmPromptButton, compact ? 1 : 0);
         Grid.SetColumn(LlmPromptButton, compact ? 0 : 1);
         LlmPromptButton.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(4, 0, 0, 0);
@@ -510,8 +466,8 @@ public partial class MainWindow : Window
         bool docked = adjustmentsWindow is null;
         Editor.MainPreviewCovered = covered;
         // A floating panel can sit above the fullscreen window or on another monitor, so it keeps updating.
-        ParadeChart.Suspended = covered && docked;
-        Editor.ScopesVisible = AdjustmentsPanel.IsVisible && !(covered && docked);
+        ParadeChart.Suspended = (covered && docked) || ScopeVisibilityToggle.IsChecked != true;
+        Editor.ScopesVisible = AdjustmentsPanel.IsVisible && ScopeVisibilityToggle.IsChecked == true && !(covered && docked);
     }
 
     private static bool Covers(Window top, Window bottom)
@@ -645,10 +601,17 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private IReadOnlyList<BlurryPhotoCandidate>? cachedBlurryCandidates;
+    private double cachedBlurThreshold;
+    private string? cachedBlurryFolder;
+
     private void Editor_FolderOpened(object? sender, EventArgs e)
     {
-        HideStartupHardwarePopup();
         blurScanCancellation?.Cancel();
+        SetBlurryScanIndicator(false);
+        cachedBlurryCandidates = null;
+        cachedBlurryFolder = null;
+        Editor.SetBlurryPhotosNotification(0);
         BlurryWindow?.Close();
         if ((App.IsInteractive || customRecentFoldersStore is not null) && !string.IsNullOrEmpty(Editor.WorkingFolder))
         {
@@ -657,7 +620,7 @@ public partial class MainWindow : Window
             RecentFoldersPanel.Visibility = updated.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         if (App.IsInteractive && generalPreferences.ScanBlurryPhotos)
-            BlurScanTask = CheckForBlurryPhotosAsync();
+            BlurScanTask = CheckForBlurryPhotosAsync(reviewResults: false);
     }
 
     private async void ViewBlurryPhotos_Click(object sender, RoutedEventArgs e)
@@ -698,14 +661,25 @@ public partial class MainWindow : Window
 
     internal async Task<BlurryPhotosWindow?> CheckForBlurryPhotosAsync(
         double? blurThreshold = null,
-        bool openEvenIfNoneBelowDefault = false)
+        bool openEvenIfNoneBelowDefault = false,
+        bool reviewResults = true)
     {
         double threshold = blurThreshold ?? generalPreferences.BlurSensitivity;
+        if (reviewResults && blurThreshold is null && cachedBlurryCandidates is not null
+            && string.Equals(cachedBlurryFolder, Editor.WorkingFolder, StringComparison.OrdinalIgnoreCase)
+            && !isClosing && IsVisible)
+            return openEvenIfNoneBelowDefault || cachedBlurryCandidates.Any(item => item.SharpnessScore < cachedBlurThreshold)
+                ? ShowBlurryPhotosReview(cachedBlurryCandidates, cachedBlurThreshold)
+                : null;
+
         blurScanCancellation?.Cancel();
         blurScanCancellation?.Dispose();
         var cancellation = new CancellationTokenSource();
         blurScanCancellation = cancellation;
         string scannedFolder = Editor.WorkingFolder;
+        cachedBlurryCandidates = null;
+        cachedBlurryFolder = null;
+        Editor.SetBlurryPhotosNotification(0);
 
         SetBlurryScanIndicator(true);
         IReadOnlyList<BlurryPhotoCandidate> scanned;
@@ -724,16 +698,37 @@ public partial class MainWindow : Window
                 SetBlurryScanIndicator(false);
         }
 
-        bool hasMatches = openEvenIfNoneBelowDefault
-            ? scanned.Count > 0
-            : scanned.Any(item => item.SharpnessScore < threshold);
         if (cancellation.IsCancellationRequested || isClosing || !IsVisible
-            || !string.Equals(Editor.WorkingFolder, scannedFolder, StringComparison.OrdinalIgnoreCase)
-            || !hasMatches)
+            || !string.Equals(Editor.WorkingFolder, scannedFolder, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        int matchCount = scanned.Count(item => item.SharpnessScore < threshold);
+        if (!reviewResults)
+        {
+            cachedBlurryCandidates = scanned;
+            cachedBlurryFolder = scannedFolder;
+            cachedBlurThreshold = threshold;
+            Editor.SetBlurryPhotosNotification(matchCount);
+            return null;
+        }
+
+        if (!(openEvenIfNoneBelowDefault ? scanned.Count > 0 : matchCount > 0))
+            return null;
+
+        return ShowBlurryPhotosReview(scanned, threshold);
+    }
+
+    private BlurryPhotosWindow? ShowBlurryPhotosReview(IReadOnlyList<BlurryPhotoCandidate> scanned, double threshold)
+    {
+        cachedBlurryCandidates = null;
+        cachedBlurryFolder = null;
+        Editor.SetBlurryPhotosNotification(0);
+        var candidates = scanned.Where(item => File.Exists(item.Path)).ToArray();
+        if (candidates.Length == 0)
             return null;
 
         BlurryWindow?.Close();
-        var dialog = new BlurryPhotosWindow(Editor, scanned, threshold) { Owner = this };
+        var dialog = new BlurryPhotosWindow(Editor, candidates, threshold) { Owner = this };
         BlurryWindow = dialog;
         dialog.Closed += (_, _) =>
         {
@@ -1088,7 +1083,12 @@ public partial class MainWindow : Window
         Editor.ExportFade = options.SelectedFade;
     }
 
-    private void Reset_Click(object sender, RoutedEventArgs e) => Editor.Reset();
+    private void Reset_Click(object sender, RoutedEventArgs e)
+    {
+        CancelFocusedNumericEdit();
+        if (Editor.CanEdit && (ConfirmResetAllEdits?.Invoke() ?? true))
+            Editor.Reset();
+    }
     private void MatchVideoColor_Click(object sender, RoutedEventArgs e)
     {
         if (ColorMatchWindow is { } existing)
@@ -1195,10 +1195,16 @@ public partial class MainWindow : Window
             (_, _) => RestoreLoadedCorrection(), (_, e) => e.CanExecute = Editor.CanEdit));
         window.PreviewKeyDown += async (_, e) =>
         {
-            if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control)
+            if (e.Key is Key.Z or Key.Y && Keyboard.Modifiers == ModifierKeys.Control)
             {
                 if (!e.IsRepeat)
-                    RestoreLoadedCorrection();
+                {
+                    CancelFocusedNumericEdit();
+                    if (e.Key == Key.Z)
+                        Editor.UndoEdit();
+                    else
+                        Editor.RedoEdit();
+                }
                 e.Handled = true;
             }
             else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key is Key.C or Key.V or Key.Z)
@@ -1660,7 +1666,8 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (VideoTimeline.ContextMenu.IsOpen || CancelEditorTool(e))
+        if (VideoTimeline.ContextMenu.IsOpen || CancelEditorTool(e)
+            || e.Key == Key.Space && HoldOriginalButton.IsKeyboardFocusWithin)
             return;
         if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
         {

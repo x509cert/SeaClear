@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace DiveClear.App;
@@ -11,8 +12,10 @@ public partial class DiagnosticsWindow : Window
     private readonly GpuDiagnostics gpu = new();
     private readonly DispatcherTimer timer;
     private readonly EditorViewModel? editor;
+    private bool closed;
     internal bool IsSampling => timer.IsEnabled;
     internal Task GpuSamplingCompletion => gpu.Completion;
+    internal Task HardwareDetectionTask { get; }
     internal DiagnosticsHistory History { get; } = new();
 
     public DiagnosticsWindow() : this(null) { }
@@ -21,6 +24,8 @@ public partial class DiagnosticsWindow : Window
     {
         this.editor = editor;
         InitializeComponent();
+        MeasuredChangesPanel.DataContext = editor;
+        MeasuredChangesPanel.Visibility = editor is null ? Visibility.Collapsed : Visibility.Visible;
         CpuUtilizationGraph.History = MemoryGraph.History = AllocationGraph.History = CollectionGraph.History
             = GpuMemoryGraph.History = GpuUtilizationGraph.History = GpuEnginesGraph.History = History;
         CommandBindings.Add(new CommandBinding(MainWindow.DiagnosticsCommand, (_, _) => Close()));
@@ -28,6 +33,7 @@ public partial class DiagnosticsWindow : Window
         timer.Tick += Refresh;
         Closed += (_, _) =>
         {
+            closed = true;
             timer.Stop();
             timer.Tick -= Refresh;
             diagnostics.Dispose();
@@ -35,6 +41,24 @@ public partial class DiagnosticsWindow : Window
         };
         Sample();
         timer.Start();
+        HardwareDetectionTask = PopulateHardwareAsync();
+    }
+
+    private async Task PopulateHardwareAsync()
+    {
+        var summary = await HardwareCapabilities.DetectAsync();
+        if (closed)
+            return;
+        RenderingHardwareTitle.Text = summary.Title;
+        RenderingHardwareDetails.Text = summary.Details;
+        var brush = new SolidColorBrush(summary.Mode switch
+        {
+            HardwareAccelerationMode.GpuFullFp64 => Color.FromRgb(0x4D, 0xDC, 0xC3),
+            HardwareAccelerationMode.GpuVideoOnly => Color.FromRgb(0x7F, 0xD4, 0xFF),
+            _ => Color.FromRgb(0xF6, 0xC7, 0x61)
+        });
+        brush.Freeze();
+        RenderingHardwareTitle.Foreground = brush;
     }
 
     private void Refresh(object? sender, EventArgs e)

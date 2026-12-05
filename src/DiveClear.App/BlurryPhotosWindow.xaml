@@ -30,7 +30,7 @@
                 <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"
                            AutomationProperties.AutomationId="BlurryPhotosTitle"/>
             </DockPanel>
-            <TextBlock Text="Hover over any photo to view a larger preview inside this window. All photos are marked for deletion (Recycle Bin) by default — uncheck any you want to keep."
+            <TextBlock Text="Hover over any photo to view a larger preview inside this window. No photos are selected by default — deliberately mark the photos you want to move to the Recycle Bin."
                        Foreground="#9EB2BE" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
         </StackPanel>
 

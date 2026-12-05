@@ -31,7 +31,10 @@ public partial class BlurryPhotosWindow : Window
         InitializeComponent();
 
         foreach (var candidate in allCandidates)
+        {
+            candidate.IsMarkedForDeletion = false;
             candidate.PropertyChanged += Candidate_PropertyChanged;
+        }
 
         SensitivitySlider.Value = Math.Clamp(initialThreshold, SensitivitySlider.Minimum, SensitivitySlider.Maximum);
         initializing = false;

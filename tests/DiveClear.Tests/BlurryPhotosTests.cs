@@ -93,28 +93,42 @@ internal static partial class Program
                         <= filterPhotos.TranslatePoint(new Point(), window).X,
                     "Looking for blurry photos indicator or View Blurry photos button was missing or misplaced.");
 
-                var scanTask = window.CheckForBlurryPhotosAsync();
+                var scanTask = window.CheckForBlurryPhotosAsync(reviewResults: false);
                 window.UpdateLayout();
                 Check(scanIndicator.Visibility == Visibility.Visible
                     && scanIndicator.TranslatePoint(new Point(scanIndicator.ActualWidth, 0), window).X
                         <= viewBlurryButton.TranslatePoint(new Point(), window).X,
                     "Looking for blurry photos indicator did not appear to the left of View Blurry photos while scanning.");
-                var dialog = await scanTask;
+                var automaticDialog = await scanTask;
                 Check(scanIndicator.Visibility == Visibility.Collapsed,
                     "Looking for blurry photos indicator stayed visible after the scan finished.");
+                Check(automaticDialog is null && window.BlurryWindow is null
+                    && window.Editor.HasBlurryPhotosNotification
+                    && window.Editor.BlurryPhotosReviewLabel == "Review blurry photos (2)"
+                    && window.Editor.BlurryPhotosNotificationText.Contains("2 potentially blurry photos", StringComparison.Ordinal)
+                    && recycledPaths.Count == 0,
+                    "Automatic blur scan opened a dialog, changed files, or did not publish its review notification.");
+
+                var dialog = await window.CheckForBlurryPhotosAsync();
                 Check(dialog is not null && dialog.IsVisible && dialog.Owner == window,
-                    "Blurry photos dialog did not open for a folder containing blurry photos.");
+                    "Explicit review did not open the cached blurry photos.");
+                Check(!window.Editor.HasBlurryPhotosNotification,
+                    "Opening the blur review did not clear the notification.");
                 Check(dialog!.Candidates.Count == 2
-                    && dialog.Candidates.All(item => item.IsMarkedForDeletion)
+                    && dialog.Candidates.All(item => !item.IsMarkedForDeletion)
                     && dialog.Candidates.Any(item => item.Path == Path.GetFullPath(blurry1Path))
                     && dialog.Candidates.Any(item => item.Path == Path.GetFullPath(blurry2Path))
                     && dialog.Candidates.All(item => !item.Path.EndsWith("01-sharp.png", StringComparison.OrdinalIgnoreCase))
                     && dialog.Candidates.All(item => !item.Path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
                     && dialog.Candidates[0].SharpnessScore <= dialog.Candidates[1].SharpnessScore,
-                    "Blurry photos dialog did not select only blurry photos, mark all by default, exclude videos, or sort blurriest-first.");
-                Check(dialog.DeleteMarkedButton.Content.ToString() == "Delete marked (2)"
-                    && dialog.DeleteMarkedButton.IsEnabled,
+                    "Blurry photos dialog did not show only blurry photos without selecting any for deletion, exclude videos, or sort blurriest-first.");
+                Check(dialog.DeleteMarkedButton.Content.ToString() == "Delete marked"
+                    && !dialog.DeleteMarkedButton.IsEnabled,
                     $"Unexpected Delete marked button label: '{dialog.DeleteMarkedButton.Content}'.");
+                dialog.DeleteMarkedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.DeleteTask;
+                Check(recycledPaths.Count == 0 && dialog.IsVisible,
+                    "Delete marked recycled photos or closed the review without deliberate selection.");
 
                 // Hovering over a thumbnail shows a bordered preview fitted inside the dialog and hides cleanly on leave.
                 dialog.ShowFullscreenHover(dialog.Candidates[0]);
@@ -155,13 +169,15 @@ internal static partial class Program
                     && File.Exists(blurry1Path) && File.Exists(blurry2Path) && File.Exists(sharpPath),
                     "Close deleted files or did not close the blurry photos dialog.");
 
-                // Reopen, uncheck one photo, and click Delete marked.
+                // Reopen with nothing selected, deliberately mark one photo, and click Delete marked.
                 dialog = await window.CheckForBlurryPhotosAsync();
                 Check(dialog is not null, "Blurry photos dialog did not reopen when blurry photos remained.");
-                var keepItem = dialog!.Candidates.Single(item => item.Path == Path.GetFullPath(blurry2Path));
-                keepItem.IsMarkedForDeletion = false;
+                Check(dialog!.Candidates.All(item => !item.IsMarkedForDeletion),
+                    "Reopening review restored old deletion selections.");
+                var deleteItem = dialog.Candidates.Single(item => item.Path == Path.GetFullPath(blurry1Path));
+                deleteItem.IsMarkedForDeletion = true;
                 Check(dialog.DeleteMarkedButton.Content.ToString() == "Delete marked (1)",
-                    $"Unchecking a photo did not update Delete marked count: '{dialog.DeleteMarkedButton.Content}'.");
+                    $"Marking a photo did not update Delete marked count: '{dialog.DeleteMarkedButton.Content}'.");
 
                 dialog.DeleteMarkedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.DeleteTask;
@@ -183,8 +199,29 @@ internal static partial class Program
                 File.Copy(sharpPath, Path.Combine(sharpOnlyFolder, "sharp.png"));
                 await window.Editor.OpenFolderAsync(sharpOnlyFolder);
                 await WaitForPreview(window.Editor);
+                Check(!window.Editor.HasBlurryPhotosNotification,
+                    "Changing folders retained a stale blur notification.");
                 Check(await window.CheckForBlurryPhotosAsync() is null && window.BlurryWindow is null,
                     "A folder with only sharp photos still opened the blurry photos dialog.");
+
+                await window.Editor.OpenFolderAsync(folder);
+                await WaitForPreview(window.Editor);
+                await window.CheckForBlurryPhotosAsync(reviewResults: false);
+                Check(window.Editor.HasBlurryPhotosNotification, "Blur findings were not restored for the original folder.");
+                await window.Editor.OpenFolderAsync(sharpOnlyFolder);
+                await WaitForPreview(window.Editor);
+                Check(!window.Editor.HasBlurryPhotosNotification
+                    && await window.CheckForBlurryPhotosAsync() is null,
+                    "Explicit review reused cached blur findings from a different folder.");
+
+                await window.Editor.OpenFolderAsync(folder);
+                await WaitForPreview(window.Editor);
+                var staleScan = window.CheckForBlurryPhotosAsync(reviewResults: false);
+                await window.Editor.OpenFolderAsync(sharpOnlyFolder);
+                await staleScan;
+                await WaitForPreview(window.Editor);
+                Check(!window.Editor.HasBlurryPhotosNotification && window.BlurryWindow is null,
+                    "A canceled scan published stale findings after the folder changed.");
             }
             finally
             {

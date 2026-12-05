@@ -205,6 +205,7 @@ public sealed partial class EditorViewModel
     {
         if (referenceMatch is not { } match)
             return;
+        using var edit = TrackEdit();
         double strength = referenceMatchStrength / 100;
         var fits = match.Before.Select((before, i) => before with
         {

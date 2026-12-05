@@ -140,7 +140,7 @@
     </Window.Resources>
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="82"/>
+            <RowDefinition Height="64"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="42"/>
@@ -217,6 +217,14 @@
                     <Button x:Name="LlmConnectionButton" Content="Configure" Click="LlmConnection_Click" Padding="8,7" FontSize="11" Margin="0,0,6,0"
                             ToolTip="Configure LLM providers and YouTube credentials, sign-in, and defaults (Ctrl+Shift+K)"
                             AutomationProperties.Name="Configure" AutomationProperties.AutomationId="LlmConnection"/>
+                    <ToggleButton x:Name="PanelToolsButton" Content="Panels" Style="{StaticResource ToolToggle}" Padding="10,8"
+                                  ToolTip="Show, hide, float or dock the Files and Adjustments panels."
+                                  AutomationProperties.AutomationId="PanelTools"/>
+                    <Popup x:Name="PanelToolsPopup" PlacementTarget="{Binding ElementName=PanelToolsButton}" Placement="Bottom"
+                           IsOpen="{Binding IsChecked, ElementName=PanelToolsButton, Mode=TwoWay}" StaysOpen="False"
+                           AllowsTransparency="True">
+                      <Border Background="#14212A" BorderBrush="#344A57" BorderThickness="1" CornerRadius="6" Padding="8">
+                       <StackPanel>
                     <Border x:Name="FilesGroup" Style="{StaticResource HeaderGroup}"
                             Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}"
                             AutomationProperties.AutomationId="FilesGroup">
@@ -233,11 +241,6 @@
                             AutomationProperties.AutomationId="AdjustmentsGroup">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="AdjustmentsGroupLabel" Text="Adjustments" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Button x:Name="MatchVideoColorButton" Content="Match color" Click="MatchVideoColor_Click"
-                                    Padding="6,5" FontSize="11" Margin="4,0,0,0" IsEnabled="{Binding CanAnalyzeClip}"
-                                    Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
-                                    AutomationProperties.AutomationId="MatchVideoColor"
-                                    ToolTip="Choose a reference frame and automatically match the video's color to it."/>
                             <Button x:Name="FloatAdjustmentsButton" Content="Float" Padding="6,5" FontSize="11" Margin="4,0,0,0"
                                     Click="FloatAdjustments_Click" ToolTip="Move adjustments into a separate window"
                                     AutomationProperties.AutomationId="FloatAdjustments"/>
@@ -246,6 +249,9 @@
                                     AutomationProperties.Name="Hide adjustments" AutomationProperties.AutomationId="ToggleAdjustments"/>
                         </StackPanel>
                     </Border>
+                       </StackPanel>
+                      </Border>
+                    </Popup>
                     <Button x:Name="AboutButton" Click="About_Click" Padding="10" Margin="8,0,0,0"
                             ToolTip="About SeaClear" AutomationProperties.Name="About SeaClear"
                             AutomationProperties.AutomationId="About">
@@ -280,8 +286,17 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <DockPanel x:Name="MediaTitleStrip">
-                    <StackPanel x:Name="MediaToolbar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                <Grid x:Name="MediaTitleStrip">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="MediaToolbar" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
                         <Button x:Name="StarButton" Click="Star_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding CanStar}"
                                 ToolTip="{Binding StarToolTip}" AutomationProperties.Name="Star"
                                 AutomationProperties.AutomationId="Star">
@@ -325,7 +340,28 @@
                             <Path Width="20" Height="20" Stroke="#E8F0F4" StrokeThickness="2"
                                   Data="M 1,7 L 1,1 7,1 M 13,1 L 19,1 19,7 M 19,13 L 19,19 13,19 M 7,19 L 1,19 1,13"/>
                         </Button>
-                        <Button Click="VerticalSplit_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding HasImage}"
+                    </StackPanel>
+                    <WrapPanel Grid.Row="1" Grid.ColumnSpan="3" Orientation="Horizontal" Margin="0,0,0,6"
+                                Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
+                        <TextBlock Text="View:" VerticalAlignment="Center" Foreground="#9EB2BE" Margin="0,0,8,0"/>
+                        <Button x:Name="OriginalViewButton" Content="Original" Click="OriginalView_Click" Padding="10,5" Margin="0,0,4,0"
+                                IsEnabled="{Binding HasImage}" AutomationProperties.AutomationId="OriginalView"
+                                ToolTip="Show the full original without changing edits.">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsSplit}" Value="False"/>
+                                                <Condition Binding="{Binding ShowOriginal}" Value="True"/>
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Background" Value="#38645F"/>
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Split" Click="VerticalSplit_Click" Padding="10,5" Margin="0,0,4,0" IsEnabled="{Binding HasImage}"
                                 ToolTip="Split vertically: original left, edited right"
                                 AutomationProperties.Name="Vertical split" AutomationProperties.AutomationId="VerticalSplit">
                             <Button.Style>
@@ -337,28 +373,35 @@
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
-                            <Path Width="20" Height="20" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="2" Data="M 10,1 L 10,19"/>
                         </Button>
-                        <Button Click="ToggleOriginal_Click" Padding="10,7" Margin="0,0,6,6" IsEnabled="{Binding HasImage}"
-                                ToolTip="Toggle full-frame original / edited"
-                                AutomationProperties.Name="Toggle original and edited" AutomationProperties.AutomationId="ShowOriginal">
+                        <Button x:Name="EditedViewButton" Content="Edited" Click="EditedView_Click" Padding="10,5" Margin="0,0,4,0" IsEnabled="{Binding HasImage}"
+                                ToolTip="Show the full edited image"
+                                AutomationProperties.Name="Edited" AutomationProperties.AutomationId="ShowOriginal">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ShowOriginal}" Value="True">
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsSplit}" Value="False"/>
+                                                <Condition Binding="{Binding ShowOriginal}" Value="False"/>
+                                            </MultiDataTrigger.Conditions>
                                             <Setter Property="Background" Value="#38645F"/>
-                                        </DataTrigger>
+                                        </MultiDataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
-                            <Grid Width="20" Height="20">
-                                <Ellipse Stroke="#E8F0F4" StrokeThickness="2" Margin="2"/>
-                                <Path Stroke="#E8F0F4" StrokeThickness="2" Data="M 2,18 L 18,2"/>
-                            </Grid>
                         </Button>
-                    </StackPanel>
-                    <StackPanel x:Name="MediaInfoPanel" DockPanel.Dock="Left" Margin="0,0,14,0" VerticalAlignment="Center">
+                        <Button x:Name="HoldOriginalButton" Content="Hold for original" Padding="8,4" Margin="8,0,0,0" FontSize="11"
+                                PreviewMouseLeftButtonDown="HoldOriginal_Down" PreviewMouseLeftButtonUp="HoldOriginal_Up"
+                                LostMouseCapture="HoldOriginal_LostCapture" PreviewKeyDown="HoldOriginal_KeyDown" PreviewKeyUp="HoldOriginal_KeyUp"
+                                LostKeyboardFocus="HoldOriginal_LostFocus"
+                                ToolTip="Hold the mouse button or Space here to temporarily see the original; release to restore your view."
+                                AutomationProperties.AutomationId="HoldOriginal"/>
+                        <TextBlock Text="{Binding StartingCorrectionLabel}" VerticalAlignment="Center" Foreground="#4DDCC3"
+                                   FontSize="11" Margin="12,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="220"
+                                   ToolTip="{Binding StartingCorrectionLabel}" AutomationProperties.AutomationId="StartingCorrection"/>
+                    </WrapPanel>
+                    <StackPanel x:Name="MediaInfoPanel" Margin="0,0,14,0" VerticalAlignment="Center">
                         <Grid HorizontalAlignment="Left">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -417,7 +460,7 @@
                         </Border>
                     </StackPanel>
                     <!-- Fills the space between the file details and the toolbar; never taller than the toolbar, so it cannot move the preview. -->
-                    <Border x:Name="MissingRedNotice" Margin="0,0,8,0" Padding="8,4" Background="#332C2436"
+                    <Border x:Name="MissingRedNotice" Grid.Column="1" Margin="0,0,8,0" Padding="8,4" Background="#332C2436"
                             BorderBrush="#C0A7FF" BorderThickness="1" CornerRadius="4" Cursor="Hand"
                             HorizontalAlignment="Center" VerticalAlignment="Center"
                             MaxHeight="{Binding ActualHeight, ElementName=MediaToolbar}"
@@ -426,7 +469,7 @@
                             AutomationProperties.AutomationId="MissingRedNotice">
                         <Border.ToolTip>
                             <TextBlock MaxWidth="360" TextWrapping="Wrap"
-                                       Text="The source has very low or missing red. Click this notice to expand Color and detail and apply a 50% Apply Red Filter starting point (Ctrl+Z reverts). Shown when the displayed source averages at most 1/255 red (with green or blue at least 10/255), or at most 20/255 red and 12% of the stronger green/blue channel (when green or blue averages at least 25/255). Fully transparent pixels are ignored."/>
+                                       Text="The source has very low or missing red. Click this notice to expand Underwater recovery and apply a 50% Apply Red Filter starting point (Ctrl+Z reverts). Shown when the displayed source averages at most 1/255 red (with green or blue at least 10/255), or at most 20/255 red and 12% of the stronger green/blue channel (when green or blue averages at least 25/255). Fully transparent pixels are ignored."/>
                         </Border.ToolTip>
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -443,7 +486,7 @@
                                        TextWrapping="Wrap" TextTrimming="WordEllipsis" Foreground="#E5D8FF" FontSize="11"/>
                         </Grid>
                     </Border>
-                </DockPanel>
+                </Grid>
                 <Border x:Name="PreviewSurface" Grid.Row="1" Background="#091219" BorderBrush="#243641"
                         BorderThickness="1" CornerRadius="10" ClipToBounds="True" Focusable="True"
                         PreviewMouseLeftButtonDown="Preview_PreviewMouseLeftButtonDown"
@@ -597,43 +640,6 @@
                                                 <TextBlock Text="New to SeaClear? See how it works" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
-                                        <Border x:Name="StartupHardwareTrigger" HorizontalAlignment="Left" Margin="0,4,0,0" Padding="0,5"
-                                                Background="Transparent"
-                                                Cursor="Hand" MouseEnter="StartupHardwareTrigger_MouseEnter" MouseLeave="StartupHardwareTrigger_MouseLeave"
-                                                AutomationProperties.Name="Technical rendering details"
-                                                AutomationProperties.AutomationId="StartupHardwareTrigger">
-                                            <StackPanel Orientation="Horizontal">
-                                                <Grid Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
-                                                    <Ellipse Stroke="#9EB2BE" StrokeThickness="1.3"/>
-                                                    <TextBlock Text="i" FontSize="10" FontWeight="Bold" Foreground="#9EB2BE"
-                                                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
-                                                </Grid>
-                                                <TextBlock Text="Technical rendering details..." Foreground="#9EB2BE" FontSize="12" VerticalAlignment="Center"/>
-                                            </StackPanel>
-                                        </Border>
-                                        <Popup x:Name="StartupHardwarePopup" PlacementTarget="{Binding ElementName=StartupHardwareTrigger}"
-                                               Placement="Bottom" VerticalOffset="8" AllowsTransparency="True"
-                                               StaysOpen="True" IsHitTestVisible="False" Focusable="False"
-                                               AutomationProperties.AutomationId="StartupHardwarePopup">
-                                            <Border x:Name="StartupHardwareBox" Padding="18,12"
-                                                    Background="#F713222C" BorderBrush="#4DDCC3" BorderThickness="1.5" CornerRadius="8"
-                                                    AutomationProperties.Name="Processing hardware"
-                                                    AutomationProperties.AutomationId="StartupHardwareBox">
-                                                <Border.Effect>
-                                                    <DropShadowEffect Color="Black" BlurRadius="20" ShadowDepth="0" Opacity="0.8"/>
-                                                </Border.Effect>
-                                                <StackPanel>
-                                                    <TextBlock x:Name="StartupHardwareTitle" Text="Detecting graphics and CPU..."
-                                                               FontSize="12.5" FontWeight="SemiBold" Foreground="#4DDCC3"
-                                                               TextAlignment="Left" TextWrapping="NoWrap"
-                                                               AutomationProperties.AutomationId="StartupHardwareTitle"/>
-                                                    <TextBlock x:Name="StartupHardwareDetails" FontSize="11.5" LineHeight="19"
-                                                               Foreground="#9EB2BE" TextAlignment="Left" TextWrapping="NoWrap"
-                                                               Margin="0,6,0,0"
-                                                               AutomationProperties.AutomationId="StartupHardwareDetails"/>
-                                                </StackPanel>
-                                            </Border>
-                                        </Popup>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Top">
                                         <Button x:Name="ChooseFolderButton" Content="Choose a folder" Click="OpenFolder_Click"
@@ -764,19 +770,19 @@
                         </Grid.Resources>
                         <Button x:Name="TrimVideoLeft" Grid.Column="0" Style="{StaticResource VideoTrimButton}" Margin="0,0,8,0"
                                 Click="TrimVideoLeft_Click" IsEnabled="{Binding CanTrimVideoLeft}"
-                                AutomationProperties.Name="Trim left" AutomationProperties.AutomationId="TrimVideoLeft"
-                                ToolTip="Trim left ([): start the edited video at the displayed frame. The original file is never changed.">
+                                AutomationProperties.Name="Set start" AutomationProperties.AutomationId="TrimVideoLeft"
+                                ToolTip="Set start ([): keep the displayed frame as the first frame. The original file is never changed.">
                             <StackPanel Orientation="Horizontal">
                                 <Path Style="{StaticResource VideoTrimIcon}" Data="M 0,0 L 2,0 2,12 0,12 Z M 3,6 L 11,0 11,12 Z" Margin="0,0,6,0"/>
-                                <TextBlock Text="Trim left"/>
+                                <TextBlock Text="Set start"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="TrimVideoRight" Grid.Column="2" Style="{StaticResource VideoTrimButton}" Margin="8,0,0,0"
                                 Click="TrimVideoRight_Click" IsEnabled="{Binding CanTrimVideoRight}"
-                                AutomationProperties.Name="Trim right" AutomationProperties.AutomationId="TrimVideoRight"
-                                ToolTip="Trim right (]): end the edited video at the displayed frame. The original file is never changed.">
+                                AutomationProperties.Name="Set end" AutomationProperties.AutomationId="TrimVideoRight"
+                                ToolTip="Set end (]): keep the displayed frame as the last frame. The original file is never changed.">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="Trim right"/>
+                                <TextBlock Text="Set end"/>
                                 <Path Style="{StaticResource VideoTrimIcon}" Data="M 0,0 L 8,6 0,12 Z M 9,0 L 11,0 11,12 9,12 Z" Margin="6,0,0,0"/>
                             </StackPanel>
                         </Button>
@@ -882,11 +888,11 @@
                                     AutomationProperties.AutomationId="VideoKeyframeMarkers"/>
                         </Grid>
                     </Grid>
-                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0"
-                                Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}">
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                         <TextBlock Text="{Binding VideoTrimLabel}" Foreground="#4DDCC3" FontSize="11" VerticalAlignment="Center"
                                    AutomationProperties.AutomationId="VideoTrimRange"/>
                         <Button x:Name="RestoreVideoTrim" Content="Restore full video" Click="RestoreVideoCuts_Click"
+                                Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}"
                                 IsEnabled="{Binding CanRestoreVideoCuts}" Margin="10,0,0,0" Padding="8,2" FontSize="11"
                                 AutomationProperties.AutomationId="RestoreVideoTrim"
                                 ToolTip="Undo both trims and keep the full video. The original file is never changed."/>
@@ -923,21 +929,25 @@
                                 </ComboBox>
                                 <Button x:Name="RemoveCorrectionKeyframe" Content="Remove keyframe" Click="RemoveCorrectionKeyframe_Click"
                                         IsEnabled="{Binding CanRemoveCorrectionKeyframe}" AutomationProperties.AutomationId="RemoveCorrectionKeyframe"
-                                        ToolTip="Remove the keyframe at the displayed frame. Ctrl+Z restores the loaded correction and clears all keyframes."/>
+                                        ToolTip="Remove the keyframe at the displayed frame. Ctrl+Z undoes this edit."/>
                             </WrapPanel>
                         </Border>
                     </WrapPanel>
                 </StackPanel>
                 <WrapPanel x:Name="ReviewControls" Grid.Row="3" HorizontalAlignment="Center" Margin="0,6,0,0"
                            AutomationProperties.AutomationId="ReviewControls">
-                    <Button Content="Delete (Del)" Click="Delete_Click" Margin="0,0,8,0" Padding="12,6"
+                    <Button Content="Recycle (Del)" Click="Delete_Click" Margin="0,0,8,0" Padding="12,6"
                             IsEnabled="{Binding CanReview}"
                             ToolTip="Move the original to the Recycle Bin and review the next item"
                             AutomationProperties.AutomationId="DeleteMedia"/>
                     <Button x:Name="SaveEditedButton" Content="Save edited (Enter)" Click="KeepCorrected_Click" Margin="0,0,8,0" Padding="12,6"
+                            Background="#254C46" Foreground="#A1F0DE"
                             IsEnabled="{Binding CanReview}"
                             ToolTip="Choose a base filename and save a resolution/version-named edit in Corrected, then choose Archive and move on or Continue editing. Press Ctrl+Enter to quick-save immediately with defaults and move on."
                             AutomationProperties.AutomationId="KeepCorrected"/>
+                    <Button Content="Save &amp; next" Click="QuickSave_Click" Margin="0,0,8,0" Padding="12,6"
+                            IsEnabled="{Binding CanReview}" ToolTip="Quick-save using defaults, archive the unchanged source, and move on (Ctrl+Enter)."
+                            AutomationProperties.AutomationId="QuickSaveNext"/>
                     <Button Content="Keep original (Space)" Click="KeepAsIs_Click" Padding="12,6"
                             IsEnabled="{Binding CanReview}"
                             ToolTip="Move the unchanged original to Unchanged without creating an Original-folder copy, then review the next item"
@@ -948,14 +958,28 @@
                             IsEnabled="{Binding CanReview}"
                             ToolTip="Move the unchanged video to Unchanged and add it to the YouTube queue. Fill in its details and approve upload there."
                             AutomationProperties.AutomationId="KeepAsIsYouTube"/>
-                    <Button x:Name="UndoReviewButton" Content="Undo" Click="UndoReview_Click" Margin="8,0,0,0" Padding="12,6"
+                    <Button x:Name="UndoReviewButton" Content="Undo file action" Click="UndoReview_Click" Margin="8,0,0,0" Padding="12,6"
                             IsEnabled="{Binding CanUndoReview}" ToolTip="{Binding UndoReviewToolTip}"
                             ToolTipService.ShowOnDisabled="True"
                             AutomationProperties.AutomationId="UndoReview"/>
+                    <Button x:Name="MatchVideoColorButton" Content="Match color..." Click="MatchVideoColor_Click"
+                            Padding="8,4" FontSize="11" FontWeight="Normal" Margin="16,0,0,0" VerticalAlignment="Center"
+                            Background="Transparent" Foreground="{StaticResource MutedBrush}"
+                            IsEnabled="{Binding CanAnalyzeClip}" Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                            AutomationProperties.Name="Match video color" AutomationProperties.AutomationId="MatchVideoColor"
+                            ToolTip="Choose a reference frame and automatically match the video's color to it."/>
                     <Button x:Name="CancelExportButton" Content="Cancel export" Click="CancelExport_Click" Margin="8,0,0,0" Padding="12,6"
                             Visibility="{Binding IsExporting, Converter={StaticResource BoolVisibility}}"
                             ToolTip="Cancel the current export without replacing the original or an existing destination file"
                             AutomationProperties.AutomationId="CancelExport"/>
+                    <TextBlock Text="Edits go to Corrected; archived sources to Original. Keep original moves the source to Unchanged."
+                               Width="{Binding ActualWidth, ElementName=ReviewControls}" MaxWidth="680" TextAlignment="Center"
+                               TextWrapping="Wrap" FontSize="10" Foreground="#9EB2BE" Margin="0,5,0,0"
+                               Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}"
+                               AutomationProperties.AutomationId="ReviewFileDestinations"/>
+                    <TextBlock Text="{Binding FileActionConfirmation}" Width="{Binding ActualWidth, ElementName=ReviewControls}"
+                               MaxWidth="680" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#4DDCC3" FontSize="11"
+                               ToolTip="{Binding FileActionConfirmation}" AutomationProperties.AutomationId="FileActionConfirmation"/>
                 </WrapPanel>
                 <StackPanel x:Name="PhotoMetadata" Grid.Row="4" Margin="0,10,0,0">
                     <StackPanel.Style>
@@ -974,11 +998,18 @@
             </Grid>
             <Border x:Name="AdjustmentsHost" Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="#293C48" BorderThickness="1,0,0,0">
                 <DockPanel x:Name="AdjustmentsPanel" IsVisibleChanged="AdjustmentsPanel_IsVisibleChanged">
-                    <WrapPanel x:Name="CorrectionTransferRow" DockPanel.Dock="Top" Margin="22,20,22,0"
+                    <WrapPanel x:Name="CorrectionTransferRow" DockPanel.Dock="Top" Margin="12,10,12,0"
                                AutomationProperties.AutomationId="CorrectionTransferRow">
-                        <Button Content="Reset" Padding="8,4" FontSize="11" Margin="0,0,4,0"
+                        <Button Content="Undo edit" Click="UndoEdit_Click" IsEnabled="{Binding CanUndoEdit}" Padding="8,4" FontSize="11" Margin="0,0,4,4"
+                                ToolTip="Undo one edit (Ctrl+Z). A slider drag is one edit." AutomationProperties.AutomationId="UndoEdit"/>
+                        <Button Content="Redo" Click="RedoEdit_Click" IsEnabled="{Binding CanRedoEdit}" Padding="8,4" FontSize="11" Margin="0,0,4,4"
+                                ToolTip="Redo one edit (Ctrl+Y)." AutomationProperties.AutomationId="RedoEdit"/>
+                        <Button Content="Restore starting correction" Click="RestoreStarting_Click" IsEnabled="{Binding CanEdit}" Padding="8,4" FontSize="11" Margin="0,0,4,4"
+                                ToolTip="Restore the correction applied on open and clear correction keyframes. Trims and rotation stay unchanged."
+                                AutomationProperties.AutomationId="RestoreStartingCorrection"/>
+                        <Button Content="Reset all edits" Padding="8,4" FontSize="11" Margin="0,0,4,4"
                                 Click="Reset_Click" IsEnabled="{Binding CanEdit}"
-                                ToolTip="Reset to neutral and restore rotation/full video range. Ctrl+Z instead restores the correction applied when the asset loaded."
+                                ToolTip="Remove all corrections and keyframes, restore rotation, and keep the full video."
                                 AutomationProperties.AutomationId="ResetCorrection"/>
                         <Button x:Name="CopyCorrectionButton" Content="Copy" Padding="8,4" FontSize="11" Margin="0,0,4,0"
                                 Click="CopyCorrection_Click" IsEnabled="{Binding CanEdit}"
@@ -986,14 +1017,22 @@
                                 AutomationProperties.AutomationId="CopyCorrection"/>
                         <Button x:Name="PasteCorrectionButton" Content="Paste" Padding="8,4" FontSize="11" Margin="0,0,10,0"
                                 Click="PasteCorrection_Click" IsEnabled="{Binding CanPasteCorrection}"
-                                ToolTip="Apply the copied correction to this item (Ctrl+Shift+V). Ctrl+Z restores the correction applied when it loaded."
+                                ToolTip="Apply the copied correction to this item (Ctrl+Shift+V). Ctrl+Z undoes the paste."
                                 AutomationProperties.AutomationId="PasteCorrection"/>
                         <CheckBox x:Name="CarryCorrectionToggle" Content="Use for next items" FontSize="11" VerticalAlignment="Center"
                                   IsChecked="{Binding CarryCorrectionForward}"
                                   ToolTip="When checked, each item you open next starts with the correction shown now instead of Auto RGB. Useful for a run of shots from the same dive and depth."
                                   AutomationProperties.AutomationId="CarryCorrectionForward"/>
+                        <TextBlock Text="Next items: current correction, not Auto RGB" Foreground="#F6C761" FontSize="11"
+                                   TextWrapping="Wrap" Margin="0,4,0,0"
+                                   Visibility="{Binding CarryCorrectionForward, Converter={StaticResource BoolVisibility}}"
+                                   AutomationProperties.AutomationId="CarryCorrectionNotice"/>
                     </WrapPanel>
-                    <StackPanel DockPanel.Dock="Top" Margin="22,14,22,8">
+                    <StackPanel DockPanel.Dock="Top" Margin="12,8,12,8">
+                        <ToggleButton x:Name="ScopeVisibilityToggle" Content="SCOPES" Style="{StaticResource SectionToggle}"
+                                      Checked="Workspace_Changed" Unchecked="Workspace_Changed" Margin="0,0,0,6"
+                                      AutomationProperties.AutomationId="ScopeVisibilityToggle"/>
+                        <StackPanel x:Name="ScopeContent" Visibility="{Binding IsChecked, ElementName=ScopeVisibilityToggle, Converter={StaticResource BoolVisibility}}">
                         <DockPanel Margin="0,0,0,9">
                             <TextBlock x:Name="ScopeCaption" DockPanel.Dock="Right" Text="{Binding PreviewLabel}" FontSize="9"
                                        Foreground="#9EB2BE" VerticalAlignment="Center"/>
@@ -1072,40 +1111,66 @@
                                 </StackPanel>
                             </DockPanel>
                         </StackPanel>
+                        </StackPanel>
                     </StackPanel>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12,0,12,16">
-                        <StackPanel>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Border x:Name="QuickAdjustmentsGroup" Grid.Row="1" Style="{StaticResource AdjustmentGroup}">
+                                <StackPanel>
+                                    <ToggleButton x:Name="QuickAdjustmentsToggle" Content="QUICK ADJUSTMENTS" Style="{StaticResource SectionToggle}"
+                                                  AutomationProperties.AutomationId="QuickAdjustmentsToggle"/>
+                                    <StackPanel x:Name="QuickAdjustmentsContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
+                                                Visibility="{Binding IsChecked, ElementName=QuickAdjustmentsToggle, Converter={StaticResource BoolVisibility}}">
+                                        <local:AdjustmentControl Label="Exposure (EV)" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
+                                            ToolTip="Brighten or darken in exposure stops."/>
+                                        <local:AdjustmentControl Label="Warmth" Value="{Binding Warmth}" Minimum="-100"
+                                            ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
+                                        <local:AdjustmentControl Label="Tint" Value="{Binding Tint}" Minimum="-100"
+                                            ToolTip="Left: green. Right: magenta."/>
+                                        <local:AdjustmentControl Label="Saturation" Value="{Binding Saturation}" Minimum="-100"
+                                            ToolTip="Overall color intensity. -100 creates a grayscale image."/>
+                                        <local:AdjustmentControl Label="Contrast" Value="{Binding Contrast}" Minimum="-100"
+                                            ToolTip="Adjust tonal separation around the midtones."/>
+                                        <local:AdjustmentControl Label="Haze reduction (%)" Value="{Binding Dehaze}" Maximum="50"
+                                            ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
                             <Border x:Name="RgbGainGroup" Style="{StaticResource AdjustmentGroup}"
                                     AutomationProperties.Name="RGB channel gain" AutomationProperties.AutomationId="RgbGainGroup">
                                 <StackPanel>
-                                    <DockPanel Margin="0,2,0,0">
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                            <ToggleButton x:Name="PickNeutralButton" Content="Pick neutral" Style="{StaticResource ToolToggle}"
-                                                          FontSize="10" Padding="6,2" Margin="0,0,6,0"
-                                                          IsChecked="{Binding IsPickingNeutral}" IsEnabled="{Binding CanEdit}"
-                                                          AutomationProperties.Name="Pick neutral white or gray point" AutomationProperties.AutomationId="PickNeutral"
-                                                          ToolTip="Click, then click something in the preview that should be white or gray, such as sand, a dive tank or a slate. Sets R/G/B gain so that spot becomes neutral at its current brightness; other settings stay unchanged. Esc cancels."/>
-                                            <Grid>
-                                                <Border x:Name="AutoRgbGlow" BorderBrush="#4DDCC3" BorderThickness="2" CornerRadius="6"
-                                                        Margin="-4" Opacity="0" IsHitTestVisible="False">
-                                                    <Border.Effect>
-                                                        <DropShadowEffect Color="#4DDCC3" BlurRadius="18" ShadowDepth="0"/>
-                                                    </Border.Effect>
-                                                </Border>
-                                                <Button x:Name="AutoRgbButton" Content="Auto RGB" Click="AutoRgb_Click" IsEnabled="{Binding CanAutoFitRgb}"
-                                                        RenderTransformOrigin="0.5,0.5"
-                                                        FontSize="10" Padding="6,2" AutomationProperties.Name="Auto fit RGB shadows and highlights"
-                                                        AutomationProperties.AutomationId="AutoRgb"
-                                                        ToolTip="Runs automatically on each new image/video with neutral grading. Fit populated R/G/B highlights with about 3% shadow headroom and a 95% peak ceiling. Enables soft highlight protection. Click to reapply to the current frame and edits; settings stay fixed during playback/export. Cannot recover detail already clipped in the source or earlier grading.">
-                                                    <Button.RenderTransform>
-                                                        <ScaleTransform x:Name="AutoRgbPressScale"/>
-                                                    </Button.RenderTransform>
-                                                </Button>
-                                            </Grid>
-                                        </StackPanel>
-                                        <ToggleButton x:Name="RgbGainToggle" Content="RGB CHANNEL GAIN (%)" Style="{StaticResource SectionToggle}"
-                                                      AutomationProperties.Name="RGB channel gain section" AutomationProperties.AutomationId="RgbGainToggle"/>
-                                    </DockPanel>
+                                    <ToggleButton x:Name="RgbGainToggle" Content="CHANNEL CONTROLS: GAIN (%)" Style="{StaticResource SectionToggle}"
+                                                  AutomationProperties.Name="RGB channel gain section" AutomationProperties.AutomationId="RgbGainToggle"/>
+                                    <StackPanel x:Name="AutoRgbTools" Orientation="Horizontal" Margin="0,6,0,2">
+                                        <ToggleButton x:Name="PickNeutralButton" Content="Pick neutral" Style="{StaticResource ToolToggle}"
+                                                      FontSize="10" Padding="6,2" Margin="0,0,6,0"
+                                                      IsChecked="{Binding IsPickingNeutral}" IsEnabled="{Binding CanEdit}"
+                                                      AutomationProperties.Name="Pick neutral white or gray point" AutomationProperties.AutomationId="PickNeutral"
+                                                      ToolTip="Click, then click something in the preview that should be white or gray, such as sand, a dive tank or a slate. Sets R/G/B gain so that spot becomes neutral at its current brightness; other settings stay unchanged. Esc cancels."/>
+                                        <Grid>
+                                            <Border x:Name="AutoRgbGlow" BorderBrush="#4DDCC3" BorderThickness="2" CornerRadius="6"
+                                                    Margin="-4" Opacity="0" IsHitTestVisible="False">
+                                                <Border.Effect>
+                                                    <DropShadowEffect Color="#4DDCC3" BlurRadius="18" ShadowDepth="0"/>
+                                                </Border.Effect>
+                                            </Border>
+                                            <Button x:Name="AutoRgbButton" Content="Auto RGB" Click="AutoRgb_Click" IsEnabled="{Binding CanAutoFitRgb}"
+                                                    RenderTransformOrigin="0.5,0.5"
+                                                    FontSize="10" Padding="6,2" AutomationProperties.Name="Auto fit RGB shadows and highlights"
+                                                    AutomationProperties.AutomationId="AutoRgb"
+                                                    ToolTip="Runs automatically on each new image/video with neutral grading. Fit populated R/G/B highlights with about 3% shadow headroom and a 95% peak ceiling. Enables soft highlight protection. Click to reapply to the current frame and edits; settings stay fixed during playback/export. Cannot recover detail already clipped in the source or earlier grading.">
+                                                <Button.RenderTransform>
+                                                    <ScaleTransform x:Name="AutoRgbPressScale"/>
+                                                </Button.RenderTransform>
+                                            </Button>
+                                        </Grid>
+                                    </StackPanel>
                                     <StackPanel x:Name="RgbGainContent" Margin="0,4,0,0" IsEnabled="{Binding CanEdit}"
                                                 Visibility="{Binding IsChecked, ElementName=RgbGainToggle, Converter={StaticResource BoolVisibility}}">
                                         <local:AdjustmentControl Label="Red (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
@@ -1128,7 +1193,7 @@
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="RgbLuminosityGroup" Style="{StaticResource AdjustmentGroup}"
+                            <Border x:Name="RgbLuminosityGroup" Grid.Row="3" Style="{StaticResource AdjustmentGroup}"
                                     AutomationProperties.Name="RGB channel luminosity" AutomationProperties.AutomationId="RgbLuminosityGroup">
                                 <StackPanel>
                                     <ToggleButton x:Name="RgbLuminosityToggle" Content="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionToggle}"
@@ -1152,13 +1217,17 @@
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="ColorCorrectionGroup" Style="{StaticResource AdjustmentGroup}"
-                                    AutomationProperties.Name="Color and detail corrections" AutomationProperties.AutomationId="ColorCorrectionGroup">
+                            <Border x:Name="ColorCorrectionGroup" Grid.Row="2" Style="{StaticResource AdjustmentGroup}"
+                                    AutomationProperties.Name="Underwater recovery" AutomationProperties.AutomationId="ColorCorrectionGroup">
                                 <StackPanel>
-                                    <ToggleButton x:Name="ColorCorrectionToggle" Content="COLOR AND DETAIL" Style="{StaticResource SectionToggle}"
-                                                  AutomationProperties.Name="Color and detail section" AutomationProperties.AutomationId="ColorCorrectionToggle"/>
+                                    <ToggleButton x:Name="ColorCorrectionToggle" Content="UNDERWATER RECOVERY" Style="{StaticResource SectionToggle}"
+                                                  AutomationProperties.Name="Underwater recovery section" AutomationProperties.AutomationId="ColorCorrectionToggle"/>
                                     <StackPanel x:Name="ColorCorrectionContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
                                                 Visibility="{Binding IsChecked, ElementName=ColorCorrectionToggle, Converter={StaticResource BoolVisibility}}">
+                                        <local:AdjustmentControl Label="Color recovery (%)" Value="{Binding Strength}"
+                                            ToolTip="How strongly to compensate for the underwater color cast."/>
+                                        <local:AdjustmentControl Label="Apply Red Filter (%)" Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
+                                            ToolTip="Estimate missing red from green/blue detail using depth, water type, subject distance and dive light. Estimated color, not recovered original color."/>
                                         <TextBlock x:Name="DiveConditionsHint" Style="{StaticResource DiveConditionsHint}"
                                                    Text="Set Color recovery or Apply Red Filter above 0% to use these."
                                                    FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,0,0,6"
@@ -1198,35 +1267,18 @@
                                                 <ComboBoxItem Content="Green / coastal water"/>
                                             </ComboBox>
                                         </Grid>
-                                        <local:AdjustmentControl Label="Color recovery (%)" CompactLabel="Color recovery (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Strength}"
-                                            ToolTip="How strongly to compensate for the underwater color cast."/>
                                         <local:AdjustmentControl x:Name="DistanceControl" Style="{StaticResource DiveConditionInput}" Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
                                             Value="{Binding Distance}" ValueText="{Binding DistanceValueText}" Maximum="15" Step="{Binding DistanceStep}"
                                             ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance. Used only by Color recovery and Apply Red Filter."/>
                                         <local:AdjustmentControl x:Name="DiveLightControl" Style="{StaticResource DiveConditionInput}" Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
                                             ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation. Used only by Color recovery and Apply Red Filter."/>
-                                        <local:AdjustmentControl Label="Apply Red Filter (%)" CompactLabel="Apply Red Filter (%)" IsCompact="True" CompactLabelWidth="124"
-                                            Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
-                                            ToolTip="0% is off. Estimate missing red from green/blue detail using Depth, Water type, subject distance and Dive light. Stronger at depth; reduced by artificial light. Only fills red deficits. Estimated color, not recovered original color."/>
                                         <local:AdjustmentControl Label="Red source: green (%)" CompactLabel="Red source: green (%)" IsCompact="True" CompactLabelWidth="124"
                                             Value="{Binding RedSourceGreen}" NeutralValue="{Binding RedSourceGreenDefault}" NeutralReset="RedSource_NeutralReset" AutomationProperties.AutomationId="RedSourceGreen"
                                             ToolTip="Which channel Apply Red Filter copies detail from. 100% builds red from green, usually the cleanest channel in GoPro dive footage; 0% uses only blue. The rest comes from blue. Follows Water type (blue 70%, green 30%) until you move it; double-click to return to that default. No effect while Apply Red Filter is 0%."/>
-                                        <local:AdjustmentControl Label="Warmth" CompactLabel="Warmth" IsCompact="True" CompactLabelWidth="124" Value="{Binding Warmth}" Minimum="-100"
-                                            ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
-                                        <local:AdjustmentControl Label="Tint" CompactLabel="Tint" IsCompact="True" CompactLabelWidth="124" Value="{Binding Tint}" Minimum="-100"
-                                            ToolTip="Left: green. Right: magenta."/>
-                                        <local:AdjustmentControl Label="Saturation" CompactLabel="Saturation" IsCompact="True" CompactLabelWidth="124" Value="{Binding Saturation}" Minimum="-100"
-                                            ToolTip="Overall color intensity. -100 creates a grayscale image."/>
-                                        <local:AdjustmentControl Label="Exposure (EV)" CompactLabel="Exposure (EV)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
-                                            ToolTip="Brighten or darken in exposure stops."/>
-                                        <local:AdjustmentControl Label="Contrast" CompactLabel="Contrast" IsCompact="True" CompactLabelWidth="124" Value="{Binding Contrast}" Minimum="-100"
-                                            ToolTip="Adjust tonal separation around the midtones."/>
-                                        <local:AdjustmentControl Label="Haze reduction (%)" CompactLabel="Haze reduction (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding Dehaze}" Maximum="50"
-                                            ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
-                        </StackPanel>
+                        </Grid>
                     </ScrollViewer>
                 </DockPanel>
             </Border>
@@ -1246,9 +1298,9 @@
                                        Foreground="#4DDCC3" FontSize="12" FontWeight="SemiBold"
                                        VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"
                                        AutomationProperties.AutomationId="BlurryScanIndicator"/>
-                            <Button x:Name="ViewBlurryPhotosButton" Content="View Blurry photos" Click="ViewBlurryPhotos_Click"
+                            <Button x:Name="ViewBlurryPhotosButton" Content="{Binding BlurryPhotosReviewLabel}" Click="ViewBlurryPhotos_Click"
                                     IsEnabled="{Binding CanViewBlurryPhotos}" Padding="10,4" FontSize="12" Margin="0,0,16,0"
-                                    ToolTip="Scan photos in this folder for blur and review them for deletion"
+                                    ToolTip="{Binding BlurryPhotosNotificationText}"
                                     AutomationProperties.Name="View Blurry photos" AutomationProperties.AutomationId="ViewBlurryPhotos"/>
                             <CheckBox Content="Photos" IsChecked="{Binding ShowPhotos}" IsEnabled="{Binding CanOpen}"
                                       FontSize="12" Margin="0,0,12,0" ToolTip="Show photos in the file list and media navigation"

@@ -153,7 +153,7 @@ internal static partial class Program
             }
             finally { window.Close(); }
         });
-        await TestAsync("Gain rows show original-to-corrected RGB changes and switch to editable gain values on focus", async () =>
+        await TestAsync("Gain rows always show editable percentages and keep measured changes separate", async () =>
         {
             var window = new MainWindow();
             try
@@ -181,9 +181,9 @@ internal static partial class Program
                         var slider = FindVisuals<Slider>(control).Single();
                         var readout = (TextBox)control.FindName("NumericValue");
                         host.UpdateLayout();
-                        Check(slider.IsHitTestVisible && slider.Focusable && readout.Text == change.Summary
+                        Check(slider.IsHitTestVisible && slider.Focusable && readout.Text == control.Value.ToString("0.###", readout.Language.GetEquivalentCulture())
                             && control.ValueText == change.Summary && control.ActualHeight <= 22,
-                            "An editable gain row did not display its compact original-to-corrected summary.");
+                            "An editable gain row did not consistently display its applied percentage.");
                         var text = new System.Windows.Media.FormattedText(readout.Text,
                             readout.Language.GetEquivalentCulture(), FlowDirection.LeftToRight,
                             new System.Windows.Media.Typeface(readout.FontFamily, readout.FontStyle, readout.FontWeight, readout.FontStretch),
@@ -205,8 +205,8 @@ internal static partial class Program
                     Check(Math.Abs(editor.RedGain - 125.125) < 1e-8,
                         "Leaving the gain editor committed the summary instead of the typed percentage.");
                     await WaitForPreview(editor);
-                    Check(number.Text == editor.ImageChange.Red.Summary,
-                        "The gain editor did not return to live image-change feedback after editing.");
+                    Check(number.Text == editor.RedGain.ToString("0.###", number.Language.GetEquivalentCulture()),
+                        "The gain editor changed meaning after editing.");
                     CheckImageChange(editor);
                     var before = editor.ImageChange;
                     editor.DepthMeters = floating ? 5 : 35;
@@ -279,7 +279,7 @@ internal static partial class Program
                             && Math.Abs(channelSlider.Value - expected) < 1e-8
                             && Math.Abs(track.Value - expected) < 1e-8
                             && Math.Abs(track.Thumb.TranslatePoint(new Point(), track).X - expectedThumb) < 1
-                            && readout.Text == (control.ValueText ?? expected.ToString("0.###", readout.Language.GetEquivalentCulture())),
+                            && readout.Text == expected.ToString("0.###", readout.Language.GetEquivalentCulture()),
                             $"Auto RGB left the visible {label} number/slider stale (floating={floating}): {readout.Text} / {channelSlider.Value} / {expected}.");
                     }
                     editor.Reset();
@@ -307,7 +307,7 @@ internal static partial class Program
                         Check(Math.Abs(track.Thumb.TranslatePoint(new Point(), track).X - left + 12) < 1,
                             "Releasing Shift did not restore normal dragging.");
                         var readout = (TextBox)control.FindName("NumericValue");
-                        Check(readout.Text == (control.ValueText ?? control.Value.ToString("0.###", readout.Language.GetEquivalentCulture())),
+                        Check(readout.Text == control.Value.ToString("0.###", readout.Language.GetEquivalentCulture()),
                             "Dragging updated the image without updating its numeric readout.");
                         control.ResetToNeutral();
                     }

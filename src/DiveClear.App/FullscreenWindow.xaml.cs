@@ -65,10 +65,15 @@ public partial class FullscreenWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control)
+        if (e.Key is Key.Z or Key.Y && Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (!e.IsRepeat)
-                editor.RestoreLoadedCorrection();
+            {
+                if (e.Key == Key.Z)
+                    editor.UndoEdit();
+                else
+                    editor.RedoEdit();
+            }
             e.Handled = true;
         }
         else if (e.Key is Key.Escape or Key.F12)

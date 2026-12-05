@@ -8,7 +8,7 @@ namespace DiveClear.App;
 
 public sealed class BlurryPhotoCandidate : INotifyPropertyChanged
 {
-    private bool isMarkedForDeletion = true;
+    private bool isMarkedForDeletion;
 
     internal BlurryPhotoCandidate(string path, double sharpnessScore, BitmapSource thumbnail)
     {
@@ -48,6 +48,24 @@ public sealed partial class EditorViewModel
     internal const double MaxBlurScanThreshold = 8.0;
 
     internal event EventHandler? FolderOpened;
+
+    private int blurryPhotosNotificationCount;
+
+    public bool HasBlurryPhotosNotification => blurryPhotosNotificationCount > 0;
+    public string BlurryPhotosReviewLabel => HasBlurryPhotosNotification
+        ? $"Review blurry photos ({blurryPhotosNotificationCount})"
+        : "View Blurry photos";
+    public string BlurryPhotosNotificationText => HasBlurryPhotosNotification
+        ? $"{blurryPhotosNotificationCount} potentially blurry photo{(blurryPhotosNotificationCount == 1 ? "" : "s")} found. Review before selecting any for the Recycle Bin."
+        : "Review potentially blurry photos. No photos are selected for the Recycle Bin automatically.";
+
+    internal void SetBlurryPhotosNotification(int count)
+    {
+        blurryPhotosNotificationCount = Math.Max(0, count);
+        Notify(nameof(HasBlurryPhotosNotification));
+        Notify(nameof(BlurryPhotosReviewLabel));
+        Notify(nameof(BlurryPhotosNotificationText));
+    }
 
     /// <summary>
     /// Scans all photos (never videos) in the currently open folder off the UI thread and returns blurry candidates

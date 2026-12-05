@@ -145,6 +145,12 @@ internal static partial class Program
                     await RunLinkedRgbTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--workspace-only"))
+                {
+                    await RunWorkspaceTests();
+                    await RunEditHistoryTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--correction-keyframes-only"))
                 {
                     RunReferenceColorCoreTests();
@@ -257,6 +263,8 @@ internal static partial class Program
                 await RunFullscreenPhotoTests();
                 await RunPanelTests();
                 await RunEditorTests();
+                await RunWorkspaceTests();
+                await RunEditHistoryTests();
                 await RunLinkedRgbTests();
                 await RunRedReconstructionEditorTests();
                 await RunCorrectionKeyframeTests();
@@ -449,7 +457,7 @@ internal static partial class Program
             history.Add(new RuntimeSample { Timestamp = resumed });
             Check(history.Count == 1 && history[0].Timestamp == resumed, "Delayed sampling kept values outside the five-minute window.");
         });
-        Test("Startup hardware summary explains FP64 GPU, video-only GPU, and CPU-only core counts", () =>
+        Test("Rendering hardware summary explains FP64 GPU, video-only GPU, and CPU-only core counts", () =>
         {
             var fullGpu = HardwareCapabilities.Describe(new HardwareProbeResult(
                 "NVIDIA GeForce RTX 4080", 16UL * 1024 * 1024 * 1024, true, 16));
@@ -672,6 +680,28 @@ internal static partial class Program
                 var diagnostics = Application.Current.Windows.OfType<DiagnosticsWindow>().Single();
                 Check(diagnostics.Owner == window && window.IsEnabled && diagnostics.IsSampling,
                     "Diagnostics is not a live modeless owned window.");
+                await diagnostics.HardwareDetectionTask.WaitAsync(TimeSpan.FromSeconds(5));
+                var hardware = await HardwareCapabilities.DetectAsync();
+                var hardwarePanel = (Border)diagnostics.FindName("RenderingDetailsPanel");
+                var hardwareTitle = (TextBlock)diagnostics.FindName("RenderingHardwareTitle");
+                var hardwareDetails = (TextBlock)diagnostics.FindName("RenderingHardwareDetails");
+                Check(hardwarePanel.IsVisible && hardwareTitle.Text == hardware.Title && hardwareDetails.Text == hardware.Details
+                    && window.FindName("StartupHardwareTrigger") is null && window.FindName("StartupHardwarePopup") is null,
+                    "Technical rendering details did not move from the welcome screen into Alt+D diagnostics.");
+                var measuredChanges = (Border)diagnostics.FindName("MeasuredChangesPanel");
+                Check(measuredChanges.IsVisible
+                    && !FindVisuals<Expander>(window).Any(control => Equals(control.Header, "Measured changes (0-255)")),
+                    "Measured changes should be available only in diagnostics, not the adjustment pane.");
+                foreach (double exposure in new[] { 0.0, -1.0 })
+                {
+                    window.Editor.Exposure = exposure;
+                    await WaitForPreview(window.Editor);
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Check(((TextBlock)diagnostics.FindName("RedChangeSummary")).Text == window.Editor.ImageChange.Red.Summary
+                        && ((TextBlock)diagnostics.FindName("GreenChangeSummary")).Text == window.Editor.ImageChange.Green.Summary
+                        && ((TextBlock)diagnostics.FindName("BlueChangeSummary")).Text == window.Editor.ImageChange.Blue.Summary,
+                        "Diagnostics did not keep measured channel changes synchronized with the edited preview.");
+                }
                 var text = (TextBox)diagnostics.FindName("DiagnosticsText");
                 var cpuGraph = (DiagnosticsGraph)diagnostics.FindName("CpuUtilizationGraph");
                 var memoryGraph = (DiagnosticsGraph)diagnostics.FindName("MemoryGraph");
@@ -715,6 +745,10 @@ internal static partial class Program
                 diagnostics.Height = diagnostics.MinHeight;
                 diagnostics.UpdateLayout();
                 var graphScroller = (ScrollViewer)diagnostics.FindName("GraphScroller");
+                Check(hardwarePanel.IsVisible && hardwareDetails.TextWrapping == TextWrapping.Wrap
+                    && hardwarePanel.ActualWidth <= graphScroller.ViewportWidth
+                    && hardwarePanel.TranslatePoint(new Point(), diagnostics).Y < cpuGraph.TranslatePoint(new Point(), diagnostics).Y,
+                    "Technical rendering details were clipped horizontally or not above the diagnostics graphs.");
                 graphScroller.ScrollToEnd();
                 diagnostics.UpdateLayout();
                 Check(graphScroller.ScrollableHeight > 0 && graphScroller.ViewportWidth >= graphScroller.ExtentWidth
@@ -2413,8 +2447,7 @@ internal static partial class Program
         var window = new MainWindow();
         window.Show();
         var editor = window.Editor;
-        Button Control(DependencyObject root, string id) => FindVisuals<Button>(root).Single(button =>
-            System.Windows.Automation.AutomationProperties.GetAutomationId(button) == id);
+        Button Control(DependencyObject root, string id) => (Button)window.FindName(id + "Button");
         try
         {
             await editor.LoadAsync(Path.Combine(TemporaryDirectory, "source.png"));
@@ -2432,14 +2465,11 @@ internal static partial class Program
                     "Hiding adjustments did not release its preview space.");
                 var toggle = (Button)window.FindName("ToggleAdjustmentsButton");
                 var group = (Border)window.FindName("AdjustmentsGroup");
-                Check(toggle.IsVisible && Equals(toggle.Content, "Show") && toggle.IsDescendantOf(group)
-                    && group.IsVisible && group.IsDescendantOf((Border)((Grid)window.Content).Children[0])
-                    && FindVisuals<Button>(group).Where(button => button.IsVisible).Select(button => button.Content)
+                Check(((FrameworkElement)window.FindName("PanelToolsButton")).IsVisible
+                    && Equals(toggle.Content, "Show") && toggle.IsDescendantOf(group)
+                    && FindVisuals<Button>(group).Select(button => button.Content)
                         .SequenceEqual(new object[] { "Float", "Show" }),
-                    "The header Adjustments box did not hold only Float and Show while the pane was hidden.");
-                var filesGroup = (Border)window.FindName("FilesGroup");
-                Check(!filesGroup.IsVisible || filesGroup.TranslatePoint(new Point(), window).X < group.TranslatePoint(new Point(), window).X,
-                    "The Adjustments box is not beside the Files box.");
+                    "The Panels menu did not retain Float and Show while the pane was hidden.");
                 int calculations = editor.HistogramCalculations;
                 editor.Tint = 17;
                 await WaitForPreview(editor);
@@ -2484,7 +2514,7 @@ internal static partial class Program
                 Control(window, "ToggleAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(!floating.IsVisible && !editor.ScopesVisible, "Minimizing floating adjustments did not stop scopes.");
                 var toggle = (Button)window.FindName("ToggleAdjustmentsButton");
-                Check(toggle.IsVisible && Equals(toggle.Content, "Show"), "Hiding floating adjustments did not offer Show.");
+                Check(Equals(toggle.Content, "Show"), "Hiding floating adjustments did not offer Show.");
                 Control(window, "ToggleAdjustments").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(floating.IsVisible && ReferenceEquals(window.FloatingAdjustmentsWindow, floating)
                     && Equals(toggle.Content, "Hide") && Equals(((Button)window.FindName("FloatAdjustmentsButton")).Content, "Dock"),
@@ -2524,7 +2554,7 @@ internal static partial class Program
         }
     }
 
-    private static readonly string[] AdjustmentSections = ["RgbGain", "RgbLuminosity", "ColorCorrection"];
+    private static readonly string[] AdjustmentSections = ["QuickAdjustments", "RgbGain", "RgbLuminosity", "ColorCorrection"];
 
     // The app's startup window opens maximized with most sections collapsed; tests that reuse it expect the normal layout.
     private static void RestoreNormalLayout(MainWindow window)
@@ -2545,11 +2575,11 @@ internal static partial class Program
         try
         {
             var editor = window.Editor;
-            Test("SeaClear opens maximized with only RGB channel gain expanded", () =>
+            Test("SeaClear opens maximized with Channel controls expanded", () =>
                 Check(window.WindowState == WindowState.Maximized && AdjustmentSections.All(section =>
                         ((System.Windows.Controls.Primitives.ToggleButton)window.FindName(section + "Toggle")).IsChecked == (section == "RgbGain")
                         && ((FrameworkElement)window.FindName(section + "Content")).IsVisible == (section == "RgbGain")),
-                    "SeaClear did not open maximized with only RGB channel gain expanded."));
+                    "SeaClear did not open maximized with Channel controls expanded."));
             RestoreNormalLayout(window);
             await TestAsync("Desktop opens with disabled image actions", async () =>
             {
@@ -2567,38 +2597,22 @@ internal static partial class Program
                 Check(emptyIcon.IsVisible && emptyIcon.ActualWidth > 0
                     && emptyIcon.Source is BitmapSource logo && ReadPixels(logo).SequenceEqual(ReadPixels((BitmapSource)appIcon.Source)),
                     "The welcome screen did not display the SeaClear logo.");
-                await window.HardwareDetectionTask.WaitAsync(TimeSpan.FromSeconds(5));
-                var hardwareTrigger = (Border)window.FindName("StartupHardwareTrigger");
-                var hardwarePopup = (System.Windows.Controls.Primitives.Popup)window.FindName("StartupHardwarePopup");
-                var hardwareTitle = (TextBlock)window.FindName("StartupHardwareTitle");
-                var hardwareDetails = (TextBlock)window.FindName("StartupHardwareDetails");
                 var helpButton = (Button)window.FindName("HelpButton");
                 var chooseFolderButton = (Button)window.FindName("ChooseFolderButton");
+                var actions = (Grid)window.FindName("WelcomeActionsGrid");
                 window.UpdateLayout();
-                Check(hardwareTrigger.IsVisible && !hardwarePopup.IsOpen
-                    && Math.Abs(helpButton.TranslatePoint(new Point(), window).X - hardwareTrigger.TranslatePoint(new Point(), window).X) < 1
+                Check(window.FindName("StartupHardwareTrigger") is null && window.FindName("StartupHardwarePopup") is null
+                    && Math.Abs(helpButton.TranslatePoint(new Point(), window).X - actions.TranslatePoint(new Point(), window).X) < 1
                     && helpButton.TranslatePoint(new Point(helpButton.ActualWidth, 0), window).X
                         < chooseFolderButton.TranslatePoint(new Point(), window).X,
-                    "Splash controls should align Help and Technical rendering details flush left and Choose a folder flush right.");
-                window.ShowStartupHardwarePopup();
-                window.UpdateLayout();
-                Check(hardwarePopup.IsOpen
-                    && hardwareTitle.TextWrapping == TextWrapping.NoWrap
-                    && hardwareDetails.TextWrapping == TextWrapping.NoWrap
-                    && !string.IsNullOrWhiteSpace(hardwareTitle.Text)
-                    && !hardwareTitle.Text.Contains("Detecting", StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrWhiteSpace(hardwareDetails.Text)
-                    && (hardwareTitle.Text.StartsWith("GPU:", StringComparison.Ordinal)
-                        || hardwareTitle.Text.StartsWith("CPU only", StringComparison.Ordinal)),
-                    $"Startup hardware hover popup was not populated cleanly without wrapping: '{hardwareTitle.Text}' / '{hardwareDetails.Text}'.");
-                Console.WriteLine($"Startup hardware: {hardwareTitle.Text} | {hardwareDetails.Text}");
+                    "Welcome controls should align Help flush left and Choose a folder flush right, without the technical hover popup.");
                 double height = window.Height;
                 try
                 {
                     window.Height = window.MinHeight;
                     window.UpdateLayout();
                     var surface = (Border)window.FindName("PreviewSurface");
-                    foreach (var element in new FrameworkElement[] { window.WelcomeView, emptyIcon, helpButton, hardwareTrigger, chooseFolderButton })
+                    foreach (var element in new FrameworkElement[] { window.WelcomeView, emptyIcon, helpButton, chooseFolderButton })
                     {
                         var elementBounds = element.TransformToAncestor(surface).TransformBounds(new Rect(element.RenderSize));
                         Check(!elementBounds.IsEmpty && elementBounds.Width > 0 && elementBounds.Left >= 0 && elementBounds.Top >= 0
@@ -2608,11 +2622,9 @@ internal static partial class Program
                 }
                 finally
                 {
-                    window.HideStartupHardwarePopup();
                     window.Height = height;
                     window.UpdateLayout();
                 }
-                Check(!hardwarePopup.IsOpen, "Startup hardware popup did not close on mouse leave.");
                 Check(!FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "PhotoFileIcon").IsVisible
                     && !FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
@@ -3007,7 +3019,7 @@ internal static partial class Program
                 Check(!FindVisuals<Button>(window).Any(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "HorizontalSplit"),
                     "The removed top/bottom comparison button is still present.");
-                Control("ShowOriginal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Control("OriginalView").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(40);
                 Check(!editor.IsSplit && editor.ShowOriginal && !originalImage.IsVisible
                     && ReferenceEquals(editedImage.Source, editor.OriginalPreview), "Toggle did not show full-frame original.");
@@ -3306,12 +3318,11 @@ internal static partial class Program
                 {
                     double top = gain.TranslatePoint(new Point(), window).Y;
                     Check(top >= previousBottom && top < water.TranslatePoint(new Point(), window).Y,
-                        "RGB gains are not ordered before the Color and Detail options.");
+                        "Channel controls are not ordered before Underwater recovery.");
                     previousBottom = top + gain.ActualHeight;
                 }
-                Check(recovery.TranslatePoint(new Point(), window).Y
-                    - water.TranslatePoint(new Point(0, water.ActualHeight), window).Y < 35,
-                    "Excessive spacing separates Water type from Color recovery.");
+                Check(recovery.TranslatePoint(new Point(), window).Y < water.TranslatePoint(new Point(), window).Y,
+                    "Color recovery should precede its dependent water settings.");
                 var rgb = FindVisuals<AdjustmentControl>(window).Where(control =>
                     control.Label is "Red (%)" or "Green (%)" or "Blue (%)"
                     or "Red luminosity (%)" or "Green luminosity (%)" or "Blue luminosity (%)").ToArray();
@@ -3320,7 +3331,7 @@ internal static partial class Program
                 foreach (var control in rgb)
                 {
                     var slider = FindVisuals<Slider>(control).Single();
-                    Check(slider.ActualWidth >= (control.ValueText is null ? 150 : 100) && slider.ActualHeight >= 14
+                    Check(slider.ActualWidth >= 150 && slider.ActualHeight >= 14
                         && System.Windows.Automation.AutomationProperties.GetName(slider) == control.Label,
                         "A compact RGB slider is too narrow, clipped, or lost its accessible name.");
                     Check(FindVisuals<TextBlock>(control).Any(label => label.Text == control.CompactLabel),
@@ -3330,16 +3341,16 @@ internal static partial class Program
                 foreach (var control in adjustments)
                 {
                     var slider = FindVisuals<Slider>(control).Single();
-                    var label = FindVisuals<TextBlock>(control).Single(block => block.Text == control.CompactLabel);
-                    Check(control.IsCompact && control.ActualHeight <= 22 && slider.ActualWidth >= 80,
-                        $"The {control.Label} slider is not compact or is too narrow.");
+                    var label = FindVisuals<TextBlock>(control).Single(block => block.Text == (control.IsCompact ? control.CompactLabel : control.Label));
+                    Check(slider.ActualWidth >= 80,
+                        $"The {control.Label} slider is too narrow.");
                     var text = new FormattedText(label.Text, System.Globalization.CultureInfo.CurrentCulture,
                         label.FlowDirection, new Typeface(label.FontFamily, label.FontStyle, label.FontWeight, label.FontStretch),
                         label.FontSize, label.Foreground, VisualTreeHelper.GetDpi(label).PixelsPerDip);
                     Check(label.ActualWidth >= text.Width
-                        && Math.Abs(label.TranslatePoint(new Point(0, label.ActualHeight / 2), control).Y
-                            - slider.TranslatePoint(new Point(0, slider.ActualHeight / 2), control).Y) < 1,
-                        $"The {control.Label} label is clipped or not beside its slider.");
+                        && (!control.IsCompact || Math.Abs(label.TranslatePoint(new Point(0, label.ActualHeight / 2), control).Y
+                            - slider.TranslatePoint(new Point(0, slider.ActualHeight / 2), control).Y) < 1),
+                        $"The {control.Label} label is clipped or misplaced.");
                     Check(System.Windows.Automation.AutomationProperties.GetName(slider) == control.Label,
                         $"The {control.Label} slider lost its accessible name.");
                 }
@@ -3349,8 +3360,8 @@ internal static partial class Program
                 foreach (var luminosity in luminosities)
                 {
                     double top = luminosity.TranslatePoint(new Point(), window).Y;
-                    Check(top >= previousBottom && top < recovery.TranslatePoint(new Point(), window).Y,
-                        "RGB luminosity is not directly below RGB gain and before recovery.");
+                    Check(top >= previousBottom,
+                        "RGB luminosity is not below RGB gain.");
                     previousBottom = top + luminosity.ActualHeight;
                 }
                 var depth = FindVisuals<Slider>(window).Single(control =>
@@ -4325,7 +4336,7 @@ internal static partial class Program
                 Check(!ribbon.IsVisible && !panel.IsVisible
                     && surface.ActualHeight >= previewHeight + 100,
                     "Hiding the file ribbon did not release vertical preview space.");
-                Check(toggle.IsVisible && Equals(toggle.Content, "Show"),
+                Check(((FrameworkElement)window.FindName("PanelToolsButton")).IsVisible && Equals(toggle.Content, "Show"),
                     "Hiding the ribbon also hid its restore control.");
                 await editor.MoveMediaAsync(1);
                 editor.PausePlayback();

@@ -13,6 +13,28 @@ public sealed partial class EditorViewModel
     private CorrectionSettings? copiedCorrection;
     private bool carryCorrectionForward;
     private bool hasLoadedMedia;
+    private string fileActionConfirmation = "";
+    private int fileActionConfirmationVersion;
+
+    public string FileActionConfirmation
+    {
+        get => fileActionConfirmation;
+        private set
+        {
+            fileActionConfirmation = value;
+            Notify();
+            _ = ClearFileActionConfirmationAsync(++fileActionConfirmationVersion);
+        }
+    }
+
+    private async Task ClearFileActionConfirmationAsync(int version)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(8));
+        if (disposed || version != fileActionConfirmationVersion)
+            return;
+        fileActionConfirmation = "";
+        Notify(nameof(FileActionConfirmation));
+    }
 
     public bool HasCopiedCorrection => copiedCorrection is not null;
     public bool CanPasteCorrection => CanEdit && copiedCorrection is not null;
@@ -50,17 +72,18 @@ public sealed partial class EditorViewModel
     {
         if (!CanPasteCorrection || disposed)
             return;
+        using var edit = TrackEdit();
         PausePlayback();
         ClearCorrectionKeyframes();
         settings = copiedCorrection!;
         Notify(string.Empty);
         QueuePreview();
-        Status = "Pasted the copied correction. Rotation and trims unchanged; keyframes cleared. Ctrl+Z restores the loaded correction.";
+        Status = "Pasted the copied correction. Rotation and trims unchanged; keyframes cleared. Ctrl+Z undoes the paste.";
     }
 
     public bool CanUndoReview => CanOpen && reviewUndo.Count > 0 && !disposed;
     public string UndoReviewToolTip => reviewUndo.Count == 0
-        ? "Undo the last Delete, Save edited, or Keep original (Ctrl+Shift+Z). Nothing to undo yet."
+        ? "Undo the last Recycle, Save edited, or Keep original (Ctrl+Shift+Z). Nothing to undo yet."
         : $"Undo: {DescribeUndo(reviewUndo[^1])} (Ctrl+Shift+Z). Reopens the item.";
     internal int UndoCount => reviewUndo.Count;
 
@@ -77,6 +100,12 @@ public sealed partial class EditorViewModel
         if (reviewUndo.Count > MaximumUndoEntries)
             reviewUndo.RemoveAt(0);
         NotifyUndo();
+        FileActionConfirmation = entry.Action switch
+        {
+            ReviewAction.Delete => $"Recycled {Path.GetFileName(entry.Source)}.",
+            ReviewAction.KeepAsIs => $"Moved {Path.GetFileName(entry.Source)} to Unchanged.",
+            _ => $"Saved {Path.GetFileName(entry.SavedPath)}; original archived."
+        };
     }
 
     private void NotifyUndo()
@@ -162,6 +191,7 @@ public sealed partial class EditorViewModel
         if (disposed)
             return;
         string result = $"Undone: {Path.GetFileName(restored)} is back in {Path.GetDirectoryName(restored)}.";
+        FileActionConfirmation = $"Restored {Path.GetFileName(restored)}.";
         if (InsertFolderItem(new MediaItem(restored)) is { } item)
         {
             int index = MediaItems.IndexOf(item);

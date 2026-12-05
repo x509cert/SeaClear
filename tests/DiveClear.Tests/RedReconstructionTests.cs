@@ -143,8 +143,7 @@ internal static partial class Program
                 await editor.LoadAsync(Source("toolbar-normal-red", [160, 100, 40, 255]));
                 await WaitForPreview(editor);
                 window.UpdateLayout();
-                var toolbar = (StackPanel)FindVisuals<Button>(window).Single(button =>
-                    System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "ShowOriginal").Parent;
+                var toolbar = (StackPanel)window.FindName("MediaToolbar");
                 var buttons = toolbar.Children.OfType<Button>().ToArray();
                 var buttonSizes = buttons.Select(button => new Size(button.ActualWidth, button.ActualHeight)).ToArray();
                 var preview = (Border)window.FindName("PreviewSurface");
@@ -253,7 +252,7 @@ internal static partial class Program
                     && waterChoice.FontSize == depthUnit.FontSize && waterChoice.Padding == depthUnit.Padding,
                     "Water type did not use the same compact height and text spacing as the Depth dropdown.");
                 var panel = (FrameworkElement)window.FindName("AdjustmentsPanel");
-                Check(!FindVisuals<TextBlock>(panel).Any(value => value.TextWrapping == TextWrapping.Wrap
+                Check(!FindVisuals<TextBlock>(panel).Any(value => value.IsVisible && value.TextWrapping == TextWrapping.Wrap
                     && value.Foreground is System.Windows.Media.SolidColorBrush brush
                     && brush.Color == System.Windows.Media.Color.FromRgb(0x9E, 0xB2, 0xBE)),
                     "The adjustment pane retained light gray support paragraphs.");
@@ -262,8 +261,9 @@ internal static partial class Program
                 var groups = new[] { "RgbGainGroup", "RgbLuminosityGroup", "ColorCorrectionGroup" }
                     .Select(name => (Border)window.FindName(name)).ToArray();
                 Check(groups.All(group => group.BorderThickness.Left > 0 && group.Background is not null)
-                    && ((StackPanel)groups[0].Parent).Children.Cast<UIElement>().SequenceEqual(groups),
-                    "Related settings were not presented as three separate, ordered visual groups.");
+                    && ((Grid)groups[0].Parent).Children.Cast<UIElement>().OrderBy(Grid.GetRow).SequenceEqual(
+                        new UIElement[] { groups[0], (Border)window.FindName("QuickAdjustmentsGroup"), groups[2], groups[1] }),
+                    "Channel controls, Quick adjustments, and Underwater recovery are not ordered correctly.");
                 Check(window.FindName("DiveConditionsGroup") is null
                     && window.FindName("VideoExportGroup") is null
                     && FindVisuals<ComboBox>(groups[2]).Contains(waterChoice)
@@ -273,8 +273,10 @@ internal static partial class Program
                     && FindVisuals<AdjustmentControl>(groups[1]).Select(value => value.Label)
                         .SequenceEqual(new[] { "Red luminosity (%)", "Green luminosity (%)", "Blue luminosity (%)" })
                     && FindVisuals<AdjustmentControl>(groups[2]).Select(value => value.Label)
-                        .SequenceEqual(new[] { "Color recovery (%)", editor.DistanceLabel, "Dive light / strobe (%)",
-                            "Apply Red Filter (%)", "Red source: green (%)", "Warmth", "Tint", "Saturation", "Exposure (EV)", "Contrast", "Haze reduction (%)" }),
+                        .SequenceEqual(new[] { "Color recovery (%)", "Apply Red Filter (%)", editor.DistanceLabel,
+                            "Dive light / strobe (%)", "Red source: green (%)" })
+                    && FindVisuals<AdjustmentControl>((Border)window.FindName("QuickAdjustmentsGroup")).Select(value => value.Label)
+                        .SequenceEqual(new[] { "Exposure (EV)", "Warmth", "Tint", "Saturation", "Contrast", "Haze reduction (%)" }),
                     "The adjustment groups separated related settings or included unrelated controls.");
                 ((Button)window.FindName("FloatAdjustmentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(groups.All(group => ReferenceEquals(Window.GetWindow(group), window.FloatingAdjustmentsWindow)),
@@ -338,9 +340,9 @@ internal static partial class Program
                 var contents = names.Select(name => (FrameworkElement)window.FindName(name + "Content")).ToArray();
                 var sectionStyle = (Style)window.FindResource("SectionToggle");
                 Check(FindVisuals<ToggleButton>((FrameworkElement)window.FindName("AdjustmentsPanel"))
-                        .Where(toggle => toggle.Style == sectionStyle).SequenceEqual(toggles)
+                        .Where(toggle => toggle.Style == sectionStyle && toggles.Contains(toggle)).SequenceEqual(toggles)
                     && toggles.Select((toggle, i) => FindVisuals<ToggleButton>(groups[i]).Contains(toggle)).All(inGroup => inGroup),
-                    "Each adjustment group needs one section toggle, and the scope view must have none.");
+                    "Each technical adjustment group needs its own section toggle.");
                 static void Toggle(ToggleButton toggle) => ((IToggleProvider)new ToggleButtonAutomationPeer(toggle)).Toggle();
                 Check(toggles.All(toggle => toggle.IsEnabled && toggle.IsChecked == true)
                     && contents.All(content => content.IsVisible && !content.IsEnabled),
@@ -368,7 +370,7 @@ internal static partial class Program
                 Toggle(toggles[2]);
                 window.UpdateLayout();
                 Check(contents[2].IsVisible
-                    && FindVisuals<AdjustmentControl>(contents[2]).Single(control => control.Label == "Warmth").Value == 25
+                    && FindVisuals<AdjustmentControl>((FrameworkElement)window.FindName("QuickAdjustmentsContent")).Single(control => control.Label == "Warmth").Value == 25
                     && ((FrameworkElement)window.FindName("DepthRow")).IsVisible
                     && ((FrameworkElement)window.FindName("WaterTypeRow")).IsVisible,
                     "A collapsed section lost a correction made while it was hidden.");

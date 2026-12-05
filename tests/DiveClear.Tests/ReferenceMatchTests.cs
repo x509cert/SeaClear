@@ -89,7 +89,24 @@ internal static partial class Program
                 editor.Reset();
                 editor.VideoPosition = 6;
                 await WaitForPreview(editor);
-                ((Button)window.FindName("MatchVideoColorButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var matchButton = (Button)window.FindName("MatchVideoColorButton");
+                var commands = (WrapPanel)window.FindName("ReviewControls");
+                var save = (Button)window.FindName("SaveEditedButton");
+                var undo = (Button)window.FindName("UndoReviewButton");
+                foreach (double width in new[] { window.Width, window.MinWidth })
+                {
+                    window.Width = width;
+                    window.UpdateLayout();
+                    Rect Bounds(FrameworkElement element) =>
+                        element.TransformToAncestor(commands).TransformBounds(new Rect(element.RenderSize));
+                    Check(matchButton.IsVisible && matchButton.IsEnabled && matchButton.IsDescendantOf(commands)
+                        && !matchButton.IsDescendantOf((Border)window.FindName("AdjustmentsGroup"))
+                        && matchButton.ActualHeight < save.ActualHeight && matchButton.FontSize < save.FontSize
+                        && new Rect(commands.RenderSize).Contains(Bounds(matchButton))
+                        && (Bounds(matchButton).Left >= Bounds(undo).Right || Bounds(matchButton).Top >= Bounds(undo).Bottom),
+                        "Match color was not a compact, unclipped secondary action beside the main commands.");
+                }
+                matchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var dialog = window.ColorMatchWindow!;
                 Check(dialog.IsVisible && !dialog.MatchClipButton.IsEnabled, "Matching was enabled before choosing a reference.");
                 dialog.CaptureReferenceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -152,6 +169,20 @@ internal static partial class Program
                         new CorrectionTimeline(keys).Evaluate(seconds, CorrectionSettings.Neutral));
                     Check(actual.Pixels.SequenceEqual(expected), $"Export did not retain reference matching at {seconds} s.");
                 }
+                dialog.MatchStrength.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseDownEvent });
+                dialog.MatchStrength.SetCurrentValue(Slider.ValueProperty, 75d);
+                dialog.MatchStrength.SetCurrentValue(Slider.ValueProperty, 25d);
+                dialog.MatchStrength.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseUpEvent });
+                var quarterKeys = editor.CorrectionKeyframes.ToArray();
+                editor.UndoEdit();
+                Check(editor.CorrectionKeyframes.SequenceEqual(keys), "A match-strength drag took more than one Undo.");
+                editor.RedoEdit();
+                Check(editor.CorrectionKeyframes.SequenceEqual(quarterKeys), "Redo lost the complete match-strength gesture.");
+                editor.UndoEdit();
                 editor.Exposure = 0.25;
                 editor.ReferenceMatchStrength = 75;
                 Check(editor.Exposure == 0.25 && editor.CorrectionKeyframes.SequenceEqual(keys),
@@ -161,6 +192,8 @@ internal static partial class Program
                 await editor.LoadAsync(CreateFixture("reference-next-photo.png", 16, 16));
                 Check(editor.ColorReferencePreview is null && !editor.CanMatchColorReference
                     && editor.CorrectionKeyframes.Count == 0, "A reference leaked into the next media item.");
+                window.UpdateLayout();
+                Check(!matchButton.IsVisible, "The video-only Match color action remained visible for a photo.");
                 Check((await File.ReadAllBytesAsync(source)).SequenceEqual(originalBytes), "Matching modified the source file.");
             }
             finally { window.Close(); }

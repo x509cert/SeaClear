@@ -69,32 +69,17 @@
             <TextBox.Style>
                 <Style TargetType="TextBox">
                     <Setter Property="Visibility" Value="Collapsed"/>
-                    <Setter Property="Text" Value="{Binding ValueText, ElementName=Root, Mode=OneWay}"/>
-                    <Setter Property="Width" Value="142"/>
-                    <Setter Property="FontSize" Value="10"/>
-                    <Setter Property="Padding" Value="0"/>
-                    <Setter Property="Background" Value="Transparent"/>
-                    <Setter Property="BorderBrush" Value="Transparent"/>
-                    <Setter Property="ToolTip" Value="Original -> corrected frame averages (0-255), including all edits. Click or Tab here to edit the channel gain (%); press Enter or leave the field to apply."/>
+                    <Setter Property="Text" Value="{Binding Value, ElementName=Root, Mode=OneWay, StringFormat={}{0:0.###}}"/>
+                    <Setter Property="Width" Value="68"/>
+                    <Setter Property="FontSize" Value="12"/>
+                    <Setter Property="Padding" Value="2,1"/>
+                    <Setter Property="Background" Value="#14232D"/>
+                    <Setter Property="BorderBrush" Value="#344A57"/>
+                    <Setter Property="ToolTip" Value="Current setting in percent, both here and while editing. Type an exact value and press Enter to apply. Hold Shift for fine slider movement."/>
                     <Style.Triggers>
                         <DataTrigger Binding="{Binding FineControl, ElementName=Root}" Value="True">
                             <Setter Property="Visibility" Value="Visible"/>
                         </DataTrigger>
-                        <DataTrigger Binding="{Binding ValueText, ElementName=Root}" Value="{x:Null}">
-                            <Setter Property="Text" Value="{Binding Value, ElementName=Root, Mode=OneWay, StringFormat={}{0:0.###}}"/>
-                            <Setter Property="Width" Value="62"/>
-                            <Setter Property="FontSize" Value="11"/>
-                            <Setter Property="Padding" Value="2,1"/>
-                            <Setter Property="Background" Value="#14232D"/>
-                            <Setter Property="BorderBrush" Value="#344A57"/>
-                            <Setter Property="ToolTip" Value="Current applied percentage. Type an exact value and press Enter to apply. Drag normally or hold Shift for fine movement and Up/Down steps."/>
-                        </DataTrigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter Property="Text" Value="{Binding Value, ElementName=Root, Mode=OneWay, StringFormat={}{0:0.###}}"/>
-                            <Setter Property="Padding" Value="2,1"/>
-                            <Setter Property="Background" Value="#14232D"/>
-                            <Setter Property="BorderBrush" Value="#344A57"/>
-                        </Trigger>
                     </Style.Triggers>
                 </Style>
             </TextBox.Style>

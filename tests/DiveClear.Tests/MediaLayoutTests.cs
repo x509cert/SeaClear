@@ -266,7 +266,7 @@ internal static partial class Program
                     var orderedActions = new FrameworkElement[]
                     {
                         (Button)window.FindName("StarredButton"), (Button)window.FindName("FileActivityButton"),
-                        aiGroup, open, connection, (Border)window.FindName("FilesGroup"), (Border)window.FindName("AdjustmentsGroup")
+                        aiGroup, open, connection, (FrameworkElement)window.FindName("PanelToolsButton")
                     };
                     Check(orderedActions.Zip(orderedActions.Skip(1)).All(pair => Bounds(pair.First).Right <= Bounds(pair.Second).Left),
                         "Header actions were not ordered View Starred, Activity, AI, Open folder, Configure, Files, Adjustments.");
@@ -653,8 +653,8 @@ internal static partial class Program
                 var transportBounds = transport.TransformToAncestor(window).TransformBounds(new Rect(transport.RenderSize));
                 var keyBounds = keys.TransformToAncestor(window).TransformBounds(new Rect(keys.RenderSize));
                 Check(Math.Abs(transportBounds.Top - keyBounds.Top) < 1 && keyBounds.Left >= transportBounds.Right + 12
-                    && controls.ActualHeight < 100,
-                    "Keyframes were not offset beside playback, or the video controls still consume extra rows.");
+                    && controls.ActualHeight < 124,
+                    "Keyframes were not offset beside playback, or video controls exceed the compact range-summary layout.");
                 Check(metadata.IsVisible && metadata.Text == editor.Metadata && !photoMetadata.IsVisible
                     && metadata.TranslatePoint(new Point(), window).Y < timeline.TranslatePoint(new Point(), window).Y
                     && new[] { "64 x 48", "5 fps", "00:00:02.000", "MP4", "MB" }.All(metadata.Text.Contains)
@@ -742,13 +742,14 @@ internal static partial class Program
                 double previewHeight = preview.ActualHeight;
                 void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var filesGroup = (Border)window.FindName("FilesGroup");
-                Check(filesGroup.IsVisible && toggle.IsDescendantOf(filesGroup) && floatingButton.IsDescendantOf(filesGroup)
+                Check(((FrameworkElement)window.FindName("PanelToolsButton")).IsVisible
+                    && toggle.IsDescendantOf(filesGroup) && floatingButton.IsDescendantOf(filesGroup)
                     && Equals(toggle.Content, "Hide")
                     && !FindVisuals<Button>(panel).Any(button => Equals(button.Content, "Hide")),
-                    "Float and Hide/Show are not combined in the header Files box, or the ribbon kept its own Hide.");
+                    "Float and Hide/Show are not combined in the Files menu, or the ribbon kept its own Hide.");
                 Click(toggle);
                 window.UpdateLayout();
-                Check(!host.IsVisible && !panel.IsVisible && toggle.IsVisible && Equals(toggle.Content, "Show")
+                Check(!host.IsVisible && !panel.IsVisible && Equals(toggle.Content, "Show")
                     && preview.ActualHeight >= previewHeight + 120,
                     "Hiding the complete ribbon did not free space or retain an accessible Show control.");
                 await editor.MoveMediaAsync(1);

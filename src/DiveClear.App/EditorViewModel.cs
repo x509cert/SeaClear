@@ -17,6 +17,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 {
     private CorrectionSettings settings = CorrectionSettings.Neutral;
     private CorrectionSettings loadedCorrection = CorrectionSettings.Neutral;
+    private string startingCorrectionLabel = "";
     private readonly ObservableCollection<CorrectionKeyframe> correctionKeyframes = [];
     private CorrectionTimeline? correctionTimeline;
     private bool updatingCorrectionKeyframes;
@@ -232,6 +233,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public string ExportBackend { get => exportBackend; private set { exportBackend = value; Notify(); } }
     public string ExportElapsed { get => exportElapsed; private set { exportElapsed = value; Notify(); } }
     public bool PreviouslyEditedBySeaClear { get; private set; }
+    public string StartingCorrectionLabel => startingCorrectionLabel;
     public int RotationDegrees => rotationDegrees;
     public BitmapSource? Preview => ShowOriginal ? originalBitmap : correctedBitmap ?? originalBitmap;
     public BitmapSource? OriginalPreview => originalBitmap;
@@ -416,8 +418,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public double VideoMaximum => video?.LastFrameSeconds ?? 0;
     public double VideoTrimEnd => video?.EndSeconds ?? 0;
     public bool IsVideoTrimmed => video?.IsTrimmed == true;
-    public string VideoTrimLabel => IsVideoTrimmed
-        ? $"Edited range: {TimeSpan.FromSeconds(VideoMinimum):hh\\:mm\\:ss\\.fff} - {TimeSpan.FromSeconds(video!.EndSeconds):hh\\:mm\\:ss\\.fff}. Original unchanged."
+    public string VideoTrimLabel => IsVideo
+        ? $"Start {TimeSpan.FromSeconds(VideoMinimum):hh\\:mm\\:ss\\.fff}  End {TimeSpan.FromSeconds(VideoTrimEnd):hh\\:mm\\:ss\\.fff}  Keeping {TimeSpan.FromSeconds(VideoDuration):hh\\:mm\\:ss\\.fff}"
         : "";
     public double VideoFrameStep => video is null ? 1 : 1 / video.FrameRate;
     public double FramePosition => framePosition;
@@ -914,6 +916,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             approximateFrame = false;
             settings = loaded.Settings;
             loadedCorrection = loaded.Settings;
+            startingCorrectionLabel = carried is not null ? "Using previous item’s correction" : "Auto RGB applied";
             ClearCorrectionKeyframes();
             original = loaded.Frame;
             sourcePixelWidth = loaded.SourceWidth;
@@ -932,6 +935,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             PlaybackDiagnostics.Reset();
             videoPosition = framePosition = 0;
             rotationDegrees = 0;
+            ClearEditHistory();
             Notify(nameof(RotationDegrees));
             sourcePath = Path.GetFullPath(path);
             Comparison = ComparisonMode.Vertical;
@@ -945,7 +949,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Notify(nameof(VideoPosition)); Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
             Notify(string.Empty);
             Status = carried is null ? AutoRgbStatus
-                : "Carried the previous correction forward (Auto RGB skipped). Ctrl+Z restores it; Reset returns to neutral.";
+                : "Carried the previous correction forward (Auto RGB skipped). Reset returns to neutral.";
             loadedSuccessfully = true;
             return true;
         }
@@ -1470,8 +1474,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     private void ClearMedia()
     {
+        ClearEditHistory();
         ClearCorrectionKeyframes();
         loadedCorrection = CorrectionSettings.Neutral;
+        startingCorrectionLabel = "";
         original = null;
         ImageChange = RgbImageChange.Empty;
         originalBitmap = correctedBitmap = null;
@@ -1823,6 +1829,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     public void Reset()
     {
+        using var edit = TrackEdit();
         ClearCorrectionKeyframes();
         settings = CorrectionSettings.Neutral;
         rotationDegrees = 0;
@@ -1835,6 +1842,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         if (!CanEdit || disposed)
             return;
+        using var edit = TrackEdit();
         PausePlayback();
         ClearCorrectionKeyframes();
         settings = loadedCorrection;
@@ -1847,6 +1855,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         if (!CanSetCorrectionKeyframe || disposed)
             return;
+        using var edit = TrackEdit();
         double seconds = Math.Round(framePosition * video!.FrameRate, MidpointRounding.AwayFromZero) / video.FrameRate;
         if (correctionKeyframes.Count == 0 && seconds > 0)
             correctionKeyframes.Add(new(0, loadedCorrection));
@@ -1873,6 +1882,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         if (!CanRemoveCorrectionKeyframe || disposed)
             return;
+        using var edit = TrackEdit();
         correctionKeyframes.RemoveAt(KeyframeAtCurrentPosition());
         RebuildCorrectionTimeline();
         ApplyCorrectionTimeline(framePosition);
@@ -1937,6 +1947,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             if (disposed)
                 return;
             var keyframes = ClipAnalysis.BuildKeyframes(samples, fits);
+            using var edit = TrackEdit();
             var outside = correctionKeyframes.Where(keyframe => !InRange(keyframe)).ToList();
             updatingCorrectionKeyframes = true;
             try
@@ -1952,7 +1963,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 ShowOriginal = false;
             QueuePreview();
             Status = $"Analyze clip: {Count(keyframes.Length, "keyframe")} from Auto RGB fits of {Count(samples.Length, "frame")}, "
-                + $"about every {ClipAnalysis.SampleInterval(first, last):0.#} s. Ctrl+Z restores the loaded correction.";
+                + $"about every {ClipAnalysis.SampleInterval(first, last):0.#} s. Ctrl+Z undoes this analysis.";
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -2153,6 +2164,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     private void NotifyKeyframeControls()
     {
+        NotifyEditHistory();
         NotifyReferenceMatch();
         Notify(nameof(CanSetCorrectionKeyframe));
         Notify(nameof(CanRemoveCorrectionKeyframe));
@@ -2226,6 +2238,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     private void ApplyVideoTrim(VideoInfo next)
     {
+        using var edit = TrackEdit();
         InvalidateReferenceMatch();
         bool resume = IsPlaying;
         playbackCancellation?.Cancel();
@@ -2249,6 +2262,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         if (!CanEdit || disposed)
             return;
+        using var edit = TrackEdit();
         rotationDegrees = (rotationDegrees + degrees + 360) % 360;
         Notify(nameof(RotationDegrees));
         Notify(nameof(ImageInfo));
@@ -2327,6 +2341,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         next.Validate();
         if (settings == next)
             return;
+        using var edit = TrackEdit();
         InvalidateReferenceMatch();
         bool wasActive = DiveConditionsActive;
         settings = next;
