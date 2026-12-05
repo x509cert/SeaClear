@@ -1045,6 +1045,31 @@ internal static partial class Program
                 && output[i * 4 + 2] <= 242 && output[i * 4 + 3] == 255) && pixels.SequenceEqual(original),
                 "Underwater fitting clipped highlights or changed the original.");
         });
+        Test("Auto RGB retains blue water without tinting neutral midtones or clipping bubbles", () =>
+        {
+            // Change the water, not the bright sand, white bubble, or black point used by the endpoint fit.
+            static byte[] Scene(byte b, byte g, byte r) => Enumerable.Range(0, 1000).SelectMany(i => i switch
+            {
+                0 => new byte[] { 0, 0, 0, 255 },
+                1 => new byte[] { 255, 255, 255, 255 },
+                < 100 => new byte[] { 230, 220, 175, 255 },
+                _ => new byte[] { b, g, r, 128 }
+            }).ToArray();
+            static CorrectionSettings Fit(byte[] pixels) => ColorProcessor.AutoFitRgb(pixels, 100, 10, CorrectionSettings.Neutral);
+            var neutral = Fit(Scene(105, 105, 105));
+            Check(Fit(Scene(105, 145, 55)) == neutral, "Green water picked up an unwanted blue bias.");
+            var water = Scene(140, 105, 55);
+            var fitted = Fit(water);
+            Check(neutral.BlueGain < 0.7 && fitted.BlueGain is > 0.8 and < 0.9
+                && fitted with { BlueGain = neutral.BlueGain, BlueLuminosity = neutral.BlueLuminosity } == neutral,
+                "Blue water did not retain its blue midtones independently of the red and green fit.");
+            var pixels = ColorProcessor.Process(water, 100, 10, fitted);
+            var baseline = ColorProcessor.Process(water, 100, 10, neutral);
+            Check(pixels[^4] > baseline[^4] && pixels[^3..].SequenceEqual(baseline[^3..])
+                && pixels[0] == 8 && pixels[4] <= 242 && pixels[^1] == 128
+                && ColorProcessor.AutoFitRgb(water, 100, 10, fitted) == fitted,
+                "Blue retention lost headroom, changed another channel or alpha, or drifted on a second fit.");
+        });
         Test("Auto RGB keeps cyan footage bright when sparse bubbles are the only red highlights", () =>
         {
             foreach (bool dimRed in new[] { false, true })

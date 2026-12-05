@@ -68,6 +68,7 @@ public static partial class ColorProcessor
         int[] counts = ArrayPool<int>.Shared.Rent(totalBins);
         counts.AsSpan(0, totalBins).Clear();
         double redHighlight, greenHighlight, blueHighlight;
+        double redMedian, greenMedian, blueMedian;
         try
         {
             if (source.Length < ParallelThresholdBytes)
@@ -100,9 +101,17 @@ public static partial class ColorProcessor
                     });
             }
             ReadOnlySpan<int> bins = counts.AsSpan(0, totalBins);
-            redHighlight = Highlight(Percentile(bins[..binCount], redPeak, visible), redPeak);
-            greenHighlight = Highlight(Percentile(bins.Slice(binCount, binCount), greenPeak, visible), greenPeak);
-            blueHighlight = Highlight(Percentile(bins[(binCount * 2)..], bluePeak, visible), bluePeak);
+            var redBins = bins[..binCount];
+            var greenBins = bins.Slice(binCount, binCount);
+            var blueBins = bins[(binCount * 2)..];
+            int highRank = (int)Math.Ceiling(visible * 0.995);
+            redHighlight = Highlight(Percentile(redBins, redPeak, highRank), redPeak);
+            greenHighlight = Highlight(Percentile(greenBins, greenPeak, highRank), greenPeak);
+            blueHighlight = Highlight(Percentile(blueBins, bluePeak, highRank), bluePeak);
+            int midRank = (visible + 1) / 2;
+            redMedian = Percentile(redBins, redPeak, midRank);
+            greenMedian = Percentile(greenBins, greenPeak, midRank);
+            blueMedian = Percentile(blueBins, bluePeak, midRank);
         }
         finally
         {
@@ -129,9 +138,24 @@ public static partial class ColorProcessor
         if (redHighlight <= 0 && greenHighlight <= 0 && blueHighlight <= 0
             && settings.RedLuminosity <= 0 && settings.GreenLuminosity <= 0 && settings.BlueLuminosity <= 0)
             return settings;
-        var red = Fit(redMinimum, redPeak, redHighlight, settings.RedGain, settings.RedLuminosity);
-        var green = Fit(greenMinimum, greenPeak, greenHighlight, settings.GreenGain, settings.GreenLuminosity);
-        var blue = Fit(blueMinimum, bluePeak, blueHighlight, settings.BlueGain, settings.BlueLuminosity);
+        var red = Fit(redMinimum, redPeak, redHighlight, settings.RedGain, settings.RedLuminosity, target);
+        var green = Fit(greenMinimum, greenPeak, greenHighlight, settings.GreenGain, settings.GreenLuminosity, target);
+        var blue = Fit(blueMinimum, bluePeak, blueHighlight, settings.BlueGain, settings.BlueLuminosity, target);
+        if (blue.Gain < 1 && blueMedian > Linear[16])
+        {
+            // If the midtones are blue both before and after balancing the highlights, retain some water color.
+            // A neutral subject, bright blue outlier, or green-water scene alone is not evidence for this bias.
+            double lead = Math.Min(BlueLead(redMedian, greenMedian, blueMedian),
+                BlueLead(redMedian * red.Gain + red.Luminosity, greenMedian * green.Gain + green.Luminosity,
+                    blueMedian * blue.Gain + blue.Luminosity));
+            double retention = 0.625 * Math.Clamp((lead - 0.05) / 0.30, 0, 1);
+            if (retention > 0)
+            {
+                double gain = blue.Gain + retention * (1 - blue.Gain);
+                double blueTarget = gain * blueHighlight + Math.Max(0, shadowFloor - gain * blueMinimum);
+                blue = Fit(blueMinimum, bluePeak, blueHighlight, blue.Gain, blue.Luminosity, blueTarget);
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return settings with
         {
@@ -147,9 +171,10 @@ public static partial class ColorProcessor
         static int Bin(double value, double maximum)
             => maximum > 0 ? Math.Clamp((int)(value / maximum * (binCount - 1)), 0, binCount - 1) : 0;
 
-        static double Percentile(ReadOnlySpan<int> histogram, double maximum, int count)
+        static double BlueLead(double r, double g, double b) => b > 0 ? 1 - Math.Max(r, g) / b : 0;
+
+        static double Percentile(ReadOnlySpan<int> histogram, double maximum, int remaining)
         {
-            int remaining = (int)Math.Ceiling(count * 0.995);
             for (int i = 0; i < histogram.Length; i++)
             {
                 remaining -= histogram[i];
@@ -215,16 +240,16 @@ public static partial class ColorProcessor
             return true;
         }
 
-        (double Gain, double Luminosity) Fit(double minimum, double maximum, double highlight, double gain, double luminosity)
+        (double Gain, double Luminosity) Fit(double minimum, double maximum, double highlight, double gain, double luminosity, double aim)
         {
             if (maximum <= 0)
                 return (gain, luminosity);
-            gain = Math.Min(2, Math.Min(target / highlight, peakCeiling / maximum));
+            gain = Math.Min(2, Math.Min(aim / highlight, peakCeiling / maximum));
             luminosity = 0;
             if (minimum * gain < shadowFloor)
             {
-                if (highlight > minimum && target > shadowFloor)
-                    gain = Math.Min(gain, (target - shadowFloor) / (highlight - minimum));
+                if (highlight > minimum && aim > shadowFloor)
+                    gain = Math.Min(gain, (aim - shadowFloor) / (highlight - minimum));
                 if (maximum > minimum)
                     gain = Math.Min(gain, (peakCeiling - shadowFloor) / (maximum - minimum));
                 luminosity = shadowFloor - minimum * gain;

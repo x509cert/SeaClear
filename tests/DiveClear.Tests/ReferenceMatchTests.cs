@@ -112,11 +112,13 @@ internal static partial class Program
                 matchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var dialog = window.ColorMatchWindow!;
                 Check(dialog.IsVisible && !dialog.MatchClipButton.IsEnabled, "Matching was enabled before choosing a reference.");
+                Check(dialog.ReferenceFramePlaceholder.IsVisible, "The empty reference thumbnail had no placeholder.");
                 dialog.CaptureReferenceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.Operation;
                 dialog.UpdateLayout();
                 Check(editor.ColorReferencePreview is not null && editor.ColorReferenceLabel.Contains("00:00:06.000")
                     && editor.CanMatchColorReference && dialog.MatchClipButton.IsEnabled, "The selected reference was not captured.");
+                Check(!dialog.ReferenceFramePlaceholder.IsVisible, "The placeholder covered the captured reference thumbnail.");
                 Check(!editor.IsColorMatchComplete && !dialog.MatchCompleteBanner.IsVisible,
                     "Capturing a reference incorrectly showed matching as complete.");
                 Check(dialog.ActualHeight < dialog.Height - 1 || dialog.ReferenceMatchContent.ScrollableHeight < 1,

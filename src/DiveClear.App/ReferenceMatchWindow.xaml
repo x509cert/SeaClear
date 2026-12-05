@@ -39,6 +39,21 @@
                         </Grid.ColumnDefinitions>
                         <Image Source="{Binding ColorReferencePreview}" Height="76" Stretch="Uniform"
                                AutomationProperties.Name="Chosen reference look"/>
+                        <Grid x:Name="ReferenceFramePlaceholder" Height="76" IsHitTestVisible="False">
+                            <Grid.Style>
+                                <Style TargetType="Grid">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ColorReferencePreview}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Grid.Style>
+                            <Rectangle RadiusX="4" RadiusY="4" Fill="#14232D" Stroke="#78939F" StrokeDashArray="4 3"/>
+                            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                                       Foreground="#B7C8D2">Selected frame<LineBreak/>appears here</TextBlock>
+                        </Grid>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
                             <TextBlock Text="{Binding ColorReferenceLabel}" Margin="0,0,0,8"/>
                             <Button x:Name="CaptureReferenceButton" Padding="10,7"
