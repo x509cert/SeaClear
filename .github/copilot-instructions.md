@@ -6,7 +6,7 @@ SeaClear is a Windows desktop application using C# / WPF and the .NET 10 SDK wit
 
 ```powershell
 .\build.ps1                         # Optimized Release build for the native CPU
-.\build.ps1 -Run                    # Build and launch; waits until the editor closes
+.\build.ps1 -Run                    # Build and launch; returns while the editor stays open
 .\build.ps1 -Setup -Test            # Install video tools, build, and run the full suite
 .\build.ps1 -Test                   # Full suite when video tools are already available
 .\build.ps1 -Architecture All       # Build separate win-x64 and win-arm64 outputs

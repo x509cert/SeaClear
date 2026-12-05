@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="SeaClear | Match video color" Icon="Assets/SeaClear.ico"
-        Width="560" Height="540" MinWidth="460" MinHeight="460"
+        Width="560" Height="740" MinWidth="460" MinHeight="460"
         MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="#14232D" Foreground="#E8F0F5" FontSize="13"
@@ -11,6 +11,12 @@
         <StackPanel DockPanel.Dock="Bottom">
             <ProgressBar Height="4" IsIndeterminate="True" Margin="0,12,0,8"
                          Visibility="{Binding IsMatchingColor, Converter={StaticResource BoolVisibility}}"/>
+            <Border x:Name="MatchCompleteBanner" Background="#102F2D" BorderBrush="{StaticResource AccentBrush}"
+                    BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,12,0,0"
+                    Visibility="{Binding IsColorMatchComplete, Converter={StaticResource BoolVisibility}}">
+                <TextBlock Text="Matching complete" FontSize="18" FontWeight="Bold"
+                           Foreground="{StaticResource AccentBrush}" AutomationProperties.LiveSetting="Polite"/>
+            </Border>
             <TextBlock Text="{Binding ReferenceMatchStatus}" TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,12,0,0"
                        AutomationProperties.LiveSetting="Polite"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
@@ -19,11 +25,12 @@
                 <Button Content="Close" Click="Close_Click" Padding="16,8"/>
             </StackPanel>
         </StackPanel>
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="ReferenceMatchContent" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
                 <TextBlock Text="Keep the color you like" FontSize="22" FontWeight="SemiBold"/>
-                <TextBlock Margin="0,10,0,16" TextWrapping="Wrap"
-                           Text="1. Seek to a frame whose color you like and pause. Adjust it if needed. You can keep this window open while scrubbing the video."/>
+                <TextBlock Margin="0,10,0,16" TextWrapping="Wrap">
+                    <Run Text="1. Seek to a frame and pause. Adjust its color until you like the "/><Run Text="EDITED frame" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"/><Run Text=". That edited look becomes the reference, not the original. You can keep this window open while scrubbing the video."/>
+                </TextBlock>
                 <Border Background="#10212A" BorderBrush="#31535C" BorderThickness="1" CornerRadius="6" Padding="10">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -34,9 +41,15 @@
                                AutomationProperties.Name="Chosen reference look"/>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
                             <TextBlock Text="{Binding ColorReferenceLabel}" Margin="0,0,0,8"/>
-                            <Button x:Name="CaptureReferenceButton" Content="Use this frame as reference" Padding="10,7"
+                            <Button x:Name="CaptureReferenceButton" Padding="10,7"
+                                    Background="{StaticResource AccentBrush}" Foreground="#10252B"
                                     Click="CaptureReference_Click" IsEnabled="{Binding CanCaptureColorReference}"
-                                    AutomationProperties.AutomationId="CaptureColorReference"/>
+                                    AutomationProperties.Name="Select an EDITED frame as reference"
+                                    AutomationProperties.AutomationId="CaptureColorReference">
+                                <TextBlock TextWrapping="Wrap" TextAlignment="Center">
+                                    <Run Text="Select an "/><Run Text="EDITED frame" FontWeight="Bold"/><Run Text=" as reference"/>
+                                </TextBlock>
+                            </Button>
                         </StackPanel>
                     </Grid>
                 </Border>

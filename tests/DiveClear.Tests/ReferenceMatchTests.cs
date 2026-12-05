@@ -101,10 +101,12 @@ internal static partial class Program
                         element.TransformToAncestor(commands).TransformBounds(new Rect(element.RenderSize));
                     Check(matchButton.IsVisible && matchButton.IsEnabled && matchButton.IsDescendantOf(commands)
                         && !matchButton.IsDescendantOf((Border)window.FindName("AdjustmentsGroup"))
-                        && matchButton.ActualHeight < save.ActualHeight && matchButton.FontSize < save.FontSize
+                        && Math.Abs(matchButton.ActualHeight - save.ActualHeight) < 1
+                        && matchButton.Background is System.Windows.Media.SolidColorBrush { Color.A: > 0 }
+                        && matchButton.FontWeight == save.FontWeight
                         && new Rect(commands.RenderSize).Contains(Bounds(matchButton))
                         && (Bounds(matchButton).Left >= Bounds(undo).Right || Bounds(matchButton).Top >= Bounds(undo).Bottom),
-                        "Match color was not a compact, unclipped secondary action beside the main commands.");
+                        "Match color was not a visible, unclipped button styled like the main commands.");
                 }
                 matchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var dialog = window.ColorMatchWindow!;
@@ -114,11 +116,20 @@ internal static partial class Program
                 dialog.UpdateLayout();
                 Check(editor.ColorReferencePreview is not null && editor.ColorReferenceLabel.Contains("00:00:06.000")
                     && editor.CanMatchColorReference && dialog.MatchClipButton.IsEnabled, "The selected reference was not captured.");
+                Check(!editor.IsColorMatchComplete && !dialog.MatchCompleteBanner.IsVisible,
+                    "Capturing a reference incorrectly showed matching as complete.");
+                Check(dialog.ActualHeight < dialog.Height - 1 || dialog.ReferenceMatchContent.ScrollableHeight < 1,
+                    "The reference-match instructions required scrolling at the default dialog size.");
                 byte[] referencePreview = ReadPixels(editor.EditedPreview!);
                 dialog.MatchClipButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.Operation;
                 await WaitForPreview(editor);
                 var keys = editor.CorrectionKeyframes.ToArray();
+                dialog.UpdateLayout();
+                Check(editor.IsColorMatchComplete && dialog.MatchCompleteBanner.IsVisible && !editor.IsMatchingColor,
+                    "Successful matching did not show its completion banner.");
+                Check(dialog.ActualHeight < dialog.Height - 1 || dialog.ReferenceMatchContent.ScrollableHeight < 1,
+                    "The completed reference-match dialog required scrolling at its default size.");
                 Check(keys.Length >= 3 && keys.Any(key => key.Seconds == 6 && key.Settings == CorrectionSettings.Neutral)
                     && referencePreview.SequenceEqual(ReadPixels(editor.EditedPreview!))
                     && !editor.IsBusy, $"Matching changed the reference look or failed to create keyframes: {editor.ReferenceMatchStatus}");
@@ -184,6 +195,9 @@ internal static partial class Program
                 Check(editor.CorrectionKeyframes.SequenceEqual(quarterKeys), "Redo lost the complete match-strength gesture.");
                 editor.UndoEdit();
                 editor.Exposure = 0.25;
+                dialog.UpdateLayout();
+                Check(!editor.IsColorMatchComplete && !dialog.MatchCompleteBanner.IsVisible,
+                    "Manual edits left a stale matching-complete banner visible.");
                 editor.ReferenceMatchStrength = 75;
                 Check(editor.Exposure == 0.25 && editor.CorrectionKeyframes.SequenceEqual(keys),
                     "Changing strength discarded a subsequent manual edit.");

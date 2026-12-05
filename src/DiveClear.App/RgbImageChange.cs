@@ -6,7 +6,7 @@ namespace DiveClear.App;
 public sealed record RgbChannelChange(double Original, double Edited)
 {
     public double Delta => Edited - Original;
-    public string Summary => $"{Original:0.#} -> {Edited:0.#} ({Delta:+0.#;-0.#;0})";
+    public string Summary => $"{Delta:+0.#;-0.#;0}";
 }
 
 public sealed record RgbImageChange(RgbChannelChange Red, RgbChannelChange Green, RgbChannelChange Blue)

@@ -33,6 +33,28 @@
                            Text="I created SeaClear to make the dive picture workflow fast: open a folder, review hundreds of photos and video clips, correct the color, and save, keep, or delete each shot."/>
                 <TextBlock TextWrapping="Wrap"
                            Text="Most tools for good dive photo and video editing are heavy, complex editors. I wanted a tool that does one thing and does it well. SeaClear focuses only on color correction, with a quick workflow from one shot to the next."/>
+                <Border Background="#102F2D" BorderBrush="#31535C" BorderThickness="1" CornerRadius="10"
+                        Padding="16" Margin="0,20,0,0">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock x:Name="DiveSupportText" FontSize="18" FontWeight="SemiBold"
+                                   TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource AccentBrush}"/>
+                        <Border Background="White" CornerRadius="8" Padding="8" Margin="0,12,0,8" HorizontalAlignment="Center">
+                            <Grid>
+                                <Image x:Name="DummyVenmoQr" Width="120" Height="120" Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                       AutomationProperties.Name="Decorative Venmo QR placeholder, not scannable"/>
+                                <Border Background="#008CFF" CornerRadius="8" Width="32" Height="32"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="V" FontSize="23" FontStyle="Italic" FontWeight="Bold"
+                                               Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <TextBlock Text="More bubbles, fewer green photos." TextAlignment="Center" Foreground="#BFE7F6"/>
+                        <TextBlock Text="Demo QR only - not scannable. No payment account connected."
+                                   TextWrapping="Wrap" TextAlignment="Center" FontSize="11" Foreground="#9EB2BE" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
         <Button x:Name="CloseButton" Grid.Row="2" Content="Close" Click="Close_Click" IsCancel="True" IsDefault="True"

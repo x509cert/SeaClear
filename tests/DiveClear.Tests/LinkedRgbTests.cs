@@ -181,8 +181,9 @@ internal static partial class Program
                         var slider = FindVisuals<Slider>(control).Single();
                         var readout = (TextBox)control.FindName("NumericValue");
                         host.UpdateLayout();
+                        string expectedChange = $"{change.Delta:+0.#;-0.#;0}";
                         Check(slider.IsHitTestVisible && slider.Focusable && readout.Text == control.Value.ToString("0.###", readout.Language.GetEquivalentCulture())
-                            && control.ValueText == change.Summary && control.ActualHeight <= 22,
+                            && control.ValueText == expectedChange && control.ActualHeight <= 22,
                             "An editable gain row did not consistently display its applied percentage.");
                         var text = new System.Windows.Media.FormattedText(readout.Text,
                             readout.Language.GetEquivalentCulture(), FlowDirection.LeftToRight,
@@ -190,7 +191,7 @@ internal static partial class Program
                             readout.FontSize, System.Windows.Media.Brushes.White,
                             System.Windows.Media.VisualTreeHelper.GetDpi(readout).PixelsPerDip);
                         Check(text.WidthIncludingTrailingWhitespace <= readout.ActualWidth - 2,
-                            "A gain row clipped its original-to-corrected values.");
+                            "A gain row clipped its editable percentage.");
                     }
                     var red = FindVisuals<AdjustmentControl>(host).Single(control => control.Label == "Red (%)");
                     var number = (TextBox)red.FindName("NumericValue");
@@ -224,6 +225,10 @@ internal static partial class Program
                 editor.Reset();
                 await WaitForPreview(editor);
                 CheckImageChange(editor);
+                Check(new RgbChannelChange(10, 25).Summary == "+15"
+                    && new RgbChannelChange(25, 10).Summary == "-15"
+                    && RgbImageChange.Empty.Red.Summary == "0",
+                    "RGB change readouts did not distinguish increases, decreases, and unchanged channels.");
                 byte[] original = [0, 0, 0, 255, 0, 0, 255, 0];
                 byte[] corrected = [10, 20, 30, 255, 255, 255, 255, 0];
                 var black = RgbImageChange.Calculate(original, corrected, CancellationToken.None);

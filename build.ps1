@@ -238,8 +238,5 @@ Third-party licenses and notices are included alongside the runtime and in tools
 }
 
 if ($Run) {
-    $appProcess.WaitForExit()
-    if ($appProcess.ExitCode -ne 0) {
-        throw "SeaClear exited with code $($appProcess.ExitCode)."
-    }
+    Write-Host "SeaClear launched (PID $($appProcess.Id)). Build script finished; the editor remains open."
 }

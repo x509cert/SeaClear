@@ -298,11 +298,16 @@ internal static partial class Program
                         try
                         {
                             dialog.UpdateLayout();
-                            var logo = FindVisuals<Image>(dialog).Single();
+                            var logo = FindVisuals<Image>(dialog).Single(image => image != dialog.DummyVenmoQr);
                             Check(dialog.IsVisible && dialog.Owner == window && !dialog.ShowInTaskbar
                                 && logo.Source is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 }
                                 && logo.IsVisible && logo.ActualWidth > 0 && logo.ActualHeight > 0,
                                 "The About dialog did not open with its owner and a rendered SeaClear logo.");
+                            Check(dialog.DiveSupportText.Text.Length > 0
+                                && !dialog.DiveSupportText.Inlines.OfType<System.Windows.Documents.Hyperlink>().Any()
+                                && dialog.DummyVenmoQr.Source is System.Windows.Media.DrawingImage && dialog.DummyVenmoQr.IsVisible
+                                && FindVisuals<TextBlock>(dialog).Any(text => text.Text.Contains("Demo QR only")),
+                                "The About support card lacked its plain diving text, decorative QR, or placeholder notice.");
                             Check(System.Text.RegularExpressions.Regex.IsMatch(dialog.VersionText.Text, @"^Version \d{2}\.\d{4}\.\d{4}$")
                                 && dialog.VersionText.Text == $"Version {AboutWindow.AppVersion}"
                                 && System.Text.RegularExpressions.Regex.IsMatch(dialog.BuildTimeText.Text,

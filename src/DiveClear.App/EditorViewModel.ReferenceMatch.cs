@@ -20,6 +20,18 @@ public sealed partial class EditorViewModel
     public bool CanCaptureColorReference => CanSetCorrectionKeyframe;
     public bool CanMatchColorReference => CanAnalyzeClip && colorReference is not null;
     public bool IsMatchingColor => referenceMatchCancellation is not null;
+    private bool isColorMatchComplete;
+    public bool IsColorMatchComplete
+    {
+        get => isColorMatchComplete;
+        private set
+        {
+            if (isColorMatchComplete == value)
+                return;
+            isColorMatchComplete = value;
+            Notify();
+        }
+    }
     public bool CanChangeMatchStrength => CanEdit && IsVideo && !IsPlaying && !IsSeeking;
     public BitmapSource? ColorReferencePreview => referenceMatchPreview;
     public string ColorReferenceLabel => colorReference is null ? "No reference selected"
@@ -52,6 +64,7 @@ public sealed partial class EditorViewModel
         int rotation = rotationDegrees;
         using var cancellation = new CancellationTokenSource();
         referenceMatchCancellation = cancellation;
+        IsColorMatchComplete = false;
         IsBusy = true;
         NotifyReferenceMatch();
         try
@@ -109,6 +122,7 @@ public sealed partial class EditorViewModel
         var fits = new CorrectionSettings[samples.Length];
         using var cancellation = new CancellationTokenSource();
         referenceMatchCancellation = cancellation;
+        IsColorMatchComplete = false;
         IsBusy = true;
         NotifyReferenceMatch();
         try
@@ -180,6 +194,7 @@ public sealed partial class EditorViewModel
                 return;
             referenceMatch = new(samples, bases, fits, previousKeys, previousSettings, limited);
             ApplyReferenceMatchStrength();
+            IsColorMatchComplete = true;
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
         {
@@ -251,6 +266,7 @@ public sealed partial class EditorViewModel
             if (referenceMatch is not null)
                 ReferenceMatchStatus = "Edits changed. Match clip again to enable live strength adjustment.";
             referenceMatch = null;
+            IsColorMatchComplete = false;
         }
     }
 
