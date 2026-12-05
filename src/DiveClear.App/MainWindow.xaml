@@ -47,6 +47,7 @@
         <!-- Section header: chevron plus title; collapsing hides the section body but keeps header tools. -->
         <Style x:Key="SectionToggle" TargetType="ToggleButton">
             <Setter Property="Foreground" Value="#4DDCC3"/>
+            <Setter Property="Padding" Value="0"/>
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="FontWeight" Value="Bold"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -57,7 +58,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Surface" Background="Transparent">
+                        <Border x:Name="Surface" Background="Transparent" Padding="{TemplateBinding Padding}">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}">
                                 <Path x:Name="Chevron" Data="M 0,0 L 4,4 L 8,0" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6"
                                       Width="8" Height="5" Margin="0,0,7,0" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
@@ -1029,7 +1030,7 @@
                     </WrapPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="12,8,12,8">
                         <ToggleButton x:Name="ScopeVisibilityToggle" Content="SCOPES" Style="{StaticResource SectionToggle}"
-                                      Checked="Workspace_Changed" Unchecked="Workspace_Changed" Margin="0,0,0,6"
+                                      Margin="0,0,0,6"
                                       AutomationProperties.AutomationId="ScopeVisibilityToggle"/>
                         <StackPanel x:Name="ScopeContent" Visibility="{Binding IsChecked, ElementName=ScopeVisibilityToggle, Converter={StaticResource BoolVisibility}}">
                         <DockPanel Margin="0,0,0,9">
@@ -1113,34 +1114,7 @@
                         </StackPanel>
                     </StackPanel>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12,0,12,16">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <Border x:Name="QuickAdjustmentsGroup" Grid.Row="1" Style="{StaticResource AdjustmentGroup}">
-                                <StackPanel>
-                                    <ToggleButton x:Name="QuickAdjustmentsToggle" Content="QUICK ADJUSTMENTS" Style="{StaticResource SectionToggle}"
-                                                  AutomationProperties.AutomationId="QuickAdjustmentsToggle"/>
-                                    <StackPanel x:Name="QuickAdjustmentsContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
-                                                Visibility="{Binding IsChecked, ElementName=QuickAdjustmentsToggle, Converter={StaticResource BoolVisibility}}">
-                                        <local:AdjustmentControl Label="Exposure (EV)" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
-                                            ToolTip="Brighten or darken in exposure stops."/>
-                                        <local:AdjustmentControl Label="Warmth" Value="{Binding Warmth}" Minimum="-100"
-                                            ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
-                                        <local:AdjustmentControl Label="Tint" Value="{Binding Tint}" Minimum="-100"
-                                            ToolTip="Left: green. Right: magenta."/>
-                                        <local:AdjustmentControl Label="Saturation" Value="{Binding Saturation}" Minimum="-100"
-                                            ToolTip="Overall color intensity. -100 creates a grayscale image."/>
-                                        <local:AdjustmentControl Label="Contrast" Value="{Binding Contrast}" Minimum="-100"
-                                            ToolTip="Adjust tonal separation around the midtones."/>
-                                        <local:AdjustmentControl Label="Haze reduction (%)" Value="{Binding Dehaze}" Maximum="50"
-                                            ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
+                        <StackPanel>
                             <Border x:Name="RgbGainGroup" Style="{StaticResource AdjustmentGroup}"
                                     AutomationProperties.Name="RGB channel gain" AutomationProperties.AutomationId="RgbGainGroup">
                                 <StackPanel>
@@ -1192,92 +1166,135 @@
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="RgbLuminosityGroup" Grid.Row="3" Style="{StaticResource AdjustmentGroup}"
-                                    AutomationProperties.Name="RGB channel luminosity" AutomationProperties.AutomationId="RgbLuminosityGroup">
-                                <StackPanel>
-                                    <ToggleButton x:Name="RgbLuminosityToggle" Content="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionToggle}"
-                                                  AutomationProperties.Name="RGB channel luminosity section" AutomationProperties.AutomationId="RgbLuminosityToggle"/>
-                                    <StackPanel x:Name="RgbLuminosityContent" Margin="0,4,0,0" IsEnabled="{Binding CanEdit}"
-                                                Visibility="{Binding IsChecked, ElementName=RgbLuminosityToggle, Converter={StaticResource BoolVisibility}}">
-                                        <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
-                                            Value="{Binding RedLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
-                                            ToolTip="Lift or lower red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
-                                        <local:AdjustmentControl Label="Green luminosity (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
-                                            Value="{Binding GreenLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
-                                            ToolTip="Lift or lower green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
-                                        <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
-                                            Value="{Binding BlueLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
-                                            ToolTip="Lift or lower blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
-                                        <DockPanel Margin="0,2,0,2">
-                                            <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbLuminosity}" FontSize="11" Margin="6,0,0,0" HorizontalAlignment="Right"
-                                                      AutomationProperties.Name="Link RGB luminosity" AutomationProperties.AutomationId="LinkRgbLuminosity"
-                                                      ToolTip="Move all three luminosity sliders by the same amount, preserving their offsets. The group stops when any channel reaches -100% or +100%."/>
-                                        </DockPanel>
-                                    </StackPanel>
+                            <GroupBox x:Name="AdvancedAdjustmentsGroup" AutomationProperties.Name="Advanced">
+                                <GroupBox.Template>
+                                    <ControlTemplate TargetType="GroupBox">
+                                        <StackPanel>
+                                            <Border BorderBrush="#344A57" BorderThickness="1" CornerRadius="6"
+                                                    Background="#14212A" Margin="0,0,0,6">
+                                                <ContentPresenter ContentSource="Header"/>
+                                            </Border>
+                                            <ContentPresenter/>
+                                        </StackPanel>
+                                    </ControlTemplate>
+                                </GroupBox.Template>
+                                <GroupBox.Header>
+                                    <ToggleButton x:Name="AdvancedAdjustmentsToggle" Content="Advanced" Style="{StaticResource SectionToggle}"
+                                                  Foreground="#E8F0F4" FontSize="14" Padding="9,6"
+                                                  AutomationProperties.AutomationId="AdvancedAdjustmentsToggle"
+                                                  ToolTip="Show or hide advanced adjustments"/>
+                                </GroupBox.Header>
+                                <StackPanel x:Name="AdvancedAdjustmentsContent"
+                                            Visibility="{Binding IsChecked, ElementName=AdvancedAdjustmentsToggle, Converter={StaticResource BoolVisibility}}">
+                                    <Border x:Name="QuickAdjustmentsGroup" Style="{StaticResource AdjustmentGroup}">
+                                        <StackPanel>
+                                            <ToggleButton x:Name="QuickAdjustmentsToggle" Content="QUICK ADJUSTMENTS" Style="{StaticResource SectionToggle}"
+                                                          AutomationProperties.AutomationId="QuickAdjustmentsToggle"/>
+                                            <StackPanel x:Name="QuickAdjustmentsContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
+                                                        Visibility="{Binding IsChecked, ElementName=QuickAdjustmentsToggle, Converter={StaticResource BoolVisibility}}">
+                                                <local:AdjustmentControl Label="Exposure (EV)" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
+                                                    ToolTip="Brighten or darken in exposure stops."/>
+                                                <local:AdjustmentControl Label="Warmth" Value="{Binding Warmth}" Minimum="-100"
+                                                    ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
+                                                <local:AdjustmentControl Label="Tint" Value="{Binding Tint}" Minimum="-100"
+                                                    ToolTip="Left: green. Right: magenta."/>
+                                                <local:AdjustmentControl Label="Saturation" Value="{Binding Saturation}" Minimum="-100"
+                                                    ToolTip="Overall color intensity. -100 creates a grayscale image."/>
+                                                <local:AdjustmentControl Label="Contrast" Value="{Binding Contrast}" Minimum="-100"
+                                                    ToolTip="Adjust tonal separation around the midtones."/>
+                                                <local:AdjustmentControl Label="Haze reduction (%)" Value="{Binding Dehaze}" Maximum="50"
+                                                    ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="ColorCorrectionGroup" Style="{StaticResource AdjustmentGroup}"
+                                            AutomationProperties.Name="Underwater recovery" AutomationProperties.AutomationId="ColorCorrectionGroup">
+                                        <StackPanel>
+                                            <ToggleButton x:Name="ColorCorrectionToggle" Content="UNDERWATER RECOVERY" Style="{StaticResource SectionToggle}"
+                                                          AutomationProperties.Name="Underwater recovery section" AutomationProperties.AutomationId="ColorCorrectionToggle"/>
+                                            <StackPanel x:Name="ColorCorrectionContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
+                                                        Visibility="{Binding IsChecked, ElementName=ColorCorrectionToggle, Converter={StaticResource BoolVisibility}}">
+                                                <local:AdjustmentControl Label="Color recovery (%)" Value="{Binding Strength}"
+                                                    ToolTip="How strongly to compensate for the underwater color cast."/>
+                                                <local:AdjustmentControl Label="Apply Red Filter (%)" Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
+                                                    ToolTip="Estimate missing red from green/blue detail using depth, water type, subject distance and dive light. Estimated color, not recovered original color."/>
+                                                <TextBlock x:Name="DiveConditionsHint" Style="{StaticResource DiveConditionsHint}"
+                                                           Text="Set Color recovery or Apply Red Filter above 0% to use these."
+                                                           FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,0,0,6"
+                                                           AutomationProperties.AutomationId="DiveConditionsHint"/>
+                                                <Grid x:Name="DepthRow" Margin="0,0,0,2" Style="{StaticResource DiveConditionInput}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Depth" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                    <Slider Grid.Column="1" Minimum="0" Maximum="60" Value="{Binding DepthMeters, Mode=TwoWay}"
+                                                            SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True"
+                                                            Height="20" Margin="0,0,8,0"
+                                                            AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
+                                                            ToolTip="Estimated shooting depth. Switching units preserves the same physical depth. Used only by Color recovery and Apply Red Filter."/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding DepthLabel}" FontSize="11" Foreground="#4DDCC3"
+                                                               VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                    <ComboBox Grid.Column="3" Width="50" MinHeight="20" Height="20" Padding="2,0"
+                                                              FontSize="11" SelectedIndex="{Binding UnitIndex}"
+                                                              AutomationProperties.Name="Depth unit">
+                                                        <ComboBoxItem Content="ft"/>
+                                                        <ComboBoxItem Content="m"/>
+                                                    </ComboBox>
+                                                </Grid>
+                                                <Grid x:Name="WaterTypeRow" Margin="0,0,0,6" Style="{StaticResource DiveConditionInput}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Water type" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                    <ComboBox Grid.Column="1" MinHeight="20" Height="20" Padding="2,0" FontSize="11"
+                                                              SelectedIndex="{Binding WaterIndex}" AutomationProperties.Name="Water type"
+                                                              ToolTip="Blue open-ocean or green coastal water. Used only by Color recovery and Apply Red Filter.">
+                                                        <ComboBoxItem Content="Blue / open ocean"/>
+                                                        <ComboBoxItem Content="Green / coastal water"/>
+                                                    </ComboBox>
+                                                </Grid>
+                                                <local:AdjustmentControl x:Name="DistanceControl" Style="{StaticResource DiveConditionInput}" Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
+                                                    Value="{Binding Distance}" ValueText="{Binding DistanceValueText}" Maximum="15" Step="{Binding DistanceStep}"
+                                                    ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance. Used only by Color recovery and Apply Red Filter."/>
+                                                <local:AdjustmentControl x:Name="DiveLightControl" Style="{StaticResource DiveConditionInput}" Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
+                                                    ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation. Used only by Color recovery and Apply Red Filter."/>
+                                                <local:AdjustmentControl Label="Red source: green (%)" CompactLabel="Red source: green (%)" IsCompact="True" CompactLabelWidth="124"
+                                                    Value="{Binding RedSourceGreen}" NeutralValue="{Binding RedSourceGreenDefault}" NeutralReset="RedSource_NeutralReset" AutomationProperties.AutomationId="RedSourceGreen"
+                                                    ToolTip="Which channel Apply Red Filter copies detail from. 100% builds red from green, usually the cleanest channel in GoPro dive footage; 0% uses only blue. The rest comes from blue. Follows Water type (blue 70%, green 30%) until you move it; double-click to return to that default. No effect while Apply Red Filter is 0%."/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="RgbLuminosityGroup" Style="{StaticResource AdjustmentGroup}" Margin="0"
+                                            AutomationProperties.Name="RGB channel luminosity" AutomationProperties.AutomationId="RgbLuminosityGroup">
+                                        <StackPanel>
+                                            <ToggleButton x:Name="RgbLuminosityToggle" Content="RGB CHANNEL LUMINOSITY (%)" Style="{StaticResource SectionToggle}"
+                                                          AutomationProperties.Name="RGB channel luminosity section" AutomationProperties.AutomationId="RgbLuminosityToggle"/>
+                                            <StackPanel x:Name="RgbLuminosityContent" Margin="0,4,0,0" IsEnabled="{Binding CanEdit}"
+                                                        Visibility="{Binding IsChecked, ElementName=RgbLuminosityToggle, Converter={StaticResource BoolVisibility}}">
+                                                <local:AdjustmentControl Label="Red luminosity (%)" CompactLabel="R" IsCompact="True" CompactLabelWidth="16" Foreground="#FF6A75"
+                                                    Value="{Binding RedLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
+                                                    ToolTip="Lift or lower red, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
+                                                <local:AdjustmentControl Label="Green luminosity (%)" CompactLabel="G" IsCompact="True" CompactLabelWidth="16" Foreground="#55DD98"
+                                                    Value="{Binding GreenLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
+                                                    ToolTip="Lift or lower green, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
+                                                <local:AdjustmentControl Label="Blue luminosity (%)" CompactLabel="B" IsCompact="True" CompactLabelWidth="16" Foreground="#61A8FF"
+                                                    Value="{Binding BlueLuminosity, Mode=TwoWay}" Minimum="-100" FineControl="True" Step="0.01" NeutralReset="Rgb_NeutralReset"
+                                                    ToolTip="Lift or lower blue, including shadows. Adds a linear-light offset after grading and gain. 0 is unchanged; extremes can clip. With Link RGB, all three channels move together."/>
+                                                <DockPanel Margin="0,2,0,2">
+                                                    <CheckBox DockPanel.Dock="Right" Content="Link RGB" IsChecked="{Binding LinkRgbLuminosity}" FontSize="11" Margin="6,0,0,0" HorizontalAlignment="Right"
+                                                              AutomationProperties.Name="Link RGB luminosity" AutomationProperties.AutomationId="LinkRgbLuminosity"
+                                                              ToolTip="Move all three luminosity sliders by the same amount, preserving their offsets. The group stops when any channel reaches -100% or +100%."/>
+                                                </DockPanel>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
-                            </Border>
-                            <Border x:Name="ColorCorrectionGroup" Grid.Row="2" Style="{StaticResource AdjustmentGroup}"
-                                    AutomationProperties.Name="Underwater recovery" AutomationProperties.AutomationId="ColorCorrectionGroup">
-                                <StackPanel>
-                                    <ToggleButton x:Name="ColorCorrectionToggle" Content="UNDERWATER RECOVERY" Style="{StaticResource SectionToggle}"
-                                                  AutomationProperties.Name="Underwater recovery section" AutomationProperties.AutomationId="ColorCorrectionToggle"/>
-                                    <StackPanel x:Name="ColorCorrectionContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
-                                                Visibility="{Binding IsChecked, ElementName=ColorCorrectionToggle, Converter={StaticResource BoolVisibility}}">
-                                        <local:AdjustmentControl Label="Color recovery (%)" Value="{Binding Strength}"
-                                            ToolTip="How strongly to compensate for the underwater color cast."/>
-                                        <local:AdjustmentControl Label="Apply Red Filter (%)" Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
-                                            ToolTip="Estimate missing red from green/blue detail using depth, water type, subject distance and dive light. Estimated color, not recovered original color."/>
-                                        <TextBlock x:Name="DiveConditionsHint" Style="{StaticResource DiveConditionsHint}"
-                                                   Text="Set Color recovery or Apply Red Filter above 0% to use these."
-                                                   FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,0,0,6"
-                                                   AutomationProperties.AutomationId="DiveConditionsHint"/>
-                                        <Grid x:Name="DepthRow" Margin="0,0,0,2" Style="{StaticResource DiveConditionInput}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="Depth" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <Slider Grid.Column="1" Minimum="0" Maximum="60" Value="{Binding DepthMeters, Mode=TwoWay}"
-                                                    SmallChange="0.3048" LargeChange="3.048" IsMoveToPointEnabled="True"
-                                                    Height="20" Margin="0,0,8,0"
-                                                    AutomationProperties.Name="Depth" AutomationProperties.AutomationId="DepthSlider"
-                                                    ToolTip="Estimated shooting depth. Switching units preserves the same physical depth. Used only by Color recovery and Apply Red Filter."/>
-                                            <TextBlock Grid.Column="2" Text="{Binding DepthLabel}" FontSize="11" Foreground="#4DDCC3"
-                                                       VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <ComboBox Grid.Column="3" Width="50" MinHeight="20" Height="20" Padding="2,0"
-                                                      FontSize="11" SelectedIndex="{Binding UnitIndex}"
-                                                      AutomationProperties.Name="Depth unit">
-                                                <ComboBoxItem Content="ft"/>
-                                                <ComboBoxItem Content="m"/>
-                                            </ComboBox>
-                                        </Grid>
-                                        <Grid x:Name="WaterTypeRow" Margin="0,0,0,6" Style="{StaticResource DiveConditionInput}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="Water type" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                            <ComboBox Grid.Column="1" MinHeight="20" Height="20" Padding="2,0" FontSize="11"
-                                                      SelectedIndex="{Binding WaterIndex}" AutomationProperties.Name="Water type"
-                                                      ToolTip="Blue open-ocean or green coastal water. Used only by Color recovery and Apply Red Filter.">
-                                                <ComboBoxItem Content="Blue / open ocean"/>
-                                                <ComboBoxItem Content="Green / coastal water"/>
-                                            </ComboBox>
-                                        </Grid>
-                                        <local:AdjustmentControl x:Name="DistanceControl" Style="{StaticResource DiveConditionInput}" Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
-                                            Value="{Binding Distance}" ValueText="{Binding DistanceValueText}" Maximum="15" Step="{Binding DistanceStep}"
-                                            ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance. Used only by Color recovery and Apply Red Filter."/>
-                                        <local:AdjustmentControl x:Name="DiveLightControl" Style="{StaticResource DiveConditionInput}" Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
-                                            ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation. Used only by Color recovery and Apply Red Filter."/>
-                                        <local:AdjustmentControl Label="Red source: green (%)" CompactLabel="Red source: green (%)" IsCompact="True" CompactLabelWidth="124"
-                                            Value="{Binding RedSourceGreen}" NeutralValue="{Binding RedSourceGreenDefault}" NeutralReset="RedSource_NeutralReset" AutomationProperties.AutomationId="RedSourceGreen"
-                                            ToolTip="Which channel Apply Red Filter copies detail from. 100% builds red from green, usually the cleanest channel in GoPro dive footage; 0% uses only blue. The rest comes from blue. Follows Water type (blue 70%, green 30%) until you move it; double-click to return to that default. No effect while Apply Red Filter is 0%."/>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
+                            </GroupBox>
+                        </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
             </Border>

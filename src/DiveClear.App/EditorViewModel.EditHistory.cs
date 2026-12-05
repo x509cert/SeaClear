@@ -110,9 +110,7 @@ public sealed partial class EditorViewModel
             updatingCorrectionKeyframes = true;
             try
             {
-                correctionKeyframes.Clear();
-                foreach (var keyframe in state.Keyframes)
-                    correctionKeyframes.Add(keyframe);
+                correctionKeyframes.ReplaceAll(state.Keyframes);
             }
             finally { updatingCorrectionKeyframes = false; }
             RebuildCorrectionTimeline();

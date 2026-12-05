@@ -22,17 +22,29 @@ internal static partial class Program
                 await ShowLinkedRgbWindowAsync(window);
                 await window.Editor.LoadAsync(photo);
                 var gains = (Border)window.FindName("RgbGainGroup");
-                var quick = (Border)window.FindName("QuickAdjustmentsGroup");
+                var advanced = (GroupBox)window.FindName("AdvancedAdjustmentsGroup");
+                var advancedToggle = (ToggleButton)advanced.Header;
+                var advancedContent = (StackPanel)advanced.Content;
                 Check(((ToggleButton)window.FindName("RgbGainToggle")).IsChecked == true
+                    && advancedToggle.IsVisible && advancedToggle.IsChecked == false && !advancedContent.IsVisible
                     && ((ToggleButton)window.FindName("QuickAdjustmentsToggle")).IsChecked == false
-                    && Grid.GetRow(gains) < Grid.GetRow(quick)
+                    && gains.TranslatePoint(new Point(0, gains.ActualHeight), window).Y <= advanced.TranslatePoint(new Point(), window).Y
                     && ((FrameworkElement)window.FindName("PickNeutralButton")).IsDescendantOf(gains)
                     && ((FrameworkElement)window.FindName("AutoRgbButton")).IsDescendantOf(gains),
                     "Channel controls should open first by default and contain both RGB tools.");
                 window.Editor.ScopeIndex = 1;
                 await WaitForPreview(window.Editor);
-                ((ToggleButton)window.FindName("QuickAdjustmentsToggle")).IsChecked = false;
+                advancedToggle.IsChecked = true;
                 ((ToggleButton)window.FindName("ColorCorrectionToggle")).IsChecked = true;
+                var correction = window.Editor.CurrentCorrection;
+                advancedToggle.IsChecked = false;
+                Check(gains.IsVisible && advancedToggle.IsVisible && !advancedContent.IsVisible,
+                    "Collapsing Advanced hid the gain controls or left advanced sections visible.");
+                advancedToggle.IsChecked = true;
+                Check(((FrameworkElement)window.FindName("ColorCorrectionContent")).IsVisible
+                    && !((FrameworkElement)window.FindName("QuickAdjustmentsContent")).IsVisible
+                    && window.Editor.CurrentCorrection == correction,
+                    "Toggling Advanced changed the edits or the individual section states.");
                 ((ToggleButton)window.FindName("ScopeVisibilityToggle")).IsChecked = false;
                 window.UpdateLayout();
                 int calculations = window.Editor.HistogramCalculations;
@@ -42,7 +54,7 @@ internal static partial class Program
                     && !((FrameworkElement)window.FindName("ScopeContent")).IsVisible,
                     "Collapsing scopes did not stop hidden work.");
                 var saved = new WorkspaceSettingsStore(path).Load();
-                Check(!saved.QuickExpanded && saved.RecoveryExpanded && !saved.ScopesExpanded && window.Editor.Warmth == 17,
+                Check(saved.AdvancedExpanded && !saved.QuickExpanded && saved.RecoveryExpanded && !saved.ScopesExpanded && window.Editor.Warmth == 17,
                     "Workspace saving changed an edit or did not persist the layout.");
             }
             finally { window.Close(); }
@@ -50,7 +62,8 @@ internal static partial class Program
             try
             {
                 restored.ApplyStartupLayout();
-                Check(((ToggleButton)restored.FindName("QuickAdjustmentsToggle")).IsChecked == false
+                Check(((ToggleButton)restored.FindName("AdvancedAdjustmentsToggle")).IsChecked == true
+                    && ((ToggleButton)restored.FindName("QuickAdjustmentsToggle")).IsChecked == false
                     && ((ToggleButton)restored.FindName("ColorCorrectionToggle")).IsChecked == true
                     && ((ToggleButton)restored.FindName("ScopeVisibilityToggle")).IsChecked == false,
                     "A new editor did not restore the saved layout.");

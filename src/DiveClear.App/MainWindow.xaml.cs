@@ -594,6 +594,7 @@ public partial class MainWindow : Window
             return;
         if (AdjustmentsHost.Visibility != Visibility.Visible && adjustmentsWindow is null)
             ToggleAdjustments_Click(this, new RoutedEventArgs());
+        AdvancedAdjustmentsToggle.IsChecked = true;
         ColorCorrectionToggle.IsChecked = true;
         if (Editor.RedReconstruction <= 0)
             Editor.RedReconstruction = 50;
@@ -1322,7 +1323,9 @@ public partial class MainWindow : Window
             or nameof(EditorViewModel.IsVideoTrimmed))
         {
             UpdateVideoTrimMarkers();
-            UpdateVideoKeyframeMarkers();
+            // Collection resets already refresh all keyframe markers during a bulk edit.
+            if (!string.IsNullOrEmpty(e.PropertyName))
+                UpdateVideoKeyframeMarkers();
         }
     }
 

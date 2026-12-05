@@ -1,0 +1,65 @@
+name: Android test APK
+on:
+  push:
+    paths: ['Mobile/Android/**', 'src/DiveClear.Core/**', 'Directory.Build.props', '.github/workflows/android-apk.yml']
+  pull_request:
+    paths: ['Mobile/Android/**', 'src/DiveClear.Core/**', 'Directory.Build.props', '.github/workflows/android-apk.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: Mobile/Android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: Mobile/Android/global.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Android workload and SDK components
+        run: |
+          dotnet workload install android --version "$(dotnet --version)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          dotnet build App/SeaClear.Pocket.csproj -t:InstallAndroidDependencies \
+            -p:AcceptAndroidSdkLicenses=True -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
+      - name: Build disposable preview APK
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        shell: pwsh
+        run: ./build.ps1 -VersionCode $env:GITHUB_RUN_NUMBER
+      - name: Build main test APK
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          KEYSTORE_B64: ${{ secrets.POCKET_TEST_KEYSTORE_BASE64 }}
+          POCKET_ALIAS: ${{ secrets.POCKET_TEST_ALIAS }}
+          POCKET_STORE_PASSWORD: ${{ secrets.POCKET_TEST_STORE_PASSWORD }}
+          POCKET_KEY_PASSWORD: ${{ secrets.POCKET_TEST_KEY_PASSWORD }}
+        run: |
+          if (!$env:KEYSTORE_B64) {
+            Write-Warning 'No test signer configured. Building the disposable preview instead.'
+            ./build.ps1 -VersionCode $env:GITHUB_RUN_NUMBER
+          } else {
+            $env:POCKET_KEYSTORE = Join-Path $env:RUNNER_TEMP 'pocket-test.jks'
+            try {
+              [IO.File]::WriteAllBytes($env:POCKET_KEYSTORE, [Convert]::FromBase64String($env:KEYSTORE_B64))
+              Remove-Item Env:KEYSTORE_B64
+              ./build.ps1 -TrustedSigner -VersionCode $env:GITHUB_RUN_NUMBER
+            } finally {
+              Remove-Item -LiteralPath $env:POCKET_KEYSTORE -Force -ErrorAction SilentlyContinue
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeaClear-Pocket-arm64-${{ github.sha }}
+          path: Mobile/Android/artifacts/download/
+          if-no-files-found: error

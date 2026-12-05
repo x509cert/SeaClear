@@ -563,6 +563,18 @@ internal static partial class Program
                     await Task.Delay(20);
                 Check(chart.RenderedVersion != version && ReferenceEquals(chart.RenderedGhostSource, editor.OriginalPreview)
                     && chart.GhostRange(0, 0) is not null, "The original outline stopped following video playback.");
+                using var originalLease = editor.AcquirePreviewPixels(editor.OriginalPreview!)!;
+                using var editedLease = editor.AcquirePreviewPixels(editor.EditedPreview!)!;
+                byte[] heldOriginal = ReadPixels(editor.OriginalPreview!);
+                byte[] heldEdited = ReadPixels(editor.EditedPreview!);
+                long start = editor.PreviewVersion;
+                playing.Restart();
+                while (editor.PreviewVersion - start < 12 && playing.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                Check(editor.PreviewVersion - start >= 12 && originalLease.Pixels.AsSpan().SequenceEqual(heldOriginal)
+                    && editedLease.Pixels.AsSpan().SequenceEqual(heldEdited),
+                    "Playback stalled or recycled pixels while the parade still held the displayed frames.");
+                Check(chart.BitmapSnapshots == 0, "The editor parade copied a display bitmap on the UI thread.");
             }
             finally { window.Close(); }
         });

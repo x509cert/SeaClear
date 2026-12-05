@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace DiveClear.Core;
 
 public readonly record struct PhotoBlurAnalysis(
@@ -34,13 +36,24 @@ public static class PhotoBlurDetector
             return new PhotoBlurAnalysis(0, 0, true);
 
         int count = width * height;
-        float[] luma = new float[count];
-        bool[] opaque = new bool[count];
-        for (int i = 0; i < count; i++)
+        cancellationToken.ThrowIfCancellationRequested();
+        float[] scratch = ArrayPool<float>.Shared.Rent(2 * count);
+        try
+        {
+            return Analyze(bgraPixels, width, height, blurThreshold, cancellationToken,
+                scratch.AsSpan(0, count), scratch.AsSpan(count, count));
+        }
+        finally { ArrayPool<float>.Shared.Return(scratch); }
+    }
+
+    private static PhotoBlurAnalysis Analyze(byte[] bgraPixels, int width, int height, double blurThreshold,
+        CancellationToken cancellationToken, Span<float> smoothed, Span<float> horizontal)
+    {
+        // The vertical pass can overwrite luma once the horizontal pass is complete.
+        Span<float> luma = smoothed;
+        for (int i = 0; i < luma.Length; i++)
         {
             int offset = i * 4;
-            byte alpha = bgraPixels[offset + 3];
-            opaque[i] = alpha != 0;
             luma[i] = 0.0722f * bgraPixels[offset] + 0.7152f * bgraPixels[offset + 1] + 0.2126f * bgraPixels[offset + 2];
         }
 
@@ -48,7 +61,6 @@ public static class PhotoBlurDetector
 
         // Separable [1, 2, 1] / 4 pre-smoothing attenuates single-pixel sensor noise and tiny backscatter specks
         // while preserving true focused edges.
-        float[] horizontal = new float[count];
         for (int y = 0; y < height; y++)
         {
             int row = y * width;
@@ -60,8 +72,7 @@ public static class PhotoBlurDetector
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        float[] smoothed = new float[count];
-        Array.Copy(horizontal, 0, smoothed, 0, width);
+        horizontal[..width].CopyTo(smoothed);
         for (int y = 1; y < height - 1; y++)
         {
             int prev = (y - 1) * width;
@@ -70,7 +81,7 @@ public static class PhotoBlurDetector
             for (int x = 0; x < width; x++)
                 smoothed[row + x] = 0.25f * (horizontal[prev + x] + 2f * horizontal[row + x] + horizontal[next + x]);
         }
-        Array.Copy(horizontal, (height - 1) * width, smoothed, (height - 1) * width, width);
+        horizontal[^width..].CopyTo(smoothed[^width..]);
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -104,7 +115,7 @@ public static class PhotoBlurDetector
                     int next = (y + 1) * width;
                     for (int x = x0; x < x1; x++)
                     {
-                        if (!opaque[row + x])
+                        if (bgraPixels[(row + x) * 4 + 3] == 0)
                             continue;
                         float center = smoothed[row + x];
                         // Measure horizontal and vertical second-derivative curvature separately so 1D directional

@@ -2554,7 +2554,7 @@ internal static partial class Program
         }
     }
 
-    private static readonly string[] AdjustmentSections = ["QuickAdjustments", "RgbGain", "RgbLuminosity", "ColorCorrection"];
+    private static readonly string[] AdjustmentSections = ["RgbGain", "AdvancedAdjustments", "QuickAdjustments", "ColorCorrection", "RgbLuminosity"];
 
     // The app's startup window opens maximized with most sections collapsed; tests that reuse it expect the normal layout.
     private static void RestoreNormalLayout(MainWindow window)

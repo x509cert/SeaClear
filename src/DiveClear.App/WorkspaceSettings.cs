@@ -8,7 +8,8 @@ internal sealed record WorkspaceSettings(
     bool RecoveryExpanded = false,
     bool GainExpanded = true,
     bool LuminosityExpanded = false,
-    bool ScopesExpanded = true);
+    bool ScopesExpanded = true,
+    bool AdvancedExpanded = false);
 
 internal sealed class WorkspaceSettingsStore(string? path = null)
 {

@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
+using DiveClear.Core;
 
 namespace DiveClear.App;
 
@@ -31,27 +31,13 @@ internal static class VideoFade
     // Frame brightness from 0 to 1: the first frame of a fade-in and the last frame of a fade-out are black.
     internal static double Factor(long frame, double frameRate, double duration, double fadeIn, double fadeOut)
     {
-        double start = frame / frameRate, factor = 1;
-        if (fadeIn > 0)
-            factor = Math.Min(factor, start / fadeIn);
-        if (fadeOut > 0)
-            factor = Math.Min(factor, (duration - start - 1 / frameRate) / fadeOut);
-        return Math.Clamp(factor, 0, 1);
+        double start = frame / frameRate;
+        return PictureFade.Factor(start, duration - start - 1 / frameRate, fadeIn, fadeOut);
     }
 
     // Scales BGR toward black and keeps alpha.
     internal static void Apply(Span<byte> bgra, double factor)
-    {
-        if (factor >= 1)
-            return;
-        uint scale = (uint)Math.Round(Math.Max(0, factor) * 256);
-        foreach (ref uint pixel in MemoryMarshal.Cast<byte, uint>(bgra))
-        {
-            uint redBlue = ((pixel & 0x00FF00FFu) * scale >> 8) & 0x00FF00FFu;
-            uint green = ((pixel & 0x0000FF00u) * scale >> 8) & 0x0000FF00u;
-            pixel = (pixel & 0xFF000000u) | redBlue | green;
-        }
-    }
+        => PictureFade.Apply(bgra, factor);
 
     internal static string? AudioFilter(double duration, double fadeIn, double fadeOut)
     {

@@ -48,7 +48,6 @@ public sealed class RgbParadeControl : FrameworkElement
     // Warn above the protected rendering of linear white, without mistaking Auto RGB's normal target for overexposure.
     private static readonly int ProtectedClippingLevel = Math.Min(255,
         ColorProcessor.Process([255, 255, 255, 255], 1, 1, CorrectionSettings.Neutral with { ProtectHighlights = true })[0] + 1);
-    private static readonly double[] SmallLogs = Enumerable.Range(0, 257).Select(i => Math.Log(1.0 + i)).ToArray();
     private readonly DispatcherTimer clippingTimer;
     private readonly long[] clippingSince = new long[3];
     private readonly bool[] clippingLatched = new bool[3];
@@ -87,6 +86,7 @@ public sealed class RgbParadeControl : FrameworkElement
     internal long RenderedVersion { get; private set; }
     internal string? LastError { get; private set; }
     internal bool IsUpdating => updating;
+    internal int BitmapSnapshots { get; private set; }
     // Set while another window hides this scope; keeps the last trace and resumes on release.
     internal bool Suspended
     {
@@ -238,46 +238,38 @@ public sealed class RgbParadeControl : FrameworkElement
                 int version = generation;
                 long frameVersion = FrameVersion;
                 int rotation = RotationDegrees;
-                BitmapSource input = source.Format == PixelFormats.Bgra32
-                    ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
-                int width = input.PixelWidth, height = input.PixelHeight;
-                int length = checked(width * height * 4);
-                if (pixels.Length != length)
-                    pixels = GC.AllocateUninitializedArray<byte>(length);
+                var editor = DataContext as EditorViewModel;
+                using var sourceLease = editor?.AcquirePreviewPixels(source);
+                byte[] sourceBuffer = sourceLease?.Pixels ?? CopyBitmapPixels(source, ref pixels);
+                int width = source.PixelWidth, height = source.PixelHeight;
                 if (raster.Length == 0)
                     raster = new byte[RgbParade.Columns * 3 * 256 * 4];
                 calculationBins ??= new int[3 * RgbParade.Columns * 256];
-                // Snapshot on the UI thread; the worker never touches a live WriteableBitmap.
-                input.CopyPixels(pixels, width * 4, 0);
                 BitmapSource? ghost = GhostSource is { } candidate && !ReferenceEquals(candidate, source) ? candidate : null;
                 long ghostVersion = GhostVersion;
                 // Slider edits change the trace but not the original behind the ghost, so its envelope is kept.
                 bool reuseGhost = ghost is not null && ghostVersion >= 0 && displayedGhostEnvelope is not null
                     && ReferenceEquals(ghost, envelopeGhost) && ghostVersion == envelopeGhostVersion && rotation == envelopeGhostRotation;
+                using var ghostLease = ghost is not null && !reuseGhost ? editor?.AcquirePreviewPixels(ghost) : null;
                 int ghostWidth = 0, ghostHeight = 0;
+                byte[]? ghostBuffer = null;
                 if (ghost is not null && !reuseGhost)
                 {
-                    BitmapSource ghostInput = ghost.Format == PixelFormats.Bgra32
-                        ? ghost : new FormatConvertedBitmap(ghost, PixelFormats.Bgra32, null, 0);
-                    ghostWidth = ghostInput.PixelWidth;
-                    ghostHeight = ghostInput.PixelHeight;
-                    int ghostLength = checked(ghostWidth * ghostHeight * 4);
-                    if (ghostPixels.Length != ghostLength)
-                        ghostPixels = GC.AllocateUninitializedArray<byte>(ghostLength);
-                    ghostInput.CopyPixels(ghostPixels, ghostWidth * 4, 0);
+                    ghostWidth = ghost.PixelWidth;
+                    ghostHeight = ghost.PixelHeight;
+                    ghostBuffer = ghostLease?.Pixels ?? CopyBitmapPixels(ghost, ref ghostPixels);
                     ghostBins ??= new int[3 * RgbParade.Columns * 256];
                     ghostEnvelope ??= new short[3 * RgbParade.Columns * 2];
                 }
                 if (ghost is not null)
                     traceEnvelope ??= new short[3 * RgbParade.Columns * 2];
                 int[] bins = calculationBins;
-                byte[] ghostBuffer = ghostPixels;
                 int[]? ghostCounts = ghostBins;
                 short[]? envelope = ghost is null ? null : reuseGhost ? displayedGhostEnvelope : ghostEnvelope;
                 short[]? traced = traceEnvelope;
                 var (result, ghostDiffers) = await Task.Run(() =>
                 {
-                    var parade = Calculate(pixels, width, height, bins, raster, rotation);
+                    var parade = Calculate(sourceBuffer, width, height, bins, raster, rotation);
                     if (envelope is null)
                         return (parade, false);
                     if (!reuseGhost)
@@ -330,6 +322,19 @@ public sealed class RgbParadeControl : FrameworkElement
         }
     }
 
+    // Standalone controls can still display arbitrary WPF bitmap sources without editor-owned pixels.
+    private byte[] CopyBitmapPixels(BitmapSource source, ref byte[] buffer)
+    {
+        BitmapSource input = source.Format == PixelFormats.Bgra32
+            ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        int length = checked(input.PixelWidth * input.PixelHeight * 4);
+        if (buffer.Length != length)
+            buffer = GC.AllocateUninitializedArray<byte>(length);
+        input.CopyPixels(buffer, input.PixelWidth * 4, 0);
+        BitmapSnapshots++;
+        return buffer;
+    }
+
     private static RgbParade Calculate(byte[] pixels, int width, int height, int[] bins, byte[] raster, int rotation)
     {
         var parade = RgbParade.CalculateInto(pixels, width, height, bins, rotation);
@@ -339,27 +344,9 @@ public sealed class RgbParadeControl : FrameworkElement
 
     /// <summary>Draws the parade into a <see cref="RasterWidth"/> x 256 BGRA32 buffer, level 255 at the top.</summary>
     internal static void Rasterize(RgbParade parade, byte[] raster)
-    {
-        Array.Clear(raster);
-        double scale = Math.Log(1.0 + parade.PeakCount);
-        for (int channel = 0; channel < 3; channel++)
-            for (int column = 0; column < RgbParade.Columns; column++)
-                for (int level = 0; level < 256; level++)
-                {
-                    int count = parade[channel, column, level];
-                    if (count == 0)
-                        continue;
-                    double log = (uint)count < (uint)SmallLogs.Length ? SmallLogs[count] : Math.Log(1.0 + count);
-                    double intensity = 0.2 + 0.8 * log / scale;
-                    int offset = ((255 - level) * RasterWidth + channel * RgbParade.Columns + column) * 4;
-                    raster[offset] = (byte)((channel == 2 ? 255 : 65) * intensity);
-                    raster[offset + 1] = (byte)((channel == 1 ? 255 : 65) * intensity);
-                    raster[offset + 2] = (byte)((channel == 0 ? 255 : 65) * intensity);
-                    raster[offset + 3] = 255;
-                }
-    }
+        => ParadeRaster.Draw(parade, raster);
 
-    internal const int RasterWidth = RgbParade.Columns * 3;
+    internal const int RasterWidth = ParadeRaster.Width;
 
     /// <summary>Finds each column's trimmed low and high levels, the outline drawn for a ghost parade.</summary>
     internal static void CalculateEnvelope(RgbParade parade, short[] envelope)

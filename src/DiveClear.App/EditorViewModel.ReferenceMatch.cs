@@ -128,12 +128,19 @@ public sealed partial class EditorViewModel
         try
         {
             int completed = 0, limited = 0;
+            var (width, height) = source.PreviewSize;
+            int frameBytes = checked(width * height * 4);
             async Task<ReferenceMatchFit> FitAt(double seconds, CorrectionSettings basis, CancellationToken token)
             {
-                var frame = await VideoService.ReadFrameAsync(source, seconds, preview: true, token).ConfigureAwait(false);
-                var fit = ColorProcessor.MatchColorReference(frame.Pixels, frame.Width, frame.Height, basis, reference.Color, token: token);
-                return Math.Abs(seconds - reference.Seconds) < halfFrame && basis == reference.Settings
-                    ? fit with { Settings = reference.Settings } : fit;
+                byte[] pixels = FrameBufferCache.Rent(frameBytes);
+                try
+                {
+                    await VideoService.ReadFrameIntoAsync(source, seconds, pixels, token).ConfigureAwait(false);
+                    var fit = ColorProcessor.MatchColorReference(pixels, width, height, basis, reference.Color, token: token);
+                    return Math.Abs(seconds - reference.Seconds) < halfFrame && basis == reference.Settings
+                        ? fit with { Settings = reference.Settings } : fit;
+                }
+                finally { FrameBufferCache.Return(pixels); }
             }
             string ProgressText(int done) => $"Matching color: {done} of {samples.Length} frames. Cancel or press Esc to stop.";
             ReferenceMatchStatus = Status = ProgressText(0);
@@ -237,13 +244,12 @@ public sealed partial class EditorViewModel
         updatingCorrectionKeyframes = true;
         try
         {
-            correctionKeyframes.Clear();
-            foreach (var key in keys)
-                correctionKeyframes.Add(key);
+            correctionKeyframes.ReplaceAll(keys);
+            var previous = settings;
             settings = match.PreviousSettings;
             RebuildCorrectionTimeline();
-            ApplyCorrectionTimeline(framePosition);
-            Notify(string.Empty);
+            settings = correctionTimeline?.Evaluate(framePosition, settings) ?? settings;
+            NotifySettingsChanged(previous);
         }
         finally
         {

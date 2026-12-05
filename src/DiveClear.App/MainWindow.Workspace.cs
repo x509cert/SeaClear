@@ -21,11 +21,11 @@ public partial class MainWindow
     internal Func<bool>? ConfirmResetAllEdits { get; set; }
 
     private ToggleButton[] WorkspaceSections =>
-        [QuickAdjustmentsToggle, ColorCorrectionToggle, RgbGainToggle, RgbLuminosityToggle, ScopeVisibilityToggle];
+        [QuickAdjustmentsToggle, ColorCorrectionToggle, RgbGainToggle, RgbLuminosityToggle, ScopeVisibilityToggle, AdvancedAdjustmentsToggle];
 
     private void InitializeWorkspace()
     {
-        foreach (var section in WorkspaceSections.Take(4))
+        foreach (var section in WorkspaceSections)
         {
             section.Checked += Workspace_Changed;
             section.Unchecked += Workspace_Changed;
@@ -46,9 +46,10 @@ public partial class MainWindow
     {
         var saved = persistWorkspace ? WorkspaceStore.Load() : new WorkspaceSettings();
         applyingWorkspace = true;
-        bool[] values = [saved.QuickExpanded, saved.RecoveryExpanded, saved.GainExpanded, saved.LuminosityExpanded, saved.ScopesExpanded];
-        for (int i = 0; i < WorkspaceSections.Length; i++)
-            WorkspaceSections[i].IsChecked = values[i];
+        var sections = WorkspaceSections;
+        bool[] values = [saved.QuickExpanded, saved.RecoveryExpanded, saved.GainExpanded, saved.LuminosityExpanded, saved.ScopesExpanded, saved.AdvancedExpanded];
+        for (int i = 0; i < sections.Length; i++)
+            sections[i].IsChecked = values[i];
         applyingWorkspace = false;
         workspaceReady = true;
         UpdateFullscreenCoverage();
@@ -64,7 +65,8 @@ public partial class MainWindow
         try
         {
             WorkspaceStore.Save(new(QuickAdjustmentsToggle.IsChecked == true, ColorCorrectionToggle.IsChecked == true,
-                RgbGainToggle.IsChecked == true, RgbLuminosityToggle.IsChecked == true, ScopeVisibilityToggle.IsChecked == true));
+                RgbGainToggle.IsChecked == true, RgbLuminosityToggle.IsChecked == true, ScopeVisibilityToggle.IsChecked == true,
+                AdvancedAdjustmentsToggle.IsChecked == true));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -260,10 +260,12 @@ internal static partial class Program
                     "The compact adjustment controls retained a removed section heading.");
                 var groups = new[] { "RgbGainGroup", "RgbLuminosityGroup", "ColorCorrectionGroup" }
                     .Select(name => (Border)window.FindName(name)).ToArray();
+                var advanced = (GroupBox)window.FindName("AdvancedAdjustmentsGroup");
                 Check(groups.All(group => group.BorderThickness.Left > 0 && group.Background is not null)
-                    && ((Grid)groups[0].Parent).Children.Cast<UIElement>().OrderBy(Grid.GetRow).SequenceEqual(
-                        new UIElement[] { groups[0], (Border)window.FindName("QuickAdjustmentsGroup"), groups[2], groups[1] }),
-                    "Channel controls, Quick adjustments, and Underwater recovery are not ordered correctly.");
+                    && advanced.Header is ToggleButton { Content: "Advanced" } && !groups[0].IsDescendantOf(advanced)
+                    && ((StackPanel)advanced.Content).Children.Cast<UIElement>().SequenceEqual(
+                        new UIElement[] { (Border)window.FindName("QuickAdjustmentsGroup"), groups[2], groups[1] }),
+                    "Advanced should group Quick adjustments, Underwater recovery, and RGB channel luminosity in that order, without gain.");
                 Check(window.FindName("DiveConditionsGroup") is null
                     && window.FindName("VideoExportGroup") is null
                     && FindVisuals<ComboBox>(groups[2]).Contains(waterChoice)
@@ -340,7 +342,7 @@ internal static partial class Program
                 var contents = names.Select(name => (FrameworkElement)window.FindName(name + "Content")).ToArray();
                 var sectionStyle = (Style)window.FindResource("SectionToggle");
                 Check(FindVisuals<ToggleButton>((FrameworkElement)window.FindName("AdjustmentsPanel"))
-                        .Where(toggle => toggle.Style == sectionStyle && toggles.Contains(toggle)).SequenceEqual(toggles)
+                        .Where(toggle => toggle.Style == sectionStyle).ToHashSet().IsSupersetOf(toggles)
                     && toggles.Select((toggle, i) => FindVisuals<ToggleButton>(groups[i]).Contains(toggle)).All(inGroup => inGroup),
                     "Each technical adjustment group needs its own section toggle.");
                 static void Toggle(ToggleButton toggle) => ((IToggleProvider)new ToggleButtonAutomationPeer(toggle)).Toggle();

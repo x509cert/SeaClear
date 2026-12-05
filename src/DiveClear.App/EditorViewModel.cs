@@ -18,7 +18,21 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private CorrectionSettings settings = CorrectionSettings.Neutral;
     private CorrectionSettings loadedCorrection = CorrectionSettings.Neutral;
     private string startingCorrectionLabel = "";
-    private readonly ObservableCollection<CorrectionKeyframe> correctionKeyframes = [];
+    private sealed class KeyframeCollection : ObservableCollection<CorrectionKeyframe>
+    {
+        internal void ReplaceAll(CorrectionKeyframe[] keys)
+        {
+            CheckReentrancy();
+            Items.Clear();
+            foreach (var key in keys)
+                Items.Add(key);
+            OnPropertyChanged(new(nameof(Count)));
+            OnPropertyChanged(new("Item[]"));
+            OnCollectionChanged(new(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+        }
+    }
+
+    private readonly KeyframeCollection correctionKeyframes = [];
     private CorrectionTimeline? correctionTimeline;
     private bool updatingCorrectionKeyframes;
     private bool showKeyframeOptions;
@@ -29,8 +43,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private WriteableBitmap? correctedBitmap;
     private RgbHistogram? originalHistogram;
     private RgbHistogram? correctedHistogram;
-    private byte[]? correctionBuffer;
-    private byte[]? histogramPixels;
     private long previewVersion;
     private int scopeIndex;
     private bool scopesVisible = true;
@@ -356,17 +368,9 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         {
             if (original is null)
                 return null;
-            if (ShowOriginal || correctedBitmap is null)
+            if (ShowOriginal || displayedCorrection is null)
                 return originalHistogram ??= CalculateHistogram(original.Pixels);
-            if (correctedHistogram is null)
-            {
-                int length = checked(correctedBitmap.PixelWidth * correctedBitmap.PixelHeight * 4);
-                if (histogramPixels?.Length != length)
-                    histogramPixels = GC.AllocateUninitializedArray<byte>(length);
-                correctedBitmap.CopyPixels(histogramPixels, correctedBitmap.PixelWidth * 4, 0);
-                correctedHistogram = CalculateHistogram(histogramPixels);
-            }
-            return correctedHistogram;
+            return correctedHistogram ??= CalculateHistogram(displayedCorrection);
         }
     }
     public RgbHistogram? VisibleHistogram => IsHistogramActive ? Histogram : null;
@@ -903,7 +907,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 source ??= await ReadSourceAsync(path, fullResolution, edgeLimit, cancellation.Token);
                 var frame = source.Frame;
                 var fitted = carried ?? source.AutoSettings;
-                correctedPixels = RentCorrectionBuffer(frame.Pixels.Length);
+                correctedPixels = FrameBufferCache.Rent(frame.Pixels.Length);
                 var corrected = PhotoService.CorrectInto(frame, correctedPixels, fitted, cancellation.Token);
                 return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, source.Video,
                     Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
@@ -924,7 +928,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             UploadOriginal(loaded.Frame);
             originalBitmapStale = false;
             originalHistogram = loaded.Histogram;
-            correctedBitmap = loaded.Corrected.UpdateBitmap(correctedBitmap);
+            UploadCorrected(loaded.Corrected, ref correctedPixels);
             correctedHistogram = loaded.CorrectedHistogram;
             ImageChange = loaded.ImageChange;
             metadata = loaded.Metadata;
@@ -960,7 +964,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
         finally
         {
-            ReturnCorrectionBuffer(correctedPixels);
+            ReturnPreviewBuffer(correctedPixels);
             loadCancellation = null;
             cancellation.Dispose();
             Notify(nameof(IsPreviewVisible));
@@ -1479,6 +1483,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         loadedCorrection = CorrectionSettings.Neutral;
         startingCorrectionLabel = "";
         original = null;
+        ReturnPreviewBuffer(displayedCorrection);
+        displayedCorrection = null;
         ImageChange = RgbImageChange.Empty;
         originalBitmap = correctedBitmap = null;
         originalVersion++;
@@ -1591,7 +1597,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         // The reader owns the frame buffers. The displayed frame keeps its buffer until the next frame is presented;
         // only then is the older buffer handed back for decoding.
         byte[]? retainedPixels = null, releasedPixels = null;
-        byte[] correctedPixels = RentCorrectionBuffer(checked(width * height * 4));
+        byte[]? correctedPixels = null;
         long lastHistogram = 0;
         long lastImageChange = 0;
         double frameInterval = 1 / sourceVideo.PlaybackRate;
@@ -1633,10 +1639,11 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 bool sampleImageChange = (!mainPreviewCovered || scopesVisible)
                     && (lastImageChange == 0 || Stopwatch.GetElapsedTime(lastImageChange).TotalMilliseconds >= 100);
                 long workRequested = Stopwatch.GetTimestamp();
+                byte[] destination = GetWorkingBuffer(ref correctedPixels, checked(width * height * 4));
                 var result = await Task.Run(() =>
                 {
                     long workStarted = Stopwatch.GetTimestamp();
-                    var corrected = PhotoService.CorrectInto(frame, correctedPixels, snapshot, cancellation.Token);
+                    var corrected = PhotoService.CorrectInto(frame, destination, snapshot, cancellation.Token);
                     var sourceHistogram = sampleOriginal ? CalculateHistogram(frame.Pixels, cancellation.Token) : null;
                     var editedHistogram = sampleHistogram && !sampleOriginal ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null;
                     return (Corrected: corrected,
@@ -1650,14 +1657,14 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 if (timelineSnapshot is not null && ReferenceEquals(timelineSnapshot, correctionTimeline))
                     ApplyCorrectionTimeline(position);
                 original = frame;
-                Volatile.Write(ref releasedPixels, retainedPixels);
+                Volatile.Write(ref releasedPixels, retainedPixels is null ? null : WritableVideoBuffer(retainedPixels));
                 retainedPixels = frame.Pixels;
                 long originalUploadStarted = Stopwatch.GetTimestamp();
                 originalBitmapStale = !OriginalPreviewShown;
                 if (!originalBitmapStale)
                     UploadOriginal(frame);
                 long editedUploadStarted = Stopwatch.GetTimestamp();
-                correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
+                UploadCorrected(result.Corrected, ref correctedPixels);
                 long presentedAt = Stopwatch.GetTimestamp();
                 approximateFrame = false;
                 originalHistogram = result.OriginalHistogram;
@@ -1706,7 +1713,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         finally
         {
             PlaybackDiagnostics.Stop(diagnosticsRun);
-            ReturnCorrectionBuffer(correctedPixels);
+            ReturnPreviewBuffer(correctedPixels);
             if (ReferenceEquals(playbackCancellation, cancellation))
             {
                 playbackCancellation = null;
@@ -1857,11 +1864,11 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             return;
         using var edit = TrackEdit();
         double seconds = Math.Round(framePosition * video!.FrameRate, MidpointRounding.AwayFromZero) / video.FrameRate;
-        if (correctionKeyframes.Count == 0 && seconds > 0)
-            correctionKeyframes.Add(new(0, loadedCorrection));
         int index = KeyframeAtCurrentPosition();
         var keyframe = new CorrectionKeyframe(seconds, settings);
-        if (index >= 0)
+        if (correctionKeyframes.Count == 0 && seconds > 0)
+            correctionKeyframes.ReplaceAll([new(0, loadedCorrection), keyframe]);
+        else if (index >= 0)
         {
             updatingCorrectionKeyframes = true;
             try { correctionKeyframes[index] = keyframe; }
@@ -1948,13 +1955,12 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 return;
             var keyframes = ClipAnalysis.BuildKeyframes(samples, fits);
             using var edit = TrackEdit();
-            var outside = correctionKeyframes.Where(keyframe => !InRange(keyframe)).ToList();
+            var replacement = correctionKeyframes.Where(keyframe => !InRange(keyframe)).Concat(keyframes)
+                .OrderBy(keyframe => keyframe.Seconds).ToArray();
             updatingCorrectionKeyframes = true;
             try
             {
-                correctionKeyframes.Clear();
-                foreach (var keyframe in outside.Concat(keyframes).OrderBy(keyframe => keyframe.Seconds))
-                    correctionKeyframes.Add(keyframe);
+                correctionKeyframes.ReplaceAll(replacement);
             }
             finally { updatingCorrectionKeyframes = false; }
             RebuildCorrectionTimeline();
@@ -2394,8 +2400,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 previewPending = false;
                 var frame = original;
                 var snapshot = settings;
-                correctedPixels = ResizeCorrectionBuffer(correctedPixels, frame.Pixels.Length);
-                byte[] destination = correctedPixels;
+                byte[] destination = GetWorkingBuffer(ref correctedPixels, frame.Pixels.Length);
                 bool needHistogram = IsHistogramActive && !ShowOriginal;
                 var corrected = await Task.Run(() =>
                 {
@@ -2405,7 +2410,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 }, cancellation.Token);
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
-                correctedBitmap = corrected.Frame.UpdateBitmap(correctedBitmap);
+                UploadCorrected(corrected.Frame, ref correctedPixels);
                 correctedHistogram = corrected.Histogram;
                 ImageChange = corrected.ImageChange;
                 NotifyFrames();
@@ -2419,7 +2424,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
         finally
         {
-            ReturnCorrectionBuffer(correctedPixels);
+            ReturnPreviewBuffer(correctedPixels);
             if (ReferenceEquals(previewCancellation, cancellation))
             {
                 previewCancellation = null;
@@ -2448,7 +2453,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         var (width, height) = sourceVideo.PreviewSize;
         byte[] first = FrameBufferCache.Rent(checked(width * height * 4));
         byte[] second = FrameBufferCache.Rent(first.Length);
-        byte[] correctedPixels = RentCorrectionBuffer(first.Length);
+        byte[]? correctedPixels = null;
         try
         {
             while (seekPending)
@@ -2460,7 +2465,9 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 bool keyframeFirst = moving;
                 ApplyCorrectionTimeline(position);
                 var snapshot = settings;
-                byte[] pixels = ReferenceEquals(original?.Pixels, first) ? second : first;
+                byte[] pixels = ReferenceEquals(original?.Pixels, first)
+                    ? (second = WritableVideoBuffer(second)) : (first = WritableVideoBuffer(first));
+                byte[] destination = GetWorkingBuffer(ref correctedPixels, first.Length);
                 bool needOriginalHistogram = IsHistogramActive && ShowOriginal;
                 bool needCorrectedHistogram = IsHistogramActive && !ShowOriginal;
                 var result = await Task.Run(async () =>
@@ -2479,7 +2486,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                     }
                     bool exact = source is null;
                     source ??= await VideoService.ReadFrameIntoAsync(sourceVideo, position, pixels, cancellation.Token);
-                    var corrected = PhotoService.CorrectInto(source, correctedPixels, snapshot, cancellation.Token);
+                    var corrected = PhotoService.CorrectInto(source, destination, snapshot, cancellation.Token);
                     return (Source: source, Exact: exact, Corrected: corrected,
                         OriginalHistogram: needOriginalHistogram ? CalculateHistogram(source.Pixels, cancellation.Token) : null,
                         CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
@@ -2498,7 +2505,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 original = result.Source;
                 UploadOriginal(result.Source);
                 originalBitmapStale = false;
-                correctedBitmap = result.Corrected.UpdateBitmap(correctedBitmap);
+                UploadCorrected(result.Corrected, ref correctedPixels);
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
                 ImageChange = result.ImageChange;
@@ -2528,12 +2535,12 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
         finally
         {
-            ReturnCorrectionBuffer(correctedPixels);
+            ReturnPreviewBuffer(correctedPixels);
             // Every read has finished. The displayed frame keeps its buffer; the other can serve the next seek or playback.
             if (!ReferenceEquals(original?.Pixels, first))
-                FrameBufferCache.Return(first);
+                ReturnPreviewBuffer(first);
             if (!ReferenceEquals(original?.Pixels, second))
-                FrameBufferCache.Return(second);
+                ReturnPreviewBuffer(second);
             if (ReferenceEquals(seekCancellation, cancellation))
             {
                 seekCancellation = null;
@@ -2575,26 +2582,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     private static string TimeLabel(double seconds) => TimeSpan.FromSeconds(seconds).ToString(@"hh\:mm\:ss\.fff");
 
-    private byte[] RentCorrectionBuffer(int length)
-    {
-        var buffer = Interlocked.Exchange(ref correctionBuffer, null);
-        return buffer?.Length == length ? buffer : GC.AllocateUninitializedArray<byte>(length);
-    }
-
-    private byte[] ResizeCorrectionBuffer(byte[]? buffer, int length)
-    {
-        if (buffer?.Length == length)
-            return buffer;
-        ReturnCorrectionBuffer(buffer);
-        return RentCorrectionBuffer(length);
-    }
-
-    private void ReturnCorrectionBuffer(byte[]? buffer)
-    {
-        if (buffer is not null && !disposed)
-            Interlocked.CompareExchange(ref correctionBuffer, buffer, null);
-    }
-
     private RgbHistogram CalculateHistogram(byte[] pixels, CancellationToken token = default)
     {
         Interlocked.Increment(ref histogramCalculations);
@@ -2627,8 +2614,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         disposed = true;
         UnsubscribeFromStars();
         StopExportTracking();
-        correctionBuffer = null;
-        histogramPixels = null;
+        ReturnPreviewBuffer(displayedCorrection);
+        displayedCorrection = null;
         PausePlayback();
         CancelPreview();
         CancelSeek();

@@ -5,9 +5,6 @@ namespace DiveClear.App;
 
 public sealed partial class EditorViewModel
 {
-    /// <summary>Neighboring photos captured at most this far apart belong to the same burst.</summary>
-    internal static readonly TimeSpan BurstGap = TimeSpan.FromSeconds(5);
-
     /// <summary>The ribbon items in the selected photo's burst, in ribbon order; empty when it is not in a burst.</summary>
     public IReadOnlyList<MediaItem> CurrentBurst
     {
@@ -23,7 +20,7 @@ public sealed partial class EditorViewModel
     public bool CanViewBurst => HasCurrentBurst && CanOpen;
     public string ViewBurstLabel => HasCurrentBurst ? $"View burst ({CurrentBurst.Count})" : "View burst";
 
-    // Groups consecutive ribbon photos whose capture times are within BurstGap; videos and unknown dates break a burst.
+    // Videos and unknown dates break a burst.
     private void UpdateBursts()
     {
         int group = 0;
@@ -44,7 +41,7 @@ public sealed partial class EditorViewModel
 
     internal static bool IsBurstNeighbor(MediaItem previous, MediaItem next)
         => !previous.IsVideo && !next.IsVideo && previous.CaptureTime is { } first && next.CaptureTime is { } second
-            && first.IsUtc == second.IsUtc && (second.Value - first.Value).Duration() <= BurstGap;
+            && BurstTiming.AreNeighbors(first.Value, first.IsUtc, second.Value, second.IsUtc);
 
     /// <summary>
     /// Saves every photo in the current burst with the current correction into Corrected and moves each original to Original.

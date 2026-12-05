@@ -1,4 +1,5 @@
 using System.IO;
+using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -121,10 +122,14 @@ internal static partial class Program
                 Check(dialog.ActualHeight < dialog.Height - 1 || dialog.ReferenceMatchContent.ScrollableHeight < 1,
                     "The reference-match instructions required scrolling at the default dialog size.");
                 byte[] referencePreview = ReadPixels(editor.EditedPreview!);
+                var changes = new List<NotifyCollectionChangedAction>();
+                ((INotifyCollectionChanged)editor.CorrectionKeyframes).CollectionChanged += (_, e) => changes.Add(e.Action);
                 dialog.MatchClipButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.Operation;
                 await WaitForPreview(editor);
                 var keys = editor.CorrectionKeyframes.ToArray();
+                Check(changes.SequenceEqual([NotifyCollectionChangedAction.Reset]),
+                    "Reference matching published intermediate timelines.");
                 dialog.UpdateLayout();
                 Check(editor.IsColorMatchComplete && dialog.MatchCompleteBanner.IsVisible && !editor.IsMatchingColor,
                     "Successful matching did not show its completion banner.");

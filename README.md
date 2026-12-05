@@ -76,11 +76,13 @@ To get through a large folder faster:
 
 ## Get started
 
+For an ARM64 phone running Android 11 or newer, see [SeaClear Pocket: install the test APK](Mobile/Android/README.md). Pocket reviews one folder offline; it does not require the Windows editor.
+
 SeaClear is a **Windows desktop application** (tested on Windows 11). For a portable download, choose `SeaClear-win-x64.zip` for Intel/AMD PCs or `SeaClear-win-arm64.zip` for ARM64 PCs, extract the **entire ZIP**, and double-click `SeaClear.exe`. Keep the extracted files together. These bundles include the .NET desktop runtime and native FFmpeg video tools: no installer, administrator access, separate downloads, or internet connection is needed to run them.
 
 ### Optional LLM connection setup
 
-**Channel controls: gain (%)** is the first adjustment section and opens expanded by default, with **Pick neutral** and **Auto RGB** alongside the RGB gains. **Quick adjustments** follows with Exposure, Warmth, Tint, Saturation, Contrast, and Haze. **Underwater recovery** groups the optional depth-aware tools, and channel luminosity has its own section. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions. **Panels** contains the occasional Float, Dock, Hide, and Show commands.
+**Channel controls: gain (%)** is the first adjustment section and opens expanded by default, with **Pick neutral** and **Auto RGB** alongside the RGB gains. Click **Advanced** below it to show or hide **Quick adjustments**, **Underwater recovery**, and **RGB channel luminosity (%)**. Advanced starts collapsed. Closing it keeps your edits and remembers which sections were open. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions. **Panels** contains the occasional Float, Dock, Hide, and Show commands.
 
 Choose **Original**, **Split**, or **Edited** above the preview, or **Hold for original** to compare temporarily without changing your chosen view. **Undo edit** (**Ctrl+Z**) and **Redo** (**Ctrl+Y**) recover correction, rotation, trim, and keyframe edits; one slider drag is one action. **Restore starting correction** reapplies the opening correction without changing rotation or trims. **Reset all edits** asks before clearing everything. **Undo file action** (**Ctrl+Shift+Z**) remains separate.
 

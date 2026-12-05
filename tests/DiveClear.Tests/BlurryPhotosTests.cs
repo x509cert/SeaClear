@@ -42,6 +42,10 @@ internal static partial class Program
             var transparentResult = PhotoBlurDetector.Analyze(transparent, width, height);
             Check(transparentResult.IsBlurry && transparentResult.SharpnessScore == 0,
                 "Fully transparent image did not produce zero sharpness.");
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            var repeated = PhotoBlurDetector.Analyze(sharpReef, width, height);
+            Check(GC.GetAllocatedBytesForCurrentThread() - before < width * height && repeated == sharpResult,
+                "A warmed blur scan allocated frame-sized scratch or used stale scratch values.");
         });
 
         await TestAsync("Blurry photos dialog shows only blurry photos, previews full screen on hover, keeps all on Close, and recycles only checked items", async () =>
@@ -263,6 +267,7 @@ internal static partial class Program
 
                 // Clickable low-red banner expands Color and detail and applies a 50% Apply Red Filter starting point.
                 var colorToggle = (System.Windows.Controls.Primitives.ToggleButton)window.FindName("ColorCorrectionToggle");
+                window.AdvancedAdjustmentsToggle.IsChecked = false;
                 colorToggle.IsChecked = false;
                 var notice = (Border)window.FindName("MissingRedNotice");
                 window.UpdateLayout();
@@ -273,7 +278,7 @@ internal static partial class Program
                     RoutedEvent = UIElement.MouseLeftButtonUpEvent
                 };
                 notice.RaiseEvent(click);
-                Check(colorToggle.IsChecked == true && Math.Abs(window.Editor.RedReconstruction - 50) < 0.1,
+                Check(colorToggle.IsVisible && colorToggle.IsChecked == true && Math.Abs(window.Editor.RedReconstruction - 50) < 0.1,
                     $"Clicking MissingRedNotice did not expand Color & detail and set Apply Red Filter to 50% (got {window.Editor.RedReconstruction}).");
 
                 // Quick Save (Ctrl+Enter) saves versioned photo in Corrected, archives original, and moves to next photo without a modal.
