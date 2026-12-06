@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
@@ -20,8 +21,14 @@ internal sealed record RecordingPreset(string Label, VideoExportResolution Resol
 
 internal sealed class SessionRecording
 {
+    private readonly record struct WindowLayer(Window Window, FrameworkElement Root, Rect Client, Rect Caption)
+    {
+        internal Rect Bounds => Rect.Union(Client, Caption);
+    }
+
     private static readonly Geometry Pointer = CreatePointer();
     private readonly MainWindow editor;
+    private readonly ConditionalWeakTable<Window, RecordingCaption> captions = new();
     internal string? Microphone { get; }
     internal RecordingPreset Preset { get; }
     internal bool IsCapturing => clock.IsRunning;
@@ -94,44 +101,56 @@ internal sealed class SessionRecording
         Rect screen = ScreenBounds(root);
         if (screen.Width <= 0 || screen.Height <= 0)
             return;
-        double scale = Math.Min(1, Math.Min(bitmap.PixelWidth / screen.Width, bitmap.PixelHeight / screen.Height));
-        var viewport = new Rect((bitmap.PixelWidth - screen.Width * scale) / 2, (bitmap.PixelHeight - screen.Height * scale) / 2,
-            screen.Width * scale, screen.Height * scale);
-        Rect InFrame(Rect r) => new(viewport.X + (r.X - screen.X) * scale, viewport.Y + (r.Y - screen.Y) * scale,
-            r.Width * scale, r.Height * scale);
-
-        drawing.PushClip(new RectangleGeometry(viewport));
-        DrawWindow(surface, screen);
+        Rect workspace = screen;
+        List<WindowLayer>? visible = null;
         if (editor.OwnedWindows.Count > 0)
         {
-            var layers = new Dictionary<nint, (Window Window, Rect Bounds)>();
+            var layers = new Dictionary<nint, WindowLayer>();
             foreach (Window other in Application.Current.Windows)
             {
                 if (other == editor || other == surface || other is RecordingWindow || EditorOf(other) != editor || ClientRoot(other) is not { } client)
                     continue;
                 Rect bounds = ScreenBounds(client);
-                if (screen.IntersectsWith(bounds))
-                    layers.Add(new WindowInteropHelper(other).Handle, (other, bounds));
+                var layer = new WindowLayer(other, client, bounds, RecordingCaption.Bounds(other, bounds));
+                if (other == active || screen.IntersectsWith(layer.Bounds))
+                    layers.Add(new WindowInteropHelper(other).Handle, layer);
             }
             // Walk toward the front so a floating panel or a nested dialog occludes the windows beneath it.
             // Only handles in our own window list ever contribute pixels.
             nint hwnd = new WindowInteropHelper(surface).Handle;
             for (var seen = new HashSet<nint>(); layers.Count > 0 && (hwnd = GetWindow(hwnd, 3 /* GW_HWNDPREV */)) != 0 && seen.Add(hwnd);)
                 if (layers.Remove(hwnd, out var layer))
-                    DrawWindow(layer.Window, layer.Bounds);
+                {
+                    (visible ??= []).Add(layer);
+                    workspace.Union(layer.Bounds);
+                }
         }
+
+        double scale = Math.Min(1, Math.Min(bitmap.PixelWidth / workspace.Width, bitmap.PixelHeight / workspace.Height));
+        var viewport = new Rect((bitmap.PixelWidth - workspace.Width * scale) / 2, (bitmap.PixelHeight - workspace.Height * scale) / 2,
+            workspace.Width * scale, workspace.Height * scale);
+        Rect InFrame(Rect r) => new(viewport.X + (r.X - workspace.X) * scale, viewport.Y + (r.Y - workspace.Y) * scale,
+            r.Width * scale, r.Height * scale);
+
+        drawing.PushClip(new RectangleGeometry(viewport));
+        DrawWindow(new(surface, root, screen, Rect.Empty));
+        if (visible is not null)
+            foreach (var layer in visible)
+                DrawWindow(layer);
         drawing.Pop();
 
-        void DrawWindow(Window layer, Rect bounds)
+        void DrawWindow(WindowLayer layer)
         {
-            if (IsConfigurationWindow(layer))
+            if (IsConfigurationWindow(layer.Window))
             {
-                drawing.DrawRectangle(Brushes.Black, null, InFrame(bounds));
+                drawing.DrawRectangle(Brushes.Black, null, InFrame(layer.Bounds));
                 return;
             }
-            drawing.DrawRectangle(layer.Background, null, InFrame(bounds));
-            if (layer.Content is not FrameworkElement { ActualWidth: > 0, ActualHeight: > 0 } view)
-                return;
+            if (!layer.Caption.IsEmpty && captions.GetOrCreateValue(layer.Window).Image(layer.Window, layer.Caption) is { } titleBar)
+                drawing.DrawImage(titleBar, InFrame(layer.Caption));
+            drawing.DrawRectangle(layer.Window.Background, null, InFrame(layer.Client));
+            // Render the client root once; rendering Content separately reapplies its layout margin inside the viewbox.
+            var view = layer.Root;
             var brush = new VisualBrush(view)
             {
                 ViewboxUnits = BrushMappingMode.Absolute,
@@ -139,14 +158,14 @@ internal sealed class SessionRecording
                 Stretch = Stretch.Fill,
                 AutoLayoutContent = false
             };
-            drawing.DrawRectangle(brush, null, InFrame(ScreenBounds(view)));
-            if (Mouse.DirectlyOver is Visual hit && Window.GetWindow(hit) == layer)
+            drawing.DrawRectangle(brush, null, InFrame(layer.Client));
+            if (Mouse.DirectlyOver is Visual hit && Window.GetWindow(hit) == layer.Window)
             {
                 Point p = Mouse.GetPosition(view);
                 if (!new Rect(view.RenderSize).Contains(p)) return;
                 var cursor = view.PointToScreen(p);
-                drawing.PushTransform(new TranslateTransform(viewport.X + (cursor.X - screen.X) * scale,
-                    viewport.Y + (cursor.Y - screen.Y) * scale));
+                drawing.PushTransform(new TranslateTransform(viewport.X + (cursor.X - workspace.X) * scale,
+                    viewport.Y + (cursor.Y - workspace.Y) * scale));
                 drawing.DrawGeometry(Brushes.White, new Pen(Brushes.Black, 1), Pointer);
                 drawing.Pop();
             }

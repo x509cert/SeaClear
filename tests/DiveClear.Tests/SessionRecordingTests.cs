@@ -152,6 +152,79 @@ internal static partial class Program
                 editor.Close();
             }
         });
+        await TestAsync("Match video color records its title and the bottom-right corner of its Close button", async () =>
+        {
+            var editor = new MainWindow();
+            var dialog = new ReferenceMatchWindow(editor.Editor);
+            try
+            {
+                await ShowLinkedRgbWindowAsync(editor);
+                editor.WindowState = WindowState.Normal;
+                editor.Width = editor.MinWidth;
+                editor.Height = editor.MinHeight;
+                var layout = (Grid)editor.Content;
+                var backdrop = new Border { Background = Brushes.Lime };
+                Grid.SetRowSpan(backdrop, layout.RowDefinitions.Count);
+                layout.Children.Add(backdrop);
+                editor.UpdateLayout();
+                dialog.Owner = editor;
+                dialog.Show();
+                dialog.Activate();
+                dialog.Left = editor.Left + editor.ActualWidth - dialog.ActualWidth + 80;
+                dialog.Top = editor.Top + editor.ActualHeight - dialog.ActualHeight + 80;
+                var close = FindVisuals<Button>(dialog).Single(b => Equals(b.Content, "Close"));
+                close.Background = Brushes.Magenta;
+                dialog.UpdateLayout();
+                await Task.Delay(200);
+
+                var session = new SessionRecording(editor, dialog);
+                try
+                {
+                    session.Stop(false);
+                    await session.Completion.WaitAsync(TimeSpan.FromSeconds(15));
+                    using var metadata = JsonDocument.Parse(await VideoService.ReadAllMetadataJsonAsync(session.TemporaryPath));
+                    var stream = metadata.RootElement.GetProperty("streams")[0];
+                    int w = stream.GetProperty("width").GetInt32(), h = stream.GetProperty("height").GetInt32();
+                    string raw = Path.Combine(TemporaryDirectory, "match-dialog.rgb");
+                    await RunVideoToolAsync("ffmpeg", ["-v", "error", "-i", session.TemporaryPath, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", raw]);
+                    byte[] pixels = await File.ReadAllBytesAsync(raw);
+                    var root = (FrameworkElement)VisualTreeHelper.GetChild(editor, 0);
+                    Rect screen = new(root.PointToScreen(new Point()), root.PointToScreen(new Point(root.ActualWidth, root.ActualHeight)));
+                    var client = (FrameworkElement)VisualTreeHelper.GetChild(dialog, 0);
+                    var clientTop = client.PointToScreen(new Point());
+                    var clientEnd = client.PointToScreen(new Point(client.ActualWidth, client.ActualHeight));
+                    Check(clientEnd.X > screen.Right && clientEnd.Y > screen.Bottom, "The test dialog must overhang both edges of the editor.");
+                    Check(GetWindowRect(new WindowInteropHelper(dialog).Handle, out var bounds), "Could not locate the native title bar.");
+                    screen.Union(new Rect(new Point(bounds.Left, bounds.Top), new Point(bounds.Right, clientEnd.Y)));
+                    double scale = Math.Min(1, Math.Min(w / screen.Width, h / screen.Height));
+                    (int X, int Y) Project(Point p) => ((int)((w - screen.Width * scale) / 2 + (p.X - screen.Left) * scale),
+                        (int)((h - screen.Height * scale) / 2 + (p.Y - screen.Top) * scale));
+                    bool ButtonAt(Point local)
+                    {
+                        var p = Project(close.PointToScreen(local));
+                        int i = (p.Y * w + p.X) * 3;
+                        return pixels[i] > 170 && pixels[i + 1] < 70 && pixels[i + 2] > 170;
+                    }
+                    bool wholeButton = ButtonAt(new Point(8, 8)) && ButtonAt(new Point(close.ActualWidth - 8, close.ActualHeight - 8));
+
+                    double dpi = VisualTreeHelper.GetDpi(dialog).DpiScaleX;
+                    var from = Project(new Point(clientTop.X + 30 * dpi, bounds.Top + (clientTop.Y - bounds.Top) * 0.25));
+                    var to = Project(new Point(clientTop.X + 190 * dpi, clientTop.Y - 3 * dpi));
+                    int min = 255, max = 0;
+                    for (int y = from.Y; y < to.Y; y++)
+                        for (int x = from.X; x < to.X; x++)
+                        {
+                            int value = pixels[(y * w + x) * 3];
+                            min = Math.Min(min, value);
+                            max = Math.Max(max, value);
+                        }
+                    Check(wholeButton && max - min > 70,
+                        $"Match dialog lost its button edges or title text: whole Close button {wholeButton}; caption contrast {max - min}.");
+                }
+                finally { session.CleanUp(); }
+            }
+            finally { if (dialog.IsVisible) dialog.Close(); editor.Close(); }
+        });
         await TestAsync("Each quality setting records changing editor content at the selected dimensions and frame rate", async () =>
         {
             var window = new MainWindow();
