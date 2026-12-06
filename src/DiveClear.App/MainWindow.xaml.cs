@@ -14,6 +14,7 @@ namespace DiveClear.App;
 public partial class MainWindow : Window
 {
     public static RoutedUICommand DiagnosticsCommand { get; } = new("Diagnostics", nameof(DiagnosticsCommand), typeof(MainWindow));
+    public const double SplitHandleWidth = 24;
     public static RoutedUICommand RestoreCorrectionCommand { get; } = new("Restore starting correction", nameof(RestoreCorrectionCommand),
         typeof(MainWindow));
     private DiagnosticsWindow? diagnosticsWindow;
@@ -23,6 +24,7 @@ public partial class MainWindow : Window
     private FullscreenWindow? fullscreenWindow;
     private Window? adjustmentsWindow;
     private Window? mediaRibbonWindow;
+    internal Window? FloatingControlsWindow { get; private set; }
     private bool isClosing;
     private bool backgroundExportsStopped;
     private bool exportExitConfirmed;
@@ -86,6 +88,7 @@ public partial class MainWindow : Window
     /// Asks whether to cancel unfinished YouTube uploads and exit. Null, as in automated tests, closes at once without asking.
     /// </summary>
     internal Func<bool>? ConfirmCancelYouTubeUploads { get; set; }
+    internal Func<bool>? ConfirmDiscardMediaEdits { get; set; }
 
     public MainWindow(EditorViewModel editor)
     {
@@ -93,6 +96,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         if (App.IsInteractive)
         {
+            ConfirmDiscardMediaEdits = () => MessageBox.Show(this,
+                $"Exit without saving your edits to {Editor.FileName}?\n\nChoose No to keep editing. The original file is unchanged.",
+                "Unsaved edits", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
             ConfirmCancelExport = () => MessageBox.Show(this,
                 "An export is still running. Cancel it and exit SeaClear?\n\nThe original stays unchanged and the unfinished export is removed.",
                 "SeaClear", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
@@ -109,6 +115,8 @@ public partial class MainWindow : Window
         MediaTitleStrip.SizeChanged += (_, _) => ReserveMissingRedSpace();
         MediaToolbar.SizeChanged += (_, _) => ReserveMissingRedSpace();
         NameScope.SetNameScope(AdjustmentsPanel, NameScope.GetNameScope(this));
+        NameScope.SetNameScope(ControlsPanel, NameScope.GetNameScope(this));
+        ControlsPanel.DataContext = Editor;
         DataContext = Editor;
         InitializeWorkspace();
         ConnectPreferencesStore(loadSaved: App.IsInteractive);
@@ -234,33 +242,43 @@ public partial class MainWindow : Window
             Close();
             return;
         }
+        if (generalPreferences.WarnOnUnsavedEdits && Editor.HasUnsavedMediaEdits && ConfirmDiscardMediaEdits?.Invoke() == false)
+        {
+            e.Cancel = true;
+            return;
+        }
         isClosing = true;
     }
 
     private void ToggleMediaRibbon_Click(object sender, RoutedEventArgs e)
     {
         HidePhotoHover();
-        if (mediaRibbonWindow is not null)
-        {
-            if (mediaRibbonWindow.IsVisible && mediaRibbonWindow.WindowState != WindowState.Minimized)
-                mediaRibbonWindow.Hide();
-            else
-            {
-                mediaRibbonWindow.Show();
-                mediaRibbonWindow.WindowState = WindowState.Normal;
-                mediaRibbonWindow.Activate();
-            }
-        }
-        else
-            MediaRibbonHost.Visibility = MediaRibbonHost.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        TogglePanelVisibility(MediaRibbonHost, mediaRibbonWindow);
         UpdateMediaRibbonToggle();
+    }
+
+    private static bool IsPanelShown(Border host, Window? floating) =>
+        floating is null ? host.Visibility == Visibility.Visible : floating.IsVisible && floating.WindowState != WindowState.Minimized;
+
+    private static void TogglePanelVisibility(Border host, Window? floating)
+    {
+        bool shown = IsPanelShown(host, floating);
+        if (floating is null)
+            host.Visibility = shown ? Visibility.Collapsed : Visibility.Visible;
+        else if (shown)
+            floating.Hide();
+        else
+        {
+            floating.Show();
+            if (floating.WindowState == WindowState.Minimized)
+                floating.WindowState = WindowState.Normal;
+            floating.Activate();
+        }
     }
 
     private void UpdateMediaRibbonToggle()
     {
-        bool visible = mediaRibbonWindow is not null
-            ? mediaRibbonWindow.IsVisible && mediaRibbonWindow.WindowState != WindowState.Minimized
-            : MediaRibbonHost.Visibility == Visibility.Visible;
+        bool visible = IsPanelShown(MediaRibbonHost, mediaRibbonWindow);
         ToggleMediaRibbonButton.Content = visible ? "Hide" : "Show";
         ToggleMediaRibbonButton.ToolTip = visible ? "Hide the file ribbon" : "Show the file ribbon";
         System.Windows.Automation.AutomationProperties.SetName(ToggleMediaRibbonButton,
@@ -325,6 +343,83 @@ public partial class MainWindow : Window
             UpdateMediaRibbonToggle();
         };
         mediaRibbonWindow.Show();
+    }
+
+    private void ToggleControls_Click(object sender, RoutedEventArgs e)
+    {
+        TogglePanelVisibility(ControlsHost, FloatingControlsWindow);
+        UpdateControlsToggle();
+    }
+
+    private void UpdateControlsToggle()
+    {
+        bool visible = IsPanelShown(ControlsHost, FloatingControlsWindow);
+        ToggleControlsButton.Content = visible ? "Hide" : "Show";
+        ToggleControlsButton.ToolTip = visible ? "Hide the controls below the preview" : "Show the controls pane";
+        System.Windows.Automation.AutomationProperties.SetName(ToggleControlsButton, visible ? "Hide controls" : "Show controls");
+    }
+
+    private void FloatControls_Click(object sender, RoutedEventArgs e)
+    {
+        if (FloatingControlsWindow is { } open)
+        {
+            open.Close();
+            return;
+        }
+        ControlsHost.Child = null;
+        ControlsHost.Visibility = Visibility.Collapsed;
+        DockControlsButton.Visibility = Visibility.Visible;
+        FloatControlsButton.Content = "Dock";
+        FloatControlsButton.ToolTip = "Return controls to the main window";
+        var scroll = new ScrollViewer
+        {
+            Content = ControlsPanel,
+            Padding = new Thickness(12),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        var floating = new Window
+        {
+            Title = "SeaClear | Controls",
+            Icon = Icon,
+            Owner = this,
+            Width = Math.Min(900, SystemParameters.WorkArea.Width),
+            MinWidth = 420,
+            MaxHeight = SystemParameters.WorkArea.Height,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+            Background = Background,
+            Foreground = Foreground,
+            FontFamily = FontFamily,
+            FontSize = FontSize,
+            DataContext = Editor,
+            Content = scroll
+        };
+        FloatingControlsWindow = floating;
+        BindRestoreCorrection(floating);
+        floating.PreviewKeyDown += (s, key) =>
+        {
+            if (Keyboard.FocusedElement is Button && Keyboard.Modifiers == ModifierKeys.None && key.Key is Key.Space or Key.Enter)
+                return;
+            Window_PreviewKeyDown(s, key);
+        };
+        floating.StateChanged += (_, _) => UpdateControlsToggle();
+        floating.IsVisibleChanged += (_, _) => UpdateControlsToggle();
+        floating.Closed += (_, _) =>
+        {
+            scroll.Content = null;
+            FloatingControlsWindow = null;
+            if (isClosing)
+                return;
+            ControlsHost.Child = ControlsPanel;
+            ControlsHost.Visibility = Visibility.Visible;
+            DockControlsButton.Visibility = Visibility.Collapsed;
+            FloatControlsButton.Content = "Float";
+            FloatControlsButton.ToolTip = "Move the controls below the preview into a separate window";
+            UpdateControlsToggle();
+        };
+        floating.Show();
     }
 
     private void SetAdjustmentsDockVisible(bool visible)
@@ -995,8 +1090,8 @@ public partial class MainWindow : Window
     {
         if (PhotoHoverCard.Visibility != Visibility.Visible || PhotoHoverImage.Source is not { } image)
             return;
-        bool split = Editor.IsSplit;
-        // Reserve the right half in single view so the hovered photo never obscures the current one.
+        bool split = Editor.IsVerticalSplit;
+        // Only side-by-side has a separate edited pane the hover card can cover.
         PhotoHoverColumn.Width = split ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         Grid.SetColumn(PhotoHoverCard, split ? 0 : 1);
         PhotoHoverCard.Margin = split ? new Thickness(PreviewLayout.ActualWidth / 2, 0, 0, 0) : new Thickness(0);
@@ -1306,13 +1401,42 @@ public partial class MainWindow : Window
     }
     private void RedSource_NeutralReset(object? sender, EventArgs e) => Editor.ResetRedSource();
     private void CancelExport_Click(object sender, RoutedEventArgs e) => Editor.CancelExport();
-    private void VerticalSplit_Click(object sender, RoutedEventArgs e)
+    private void ComparisonSurface_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateSplitSlider();
+    private void SplitPosition_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateSplitSlider();
+
+    private void UpdateSplitSlider()
     {
-        Editor.Comparison = ComparisonMode.Vertical;
+        if (!IsInitialized)
+            return;
+        if (!Editor.IsSliderSplit || Editor.OriginalPreview is not { } image)
+        {
+            OriginalPane.Clip = EditedPane.Clip = null;
+            return;
+        }
+
+        var size = ComparisonSurface.RenderSize;
+        var margin = OriginalPreviewImage.Margin;
+        bool sideways = Editor.RotationDegrees % 180 != 0;
+        double w = sideways ? image.Height : image.Width, h = sideways ? image.Width : image.Height;
+        double scale = Math.Max(0, Math.Min((size.Width - margin.Left - margin.Right) / w,
+            (size.Height - margin.Top - margin.Bottom) / h));
+        double width = w * scale, height = h * scale;
+        double left = (size.Width - width) / 2, top = (size.Height - height) / 2;
+        // The native track reserves half a thumb at each end. Its center must reach both image edges.
+        Canvas.SetLeft(SplitPosition, left - SplitHandleWidth / 2);
+        Canvas.SetTop(SplitPosition, top);
+        SplitPosition.Width = width + SplitHandleWidth;
+        SplitPosition.Height = height;
+        double x = left + width * SplitPosition.Value;
+        OriginalPane.Clip = new RectangleGeometry(new Rect(0, 0, x, size.Height));
+        EditedPane.Clip = new RectangleGeometry(new Rect(x, 0, Math.Max(0, size.Width - x), size.Height));
     }
+
     private void ToggleOriginal_Click(object sender, RoutedEventArgs e) => Editor.ToggleOriginal();
     private void Editor_TimelineChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(EditorViewModel.Comparison) or nameof(EditorViewModel.RotationDegrees))
+            UpdateSplitSlider();
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.IsPickingNeutral))
             UpdatePickNeutralCursor();
         if ((string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.FileName))
@@ -1680,7 +1804,7 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (VideoTimeline.ContextMenu.IsOpen || CancelEditorTool(e)
+        if (VideoTimeline.ContextMenu.IsOpen || PreviewViewPicker.IsDropDownOpen || CancelEditorTool(e)
             || e.Key == Key.Space && HoldOriginalButton.IsKeyboardFocusWithin)
             return;
         if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
@@ -1808,7 +1932,7 @@ public partial class MainWindow : Window
             }
             e.Handled = true;
         }
-        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Left or Key.Right)
+        else if (!SplitPosition.IsKeyboardFocusWithin && Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Left or Key.Right)
         {
             if (e.Key == Key.Left && Editor.CanPrevious)
                 Previous_Click(this, new RoutedEventArgs());

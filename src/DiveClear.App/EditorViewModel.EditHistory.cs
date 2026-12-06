@@ -10,11 +10,27 @@ public sealed partial class EditorViewModel
     private readonly List<EditEntry> undoEdits = [];
     private readonly List<EditEntry> redoEdits = [];
     private EditState? pendingEdit;
+    private EditState? exportedEdit;
+    private double timelineSettingsPosition;
     private int editDepth;
     private bool restoringEdit;
 
     public bool CanUndoEdit => CanEdit && !IsSeeking && !disposed && undoEdits.Count > 0;
     public bool CanRedoEdit => CanEdit && !IsSeeking && !disposed && redoEdits.Count > 0;
+
+    internal bool HasUnsavedMediaEdits
+    {
+        get
+        {
+            if (!HasImage || (rotationDegrees == 0 && !IsVideoTrimmed && correctionKeyframes.Count == 0 && settings == loadedCorrection))
+                return false;
+            if (exportedEdit is not { } saved)
+                return true;
+            // Playback and seeking display interpolated settings; only a draft that differs from the saved timeline is an edit.
+            var renderedSettings = correctionTimeline?.Evaluate(timelineSettingsPosition, saved.Settings) ?? saved.Settings;
+            return !SameEditState(CaptureEditState(), saved with { Settings = renderedSettings });
+        }
+    }
 
     /// <summary>Groups nested changes into one action. Pair with EndEdit when a slider gesture or field edit ends.</summary>
     public void BeginEdit()
@@ -131,6 +147,7 @@ public sealed partial class EditorViewModel
 
     private void ClearEditHistory()
     {
+        exportedEdit = null;
         pendingEdit = null;
         editDepth = 0;
         undoEdits.Clear();

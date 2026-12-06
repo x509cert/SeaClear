@@ -315,12 +315,23 @@ internal static partial class Program
                             && review.Children.OfType<Button>().Where(button => button != cancel).All(button => !button.IsEnabled),
                             $"Cancel export state was incorrect (video={editor.IsVideo}, versioned={versioned}, exporting={editor.IsExporting}, "
                             + $"visibility={cancel.Visibility}, enabled={cancel.IsEnabled}, reviews={string.Join(",", review.Children.OfType<Button>().Select(button => $"{button.Content}:{button.IsEnabled}"))}).");
-                        cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        if (versioned)
+                        {
+                            window.ToggleControlsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            Check(!cancel.IsVisible && window.HiddenControlsCancelExport.IsVisible,
+                                "Hiding the controls removed access to the running export's cancel action.");
+                        }
+                        (versioned ? window.HiddenControlsCancelExport : cancel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         await exporting;
                         Check(!editor.IsExporting && cancel.Visibility == Visibility.Collapsed && openFolder.IsEnabled
                             && editor.Status.Contains("export canceled") && File.Exists(source) && !File.Exists(output)
                             && !window.OwnedWindows.OfType<ExportNameWindow>().Any(),
                             "The cancel button did not cancel safely or hide after the export finished.");
+                        if (versioned)
+                        {
+                            Check(!window.HiddenControlsCancelExport.IsVisible, "Cancel remained after the export ended.");
+                            window.ToggleControlsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        }
                         await WaitForPreview(editor);
                     }
                 }

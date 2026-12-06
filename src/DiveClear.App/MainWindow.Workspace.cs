@@ -74,18 +74,6 @@ public partial class MainWindow
         }
     }
 
-    private void OriginalView_Click(object sender, RoutedEventArgs e)
-    {
-        Editor.Comparison = ComparisonMode.Single;
-        Editor.ShowOriginal = true;
-    }
-
-    private void EditedView_Click(object sender, RoutedEventArgs e)
-    {
-        Editor.Comparison = ComparisonMode.Single;
-        Editor.ShowOriginal = false;
-    }
-
     internal void BeginOriginalHold()
     {
         if (!Editor.HasImage || heldComparison is not null)

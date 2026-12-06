@@ -23,6 +23,8 @@ internal static partial class Program
 
     private static async Task RunLlmConnectionTests()
     {
+        await RunBrowserAuthorizationTests();
+        await RunChatGptSignInTests();
         Test("LLM config keeps all profiles and selection, encrypts keys, and upgrades older provider configs", () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm config", "config.json"));
@@ -50,10 +52,20 @@ internal static partial class Program
             Throws<ArgumentException>(() => store.Save(settings with { Gemini = settings.Gemini with { Model = "" } }));
             Check(File.ReadAllText(store.FilePath) == json, "An invalid Gemini profile replaced the saved config.");
             var legacy = System.Text.Json.Nodes.JsonNode.Parse(json)!;
+            legacy["SelectedProvider"] = "OpenRouter";
+            legacy["OpenRouter"] = new System.Text.Json.Nodes.JsonObject { ["EncryptedAccessKey"] = "ignored" };
+            ((System.Text.Json.Nodes.JsonObject)legacy["General"]!).Remove("WarnOnUnsavedEdits");
+            File.WriteAllText(store.FilePath, legacy.ToJsonString());
+            var migrated = store.Load();
+            Check(migrated == (settings with { SelectedProvider = LlmProvider.OpenAI }) && migrated.General.WarnOnUnsavedEdits,
+                "An obsolete default or missing exit preference discarded saved settings.");
+            store.Save(migrated);
+            Check(!File.ReadAllText(store.FilePath).Contains("OpenRouter"), "The retired provider was written back.");
             ((System.Text.Json.Nodes.JsonObject)legacy["OpenAI"]!).Remove("ConnectionVerified");
             ((System.Text.Json.Nodes.JsonObject)legacy["Claude"]!).Remove("ConnectionVerified");
             ((System.Text.Json.Nodes.JsonObject)legacy).Remove("XAI");
             ((System.Text.Json.Nodes.JsonObject)legacy).Remove("Gemini");
+            ((System.Text.Json.Nodes.JsonObject)legacy).Remove("OpenRouter");
             legacy["SelectedProvider"] = "Claude";
             File.WriteAllText(store.FilePath, legacy.ToJsonString());
             var loadedLegacy = store.Load();
@@ -64,7 +76,7 @@ internal static partial class Program
                 && loadedLegacy.XAI == defaults.XAI && loadedLegacy.Gemini == defaults.Gemini,
                 "Older config files did not retain their selected usable connection.");
             store.Save(loadedLegacy);
-            Check(store.Load() == loadedLegacy, "Adding default xAI and Gemini profiles did not preserve older profiles.");
+            Check(store.Load() == loadedLegacy, "Adding default profiles did not preserve older profiles.");
             store.Save(defaults);
             Check(store.Load() == defaults, "An empty access key did not round-trip.");
             File.WriteAllText(store.FilePath, "{broken");
@@ -229,14 +241,17 @@ internal static partial class Program
             await ThrowsAsync<OperationCanceledException>(() => test);
         });
 
-        await TestAsync("LLM response fits above Save settings at default and minimum dialog sizes", async () =>
+        await TestAsync("The provider form stays compact when enlarged and its response fits above Save settings", async () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm response layout", "config.json"));
             var dialog = new LlmConnectionWindow(store, new LlmConnectionService());
             try
             {
                 dialog.Show();
-                foreach (var size in new[] { new Size(780, 740), new Size(780, 640), new Size(580, 640) })
+                dialog.ChatAccountChoice.Visibility = Visibility.Visible;
+                dialog.DisconnectAccount.Visibility = Visibility.Visible;
+                double defaultWidth = 0, defaultResponseY = 0;
+                foreach (var size in new[] { new Size(dialog.Width, dialog.Height), new Size(1320, 940), new Size(780, 640), new Size(580, 640) })
                 {
                     dialog.Width = size.Width;
                     dialog.Height = size.Height;
@@ -247,8 +262,23 @@ internal static partial class Program
                         .TransformBounds(new Rect(dialog.ResponseText.RenderSize));
                     var save = dialog.SaveButton.TransformToAncestor(dialog)
                         .TransformBounds(new Rect(dialog.SaveButton.RenderSize));
+                    var makeDefault = dialog.MakeDefaultButton.TransformToAncestor(dialog)
+                        .TransformBounds(new Rect(dialog.MakeDefaultButton.RenderSize));
+                    Check(Math.Abs(makeDefault.Top - save.Top) < 1 && save.Left - makeDefault.Right is >= 0 and <= 12,
+                        $"Make Default is not beside Save settings at {size}.");
                     Check(response.Height >= 32 && response.Bottom <= save.Top - 6,
                         $"Response box is clipped by Save settings at {size}: response={response}, save={save}.");
+                    Check(dialog.ProviderForm.ComputedVerticalScrollBarVisibility != Visibility.Visible,
+                        $"The provider form shows a right-hand scrollbar at {size}.");
+                    if (size.Width >= 1020)
+                    {
+                        Check(dialog.ProviderForm.ScrollableHeight < 1, $"The form requires scrolling at {size}.");
+                        if (defaultWidth == 0)
+                            (defaultWidth, defaultResponseY) = (dialog.UriText.ActualWidth, response.Top);
+                        else
+                            Check(dialog.UriText.ActualWidth <= defaultWidth + 16 && response.Top <= defaultResponseY + 1,
+                                "Enlarging Configure stretched the fields or moved the response away from the test controls.");
+                    }
                 }
             }
             finally { dialog.Close(); }
@@ -366,7 +396,7 @@ internal static partial class Program
                 dialog.UriText.Text = "https://openai.example.test/responses";
                 dialog.ModelText.Text = "openai-test-model";
                 dialog.AccessKeyBox.Password = "demo-openai-key";
-                dialog.ProviderChoice.SelectedItem = LlmProvider.Claude;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.Claude;
                 Check(dialog.ModelText.Text == "claude-open-5-5" && dialog.ModelText.Items.Count == 4
                     && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().All(choice => choice.Key.StartsWith("claude-", StringComparison.Ordinal)),
                     "Claude did not offer its own suggestions or retain its unlisted default as an editable ID.");
@@ -376,10 +406,10 @@ internal static partial class Program
                 dialog.UriText.Text = "https://claude.example.test/messages";
                 dialog.ModelText.Text = "claude-test-model";
                 dialog.AccessKeyBox.Password = "demo-claude-key";
-                dialog.ProviderChoice.SelectedItem = LlmProvider.OpenAI;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.OpenAI;
                 Check(dialog.ModelText.Text == "openai-test-model" && dialog.AccessKeyBox.Password == "demo-openai-key",
                     "Switching providers discarded the unsaved OpenAI fields.");
-                dialog.ProviderChoice.SelectedItem = LlmProvider.Claude;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.Claude;
                 dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.TestTask;
                 Check(dialog.ResponseText.Text == "SeaClear connection successful." && !File.Exists(store.FilePath)
@@ -395,7 +425,7 @@ internal static partial class Program
                     && saved.Claude.Model == "claude-test-model" && saved.Claude.AccessKey == "demo-claude-key"
                     && saved.Claude.ConnectionVerified == true && saved.OpenAI.ConnectionVerified is null,
                     "The dialog did not save both profiles and the selection.");
-                dialog.ProviderChoice.SelectedItem = LlmProvider.OpenAI;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.OpenAI;
                 dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.TestTask;
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -449,16 +479,22 @@ internal static partial class Program
             try
             {
                 dialog.Show();
-                dialog.ProviderChoice.SelectedItem = LlmProvider.Claude;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.Claude;
                 dialog.ModelText.SelectedValue = "claude-sonnet-5-5";
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(store.Load().SelectedProvider == LlmProvider.OpenAI && store.Load().Claude.Model == "claude-sonnet-5-5",
                     "Saving an alternative profile replaced the default or lost the selected model.");
                 var previous = store.Load();
+                static string[] Labels(LlmConnectionWindow window)
+                {
+                    window.UpdateLayout();
+                    return FindVisuals<TextBlock>(window.ProviderChoice).Select(text => text.Text).ToArray();
+                }
+                Check(Labels(dialog).First() == "OpenAI (default)" && !Labels(dialog).Contains("Claude (default)"),
+                    "Selecting and saving an alternative profile moved the default marker.");
                 dialog.ModelText.Text = "";
                 dialog.MakeDefaultButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(dialog.IsVisible && store.Load() == previous
-                    && dialog.DefaultConnectionText.Text == "Default: OpenAI - openai-test",
+                Check(dialog.IsVisible && store.Load() == previous,
                     "An invalid default closed the dialog or changed saved settings.");
                 dialog.ModelText.Text = "claude-sonnet-5-5";
                 dialog.UpdateLayout();
@@ -476,9 +512,10 @@ internal static partial class Program
                     "Make Default was clipped, Response collapsed, or the test buttons did not align with Use Image and Response.");
                 dialog.MakeDefaultButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var saved = store.Load();
+                Check(Labels(dialog).First() == "OpenAI" && Labels(dialog).Contains("Claude (default)"),
+                    "Making Claude default did not move the marker while keeping OpenAI first.");
                 Check(saved.SelectedProvider == LlmProvider.Claude && saved.Claude.Model == "claude-sonnet-5-5"
                     && saved.OpenAI.Model == "openai-test" && saved.Claude.AccessKey == "demo-claude-key"
-                    && dialog.DefaultConnectionText.Text == "Default: Claude - claude-sonnet-5-5"
                     && dialog.IsVisible && calls == 0,
                     "Make Default did not persist while keeping the dialog open, altered the other profile, or sent data.");
             }
@@ -487,10 +524,10 @@ internal static partial class Program
             try
             {
                 reopened.Show();
-                Check(Equals(reopened.ProviderChoice.SelectedItem, LlmProvider.Claude)
+                Check(Equals(reopened.ProviderChoice.SelectedValue, LlmProvider.Claude)
                     && reopened.ModelText.Text == "claude-sonnet-5-5" && calls == 0,
                     "Reopening did not restore the explicit default provider and model, or sent a request.");
-                reopened.ProviderChoice.SelectedItem = LlmProvider.OpenAI;
+                reopened.ProviderChoice.SelectedValue = LlmProvider.OpenAI;
                 reopened.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(reopened.IsVisible && store.Load().SelectedProvider == LlmProvider.Claude,
                     "Ordinary saving closed the dialog or changed the explicit default.");
@@ -522,7 +559,7 @@ internal static partial class Program
             try
             {
                 dialog.Show();
-                dialog.ProviderChoice.SelectedItem = LlmProvider.xAI;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.xAI;
                 Check(dialog.UriText.Text == "https://api.x.ai/v1/responses" && dialog.ModelText.Text == "grok-4-fast"
                     && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().Select(choice => choice.Key)
                         .SequenceEqual(new[] { "grok-4", "grok-4-fast", "grok-2-vision-1212", "grok-3", "grok-3-mini" }),
@@ -532,8 +569,8 @@ internal static partial class Program
                 dialog.UriText.Text = "https://xai.example.test/responses";
                 dialog.ModelText.Text = "custom-grok";
                 dialog.AccessKeyBox.Password = "demo-xai-key";
-                dialog.ProviderChoice.SelectedItem = LlmProvider.OpenAI;
-                dialog.ProviderChoice.SelectedItem = LlmProvider.xAI;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.OpenAI;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.xAI;
                 Check(dialog.ModelText.Text == "custom-grok" && dialog.AccessKeyBox.Password == "demo-xai-key" && calls == 0,
                     "Switching providers lost the xAI override or sent an unexpected request.");
                 dialog.ModelText.SelectedValue = "grok-4-fast";
@@ -546,7 +583,6 @@ internal static partial class Program
                 Check(saved.SelectedProvider == LlmProvider.xAI && saved.XAI.Model == "grok-4-fast"
                     && saved.XAI.AccessKey == "demo-xai-key" && saved.XAI.ConnectionVerified == true
                     && saved.OpenAI == original.OpenAI && saved.Claude == original.Claude
-                    && dialog.DefaultConnectionText.Text == "Default: xAI - grok-4-fast"
                     && dialog.IsVisible && calls == 1,
                     "Making xAI default did not preserve all profiles and test status, stay open, or keep requests explicit.");
             }
@@ -578,7 +614,7 @@ internal static partial class Program
             try
             {
                 dialog.Show();
-                dialog.ProviderChoice.SelectedItem = LlmProvider.Gemini;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.Gemini;
                 Check(dialog.UriText.Text == "https://generativelanguage.googleapis.com/v1/interactions"
                     && dialog.ModelText.Text == "gemini-4-argon"
                     && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().Select(choice => choice.Key)
@@ -589,8 +625,8 @@ internal static partial class Program
                 dialog.UriText.Text = "https://gemini.example.test/interactions";
                 dialog.ModelText.Text = "custom-gemini";
                 dialog.AccessKeyBox.Password = "demo-gemini-key";
-                dialog.ProviderChoice.SelectedItem = LlmProvider.OpenAI;
-                dialog.ProviderChoice.SelectedItem = LlmProvider.Gemini;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.OpenAI;
+                dialog.ProviderChoice.SelectedValue = LlmProvider.Gemini;
                 Check(dialog.ModelText.Text == "custom-gemini" && dialog.AccessKeyBox.Password == "demo-gemini-key" && calls == 0,
                     "Switching providers lost the Gemini override or sent an unexpected request.");
                 dialog.ModelText.SelectedValue = "gemini-4-argon";
@@ -603,7 +639,6 @@ internal static partial class Program
                 Check(saved.SelectedProvider == LlmProvider.Gemini && saved.Gemini.Model == "gemini-4-argon"
                     && saved.Gemini.AccessKey == "demo-gemini-key" && saved.Gemini.ConnectionVerified == true
                     && saved.OpenAI == original.OpenAI && saved.Claude == original.Claude && saved.XAI == original.XAI
-                    && dialog.DefaultConnectionText.Text == "Default: Gemini - gemini-4-argon"
                     && dialog.IsVisible && calls == 1,
                     "Making Gemini default did not preserve all profiles and test status, stay open, or keep requests explicit.");
             }
@@ -679,11 +714,11 @@ internal static partial class Program
                     "Use Image was not checked by default or did not ask about the image.");
                 foreach (var provider in Enum.GetValues<LlmProvider>())
                 {
-                    dialog.ProviderChoice.SelectedItem = provider;
+                    dialog.ProviderChoice.SelectedValue = provider;
                     dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await dialog.TestTask;
                 }
-                Check(receivedImages.Count == 4 && receivedImages.All(item => item.HasImage
+                Check(receivedImages.Count == Enum.GetValues<LlmProvider>().Length && receivedImages.All(item => item.HasImage
                     && item.Mime == "image/png" && item.Width == 512 && item.Height == 512 && item.MatchesIcon),
                     "Use Image did not send the 512x512 SeaClear PNG icon to every provider.");
                 dialog.UpdateTestImagePopup(new Point(20, 30));
@@ -701,7 +736,7 @@ internal static partial class Program
                     "Unchecking Use Image did not restore the text-only default prompt.");
                 dialog.TestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.TestTask;
-                Check(receivedImages.Count == 5 && !receivedImages[^1].HasImage,
+                Check(receivedImages.Count == Enum.GetValues<LlmProvider>().Length + 1 && !receivedImages[^1].HasImage,
                     "Unchecking Use Image still sent an image.");
                 dialog.UpdateTestImagePopup(new Point(20, 30));
                 Check(!dialog.TestImagePopup.IsOpen, "Hovering Response after a text-only test opened the image popup.");
@@ -761,7 +796,7 @@ internal static partial class Program
             finally { emptyDialog.Close(); }
         });
 
-        await TestAsync("Advanced keyframe controls are opt-in, save independently, and upgrade older preferences safely", async () =>
+        await TestAsync("General saves keyframe visibility with other preferences and retains older choices", async () =>
         {
             string path = Path.Combine(TemporaryDirectory, "advanced preferences", "config.json");
             var store = new LlmConnectionStore(path);
@@ -771,35 +806,35 @@ internal static partial class Program
                 await ShowLinkedRgbWindowAsync(window);
                 ((Button)window.FindName("LlmConnectionButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var dialog = window.ConnectionWindow!;
-                dialog.AdvancedTab.IsSelected = true;
+                dialog.GeneralTab.IsSelected = true;
                 dialog.UpdateLayout();
                 Check(dialog.ShowKeyframeOptionsChoice.IsVisible && dialog.ShowKeyframeOptionsChoice.IsChecked == false
                     && !window.Editor.ShowKeyframeOptions && !store.Load().Advanced.ShowKeyframeOptions
-                    && dialog.SaveAdvancedSettingsButton.IsDefault && !dialog.SaveButton.IsDefault,
-                    "Keyframe options were not off by default or Advanced lacked its own save action.");
+                    && dialog.SaveGeneralSettingsButton.IsDefault && !dialog.SaveButton.IsDefault,
+                    "Keyframe options were not off by default on General.");
                 var before = store.Load();
                 dialog.ShowKeyframeOptionsChoice.IsChecked = true;
+                dialog.DefaultUnitsChoice.SelectedIndex = 1;
                 Check(!window.Editor.ShowKeyframeOptions && store.Load() == before,
-                    "An unsaved Advanced edit changed the editor or stored preferences.");
-                dialog.SaveAdvancedSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(window.Editor.ShowKeyframeOptions && store.Load() == (before with { Advanced = new(true) }),
-                    "Saving Advanced did not apply immediately or changed another preference.");
+                    "Unsaved General edits changed the editor or stored preferences.");
+                dialog.SaveGeneralSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(window.Editor.ShowKeyframeOptions && window.Editor.UnitIndex == 1
+                    && store.Load() == (before with { General = before.General with { UseFeet = false }, Advanced = new(true) }),
+                    "General did not apply and save both choices together.");
                 dialog.LlmTab.IsSelected = true;
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                dialog.GeneralTab.IsSelected = true;
-                dialog.SaveGeneralSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 dialog.ExportTab.IsSelected = true;
                 dialog.SaveExportDefaultsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 store.SaveYouTube(store.Load().YouTube with { DefaultDescription = "Saved separately" });
                 Check(store.Load().Advanced.ShowKeyframeOptions && window.Editor.ShowKeyframeOptions,
-                    "Saving another Configure section discarded the Advanced preference.");
+                    "Saving another Configure section discarded keyframe visibility.");
                 dialog.Close();
 
                 var reopened = new LlmConnectionWindow(new LlmConnectionStore(path), new LlmConnectionService());
                 try
                 {
                     Check(reopened.ShowKeyframeOptionsChoice.IsChecked == true,
-                        "Reopening Configure did not retain the Advanced choice.");
+                        "Reopening Configure did not retain keyframe visibility.");
                     reopened.ShowKeyframeOptionsChoice.IsChecked = false;
                 }
                 finally { reopened.Close(); }
@@ -807,14 +842,15 @@ internal static partial class Program
                 var restarted = new MainWindow { ConnectionStore = new LlmConnectionStore(path) };
                 try
                 {
-                    Check(restarted.Editor.ShowKeyframeOptions, "The saved Advanced preference was not applied to a new editor.");
+                    Check(restarted.Editor.ShowKeyframeOptions, "The saved keyframe preference was not applied to a new editor.");
                 }
                 finally { restarted.Close(); }
 
                 ((Button)window.FindName("LlmConnectionButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 dialog = window.ConnectionWindow!;
+                dialog.GeneralTab.IsSelected = true;
                 dialog.ShowKeyframeOptionsChoice.IsChecked = false;
-                dialog.SaveAdvancedSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.SaveGeneralSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(!window.Editor.ShowKeyframeOptions && !store.Load().Advanced.ShowKeyframeOptions,
                     "Disabling keyframe options did not apply and persist.");
             }
@@ -857,7 +893,7 @@ internal static partial class Program
                     Brightness(selected.Background) > Brightness(other.Background)
                     && Brightness(selected.Foreground) < Brightness(selected.Background);
                 Check(dialog!.Title == "SeaClear | Configure"
-                    && dialog.ConfigurationTabs.Items.Cast<TabItem>().Select(tab => tab.Header).SequenceEqual(new[] { "AI Provider", "YouTube", "Export", "General", "Advanced" })
+                    && dialog.ConfigurationTabs.Items.Cast<TabItem>().Select(tab => tab.Header).SequenceEqual(new[] { "AI Provider", "YouTube", "Export", "General" })
                     && dialog.LlmTab.IsSelected && dialog.ProviderChoice.IsVisible && !dialog.ClientIdText.IsVisible
                     && Highlighted(dialog.LlmTab, dialog.YouTubeTab),
                     "Configure did not open with separate LLM and YouTube tabs.");
@@ -865,13 +901,15 @@ internal static partial class Program
                 dialog.GeneralTab.IsSelected = true;
                 dialog.UpdateLayout();
                 dialog.DefaultBlurSensitivity.Focus();
+                Check(dialog.WarnOnUnsavedEditsChoice.IsChecked == true, "The exit warning was not enabled initially.");
+                dialog.WarnOnUnsavedEditsChoice.IsChecked = false;
                 Slider.IncreaseSmall.Execute(null, dialog.DefaultBlurSensitivity);
                 Check(dialog.DefaultBlurSensitivity.Value == 4.25
                     && dialog.DefaultBlurSensitivityText.Text == $"Normal ({4.25:0.0#})",
                     "Default blur sensitivity did not increase by a quarter step with an exact label.");
                 dialog.SaveGeneralSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(window.ConnectionStore.Load().General.BlurSensitivity == 4.25,
-                    "The quarter-step blur default was not saved.");
+                Check(window.ConnectionStore.Load().General is { BlurSensitivity: 4.25, WarnOnUnsavedEdits: false },
+                    "The blur sensitivity or exit warning preference was not saved.");
                 dialog.YouTubeTab.IsSelected = true;
                 dialog.UpdateLayout();
                 Check(dialog.ClientIdText.IsVisible && !dialog.ProviderChoice.IsVisible

@@ -25,7 +25,8 @@ internal sealed record ExportDefaultSettings(
 internal sealed record GeneralSettings(
     bool UseFeet = true,
     bool ScanBlurryPhotos = true,
-    double BlurSensitivity = DiveClear.Core.PhotoBlurDetector.DefaultBlurThreshold)
+    double BlurSensitivity = DiveClear.Core.PhotoBlurDetector.DefaultBlurThreshold,
+    bool WarnOnUnsavedEdits = true)
 {
     internal void Validate()
     {

@@ -45,10 +45,8 @@ public partial class LlmConnectionWindow : Window
             ConnectionStatus.Text = "Could not load saved settings. Defaults are shown; saving will replace the config file.";
         }
         provider = settings.SelectedProvider;
-        ProviderChoice.ItemsSource = Enum.GetValues<LlmProvider>();
-        ProviderChoice.SelectedItem = provider;
+        ShowProviderList();
         ShowProfile();
-        ShowDefault();
         TestMessage.Text = UseImageChoice.IsChecked == true ? LlmConnectionService.ImageTestPrompt : LlmConnectionService.TestPrompt;
         ConfigPathText.Text = $"Config: {store.FilePath}";
         youtubeSettings = settings.YouTube;
@@ -61,6 +59,7 @@ public partial class LlmConnectionWindow : Window
         ExportDefaultOptions.Configure(settings.Export.Format, settings.Export.Resolution, fade: settings.Export.Fade);
         DefaultQueueYouTubeChoice.IsChecked = settings.Export.QueueForYouTube;
         DefaultUnitsChoice.SelectedIndex = settings.General.UseFeet ? 0 : 1;
+        WarnOnUnsavedEditsChoice.IsChecked = settings.General.WarnOnUnsavedEdits;
         AutoBlurScanChoice.IsChecked = settings.General.ScanBlurryPhotos;
         DefaultBlurSensitivity.Value = settings.General.BlurSensitivity;
         ShowKeyframeOptionsChoice.IsChecked = settings.Advanced.ShowKeyframeOptions;
@@ -72,56 +71,67 @@ public partial class LlmConnectionWindow : Window
     internal Task TestTask { get; private set; } = Task.CompletedTask;
     internal Task SignInTask { get; private set; } = Task.CompletedTask;
 
+    private void ShowProviderList()
+    {
+        ProviderChoice.ItemsSource = Enum.GetValues<LlmProvider>()
+            .Select(p => KeyValuePair.Create(p, p == settings.SelectedProvider ? $"{p} (default)" : p.ToString())).ToArray();
+        ProviderChoice.SelectedValue = provider;
+    }
+
     private void ShowProfile()
     {
         var profile = settings.Profile(provider);
+        ProfileTitle.Text = $"{provider} connection";
         UriText.Text = profile.Uri;
-        ModelText.ItemsSource = provider switch
-        {
-            LlmProvider.OpenAI => new KeyValuePair<string, string>[]
+        ModelText.ItemsSource = profile.Account?.ChatGptId is { } id
+            ? chatModels.GetValueOrDefault(id) ?? [new KeyValuePair<string, string>(profile.Model, "Saved ChatGPT model")]
+            : provider switch
             {
+                LlmProvider.OpenAI => new KeyValuePair<string, string>[]
+                {
                 new("gpt-6.2-astra", "Highest-capability image understanding"),
                 new("gpt-6.2-sol", "Excellent balance of accuracy and cost"),
                 new("gpt-6.1-terra", "Fast visual reasoning"),
                 new("gpt-6-luna", "Cost-efficient, high-volume recognition"),
                 new("gpt-5.5", "Mature general-purpose vision"),
                 new("gpt-5.4-mini", "Lower-cost image recognition")
-            },
-            LlmProvider.Claude =>
-            [
-                new("claude-fable-5-2", "Highest-capability image understanding"),
+                },
+                LlmProvider.Claude =>
+                [
+                    new("claude-fable-5-2", "Highest-capability image understanding"),
                 new("claude-opus-5-5", "Excellent balance of accuracy and cost"),
                 new("claude-sonnet-5-5", "Fast visual reasoning"),
                 new("claude-haiku-5-5", "Cost-efficient, high-volume recognition")
-            ],
-            LlmProvider.xAI =>
-            [
-                new("grok-4", "Best species ID and fine visual detail"),
+                ],
+                LlmProvider.xAI =>
+                [
+                    new("grok-4", "Best species ID and fine visual detail"),
                 new("grok-4-fast", "Best default: strong ID, lower latency and cost"),
                 new("grok-2-vision-1212", "Solid dedicated vision model if grok-4 is unavailable"),
                 new("grok-3", "Fine for common fish and obvious animals"),
                 new("grok-3-mini", "High-volume, coarse labels only")
-            ],
-            LlmProvider.Gemini =>
-            [
-                new("gemini-4-carbon", "Highest-capability image detection and multi-class accuracy"),
+                ],
+                LlmProvider.Gemini =>
+                [
+                    new("gemini-4-carbon", "Highest-capability image detection and multi-class accuracy"),
                 new("gemini-4-neon", "Complex visual reasoning, OCR, and instance segmentation"),
                 new("gemini-4-hydrogen", "Fast, balanced everyday detection and segmentation pipelines"),
                 new("gemini-4-argon", "High-precision detection in crowded or dense scenes"),
                 new("gemini-3.8-flash", "Cost-efficient, high-volume recognition and edge workloads"),
                 new("gemini-3.5-flash-lite", "Ultra-low-latency, minimal-thinking image recognition")
-            ],
-            _ => throw new ArgumentOutOfRangeException(nameof(provider))
-        };
+                ],
+                _ => throw new ArgumentOutOfRangeException(nameof(provider))
+            };
         ModelText.SelectedValue = profile.Model;
         ModelText.Text = profile.Model;
         AccessKeyBox.Password = profile.AccessKey;
+        ShowAccount(profile);
     }
 
     private LlmConnectionProfile ReadProfile()
     {
-        var current = new LlmConnectionProfile(UriText.Text.Trim(), ModelText.Text.Trim(), AccessKeyBox.Password.Trim());
         var previous = settings.Profile(provider);
+        var current = previous with { Uri = UriText.Text.Trim(), Model = ModelText.Text.Trim(), AccessKey = AccessKeyBox.Password.Trim() };
         return current with
         {
             ConnectionVerified = current.Uri == previous.Uri && current.Model == previous.Model && current.AccessKey == previous.AccessKey
@@ -131,8 +141,9 @@ public partial class LlmConnectionWindow : Window
 
     private void Provider_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (initializing || ProviderChoice.SelectedItem is not LlmProvider selected)
+        if (initializing || testing is not null || ProviderChoice.SelectedValue is not LlmProvider selected || provider == selected)
             return;
+        CancelBrowserSignIn();
         settings = settings.WithProfile(provider, ReadProfile());
         provider = selected;
         ShowProfile();
@@ -142,9 +153,6 @@ public partial class LlmConnectionWindow : Window
         ConnectionStatus.Text = "Editing provider changed. Save settings to keep edits, or Make Default to use this provider and model.";
     }
 
-    private void ShowDefault() =>
-        DefaultConnectionText.Text = $"Default: {settings.SelectedProvider} - {settings.Profile(settings.SelectedProvider).Model}";
-
     private void Save_Click(object sender, RoutedEventArgs e) => SaveSettings(makeDefault: false);
     private void MakeDefault_Click(object sender, RoutedEventArgs e) => SaveSettings(makeDefault: true);
 
@@ -152,6 +160,7 @@ public partial class LlmConnectionWindow : Window
     {
         if (testing is not null)
             return;
+        CancelBrowserSignIn();
         try
         {
             var latest = settings;
@@ -175,7 +184,8 @@ public partial class LlmConnectionWindow : Window
             };
             store.Save(saved);
             settings = saved;
-            ShowDefault();
+            if (makeDefault)
+                ShowProviderList();
             ConnectionStatus.Text = "Saved all profiles.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or ArgumentException)
@@ -222,7 +232,8 @@ public partial class LlmConnectionWindow : Window
         try
         {
             store.SaveGeneral(new(DefaultUnitsChoice.SelectedIndex == 0,
-                AutoBlurScanChoice.IsChecked == true, DefaultBlurSensitivity.Value));
+                AutoBlurScanChoice.IsChecked == true, DefaultBlurSensitivity.Value, WarnOnUnsavedEditsChoice.IsChecked == true),
+                new(ShowKeyframeOptionsChoice.IsChecked == true));
             GeneralSettingsStatus.Foreground = Brushes.Turquoise;
             GeneralSettingsStatus.Text = "Saved general preferences.";
         }
@@ -231,22 +242,6 @@ public partial class LlmConnectionWindow : Window
         {
             GeneralSettingsStatus.Foreground = Brushes.LightCoral;
             GeneralSettingsStatus.Text = $"Could not save general preferences: {ex.Message}";
-        }
-    }
-
-    private void SaveAdvancedSettings_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            store.SaveAdvanced(new(ShowKeyframeOptionsChoice.IsChecked == true));
-            AdvancedSettingsStatus.Foreground = Brushes.Turquoise;
-            AdvancedSettingsStatus.Text = "Saved advanced preferences.";
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
-            or CryptographicException or JsonException or InvalidDataException or FormatException)
-        {
-            AdvancedSettingsStatus.Foreground = Brushes.LightCoral;
-            AdvancedSettingsStatus.Text = $"Could not save advanced preferences: {ex.Message}";
         }
     }
 
@@ -387,10 +382,10 @@ public partial class LlmConnectionWindow : Window
     {
         if (testing is not null)
             return;
+        CancelBrowserSignIn();
         using var cancellation = new CancellationTokenSource();
         testing = cancellation;
-        ProfileFields.IsEnabled = SaveButton.IsEnabled = MakeDefaultButton.IsEnabled = TestButton.IsEnabled = false;
-        CancelTestButton.IsEnabled = true;
+        SetConnectionBusy(true);
         lastTestedImage = null;
         HideTestImagePopup();
         ResponseText.Text = "";
@@ -431,8 +426,7 @@ public partial class LlmConnectionWindow : Window
         finally
         {
             testing = null;
-            ProfileFields.IsEnabled = SaveButton.IsEnabled = MakeDefaultButton.IsEnabled = TestButton.IsEnabled = true;
-            CancelTestButton.IsEnabled = false;
+            SetConnectionBusy(false);
         }
     }
 
@@ -497,14 +491,19 @@ public partial class LlmConnectionWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         HideTestImagePopup();
+        CancelBrowserSignIn();
         testing?.Cancel();
+        catalogRequest?.Cancel();
         signInCancellation?.Cancel();
     }
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
-            Close();
+            if (browserSignIn is not null && LlmTab.IsSelected)
+                CancelBrowserSignIn();
+            else
+                Close();
             e.Handled = true;
         }
     }

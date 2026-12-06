@@ -606,7 +606,7 @@ internal static partial class Program
             }
             finally { window.Close(); }
         });
-        await TestAsync("A folder button beside the filename and folder opens File Explorer with the file selected", async () =>
+        await TestAsync("The compact preview toolbar fits beside the filename and opens its location in File Explorer", async () =>
         {
             var window = new MainWindow();
             var launched = new List<ProcessStartInfo>();
@@ -627,12 +627,19 @@ internal static partial class Program
                 var nameRow = (FrameworkElement)window.FindName("LoadedFileNameRow");
                 var folder = (TextBlock)window.FindName("LoadedWorkingFolder");
                 Rect Bounds(FrameworkElement element) => element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
-                Rect buttonBounds = Bounds(button), nameBounds = Bounds(nameRow), folderBounds = Bounds(folder);
-                Check(button.IsVisible && button.IsEnabled
-                    && Math.Abs(buttonBounds.Top - nameBounds.Top) < 1 && Math.Abs(buttonBounds.Bottom - folderBounds.Bottom) < 1
-                    && buttonBounds.Left >= Math.Max(nameBounds.Right, folderBounds.Right)
-                    && buttonBounds.Left - Math.Max(nameBounds.Right, folderBounds.Right) < 20,
-                    "The folder button is not beside, and the same height as, the filename and folder.");
+                foreach (double width in new[] { 1280d, window.MinWidth })
+                {
+                    window.Width = width;
+                    window.UpdateLayout();
+                    Rect location = Bounds(button), name = Bounds(nameRow), picker = Bounds(window.PreviewViewPicker);
+                    Rect star = Bounds(window.StarButton), eye = Bounds(window.HoldOriginalButton), path = Bounds(folder);
+                    Check(button.IsVisible && button.IsEnabled && name.Width > 0 && location.Left >= name.Right - 1
+                        && location.Left - name.Right < 12 && location.Right <= picker.Left && picker.Right <= eye.Left && eye.Right <= star.Left
+                        && location.Size == star.Size && eye.Size == star.Size && Math.Abs(location.Top - picker.Top) < 1
+                        && Math.Abs(eye.Top - star.Top) < 1 && path.Top >= location.Bottom - 1
+                        && Bounds(window.MediaToolbar).Right <= Bounds(window.PreviewSurface).Right + 1,
+                        "The filename, view picker, and icon buttons did not fit in one row above the folder path.");
+                }
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(launched.Count == 1 && launched[0].FileName == "explorer.exe" && !launched[0].UseShellExecute
                     && launched[0].Arguments == $"/select,\"{Path.GetFullPath(photo)}\"",
@@ -733,6 +740,63 @@ internal static partial class Program
                     "Compacting video controls removed photo metadata or left video controls visible on a photo.");
             }
             finally { window.Close(); }
+        });
+        await TestAsync("Controls hide, float and dock without changing playback or duplicating controls", async () =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                string video = Path.Combine(TemporaryDirectory, "controls-pane.mp4");
+                await RunVideoToolAsync("ffmpeg",
+                    ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=5:duration=2", "-c:v", "libx264", video]);
+                await editor.LoadAsync(video);
+                window.UpdateLayout();
+                double previewHeight = window.PreviewSurface.ActualHeight;
+                void Click(Button button)
+                {
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    window.UpdateLayout();
+                    window.FloatingControlsWindow?.UpdateLayout();
+                }
+                window.PanelToolsButton.IsChecked = true;
+                window.UpdateLayout();
+                Check(window.ToggleControlsButton.IsVisible && window.FloatControlsButton.IsVisible
+                    && window.VideoTimeline.IsVisible && window.ReviewControls.IsVisible, "Controls were not available by default.");
+                Click(window.ToggleControlsButton);
+                Check(!window.VideoTimeline.IsVisible && !window.ReviewControls.IsVisible && window.PreviewSurface.ActualHeight > previewHeight
+                    && Equals(window.ToggleControlsButton.Content, "Show") && editor.IsPlaying, "Hiding Controls did not release space or stopped playback.");
+                Click(window.FloatControlsButton);
+                var floating = window.FloatingControlsWindow!;
+                Check(floating.Owner == window && floating.IsVisible && !window.ControlsHost.IsVisible && window.VideoTimeline.IsVisible
+                    && Window.GetWindow(window.VideoTimeline) == floating && Equals(window.FloatControlsButton.Content, "Dock") && editor.IsPlaying,
+                    "Floating hidden controls did not show the original timeline or interrupted playback.");
+                editor.PausePlayback();
+                await WaitForPreview(editor);
+                window.VideoTimeline.Value = 0.8;
+                await WaitForPreview(editor);
+                Check(Math.Abs(editor.FramePosition - 0.8) < 0.001 && !editor.IsPlaying, "The floating timeline did not seek the editor.");
+                Click(window.ToggleControlsButton);
+                Check(!floating.IsVisible && Equals(window.ToggleControlsButton.Content, "Show"), "Floating Controls did not hide.");
+                await editor.LoadAsync(CreateFixture("controls-pane.png", 80, 60));
+                Click(window.ToggleControlsButton);
+                Check(window.FloatingControlsWindow == floating && window.PhotoMetadata.IsVisible && !window.VideoControls.IsVisible
+                    && window.ReviewControls.IsVisible && Window.GetWindow(window.ReviewControls) == floating, "Showing Controls lost the window or media bindings.");
+                Click(window.DockControlsButton);
+                Check(window.FloatingControlsWindow is null && Window.GetWindow(window.ReviewControls) == window
+                    && window.ReviewControls.IsVisible && window.PhotoMetadata.IsVisible && !window.VideoControls.IsVisible
+                    && Equals(window.FloatControlsButton.Content, "Float"), "Dock did not restore the photo controls.");
+                Click(window.FloatControlsButton);
+                window.FloatingControlsWindow!.Close();
+                Check(window.ControlsHost.IsVisible && window.ControlsHost.Child == window.ControlsPanel, "Closing Controls did not dock it.");
+                Click(window.FloatControlsButton);
+                floating = window.FloatingControlsWindow!;
+                Click(window.ToggleControlsButton);
+                window.Close();
+                Check(window.FloatingControlsWindow is null && !floating.IsVisible, "Closing the editor left a floating Controls window.");
+            }
+            finally { if (window.IsVisible) window.Close(); }
         });
         await TestAsync("File ribbon hides, floats and docks without losing navigation, filters, hover previews or owner cleanup", async () =>
         {

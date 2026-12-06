@@ -10,7 +10,7 @@ using DiveClear.Core;
 
 namespace DiveClear.App;
 
-public enum ComparisonMode { Single, Vertical }
+public enum ComparisonMode { Single, Vertical, Slider }
 public enum ReviewAction { Delete, KeepAsIs, KeepCorrected }
 
 public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposable
@@ -356,12 +356,25 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             if (IsSplit)
                 ShowOriginal = false;
             RefreshShownOriginal();
-            Notify(); Notify(nameof(IsSplit)); Notify(nameof(IsVerticalSplit));
+            Notify(); Notify(nameof(IsSplit)); Notify(nameof(IsVerticalSplit)); Notify(nameof(IsSliderSplit)); Notify(nameof(PreviewViewIndex));
             Notify(nameof(CanOutlineOriginalParade)); Notify(nameof(ShowsOriginalParadeOutline));
         }
     }
     public bool IsSplit => Comparison != ComparisonMode.Single;
     public bool IsVerticalSplit => Comparison == ComparisonMode.Vertical;
+    public bool IsSliderSplit => Comparison == ComparisonMode.Slider;
+    public int PreviewViewIndex
+    {
+        get => IsVerticalSplit ? 1 : IsSliderSplit ? 2 : ShowOriginal ? 0 : 3;
+        set
+        {
+            if (value == PreviewViewIndex || value is < 0 or > 3)
+                return;
+            Comparison = value switch { 1 => ComparisonMode.Vertical, 2 => ComparisonMode.Slider, _ => ComparisonMode.Single };
+            if (Comparison == ComparisonMode.Single)
+                ShowOriginal = value == 0;
+        }
+    }
     public RgbHistogram? Histogram
     {
         get
@@ -501,7 +514,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     }
     public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); Notify(nameof(CanViewBlurryPhotos)); NotifyKeyframeControls(); if (!value) ShowExactFrame(); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
-    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); } }
+    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); Notify(nameof(PreviewViewIndex)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
     public int UnitIndex
     {
@@ -1017,6 +1030,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         string source = sourcePath;
         string resolution = ExportResolutionLabel;
         string renderDestination = destination;
+        var editToExport = CaptureEditState();
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
@@ -1053,6 +1067,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             cancellation.Token.ThrowIfCancellationRequested();
             if (versioned)
                 destination = ExportFileNames.Publish(renderDestination, destination, resolution);
+            exportedEdit = editToExport;
             ActivityLog.Record(FileActivityKind.SavedEdit, destination, source, thumbnail);
             Status = $"{SavedFileStatus(destination)} Original unchanged.";
             return new SavedExport(source, destination);
@@ -1207,6 +1222,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         if (!CanReview || sourcePath is null || disposed)
             return;
         string source = sourcePath;
+        var editToExport = action == ReviewAction.KeepCorrected && existingExport is null ? CaptureEditState() : null;
         var snapshot = settings;
         var sourceVideo = video;
         int rotation = rotationDegrees;
@@ -1265,6 +1281,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                     }
                     cancellation.Token.ThrowIfCancellationRequested();
                     savedPath = MoveToDirectory(temporary, directory, Path.GetFileNameWithoutExtension(source) + extension);
+                    exportedEdit = editToExport;
                     ActivityLog.Record(FileActivityKind.SavedEdit, savedPath, source, editedThumbnail);
                 }
                 finally
@@ -2108,6 +2125,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private void RebuildCorrectionTimeline()
     {
         InvalidateReferenceMatch();
+        timelineSettingsPosition = framePosition;
         correctionTimeline = correctionKeyframes.Count == 0 ? null : new(correctionKeyframes);
         NotifyKeyframeControls();
     }
@@ -2124,6 +2142,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         if (correctionTimeline is null)
             return;
+        timelineSettingsPosition = seconds;
         var evaluated = correctionTimeline.Evaluate(seconds, settings);
         if (settings != evaluated)
         {

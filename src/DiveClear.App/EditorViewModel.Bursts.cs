@@ -53,6 +53,7 @@ public sealed partial class EditorViewModel
         if (!CanReview || items.Count < 2 || disposed)
             return 0;
         var snapshot = settings;
+        var editToExport = CaptureEditState();
         int rotation = rotationDegrees;
         string? current = sourcePath;
         int firstIndex = MediaItems.IndexOf(items[0]);
@@ -99,6 +100,8 @@ public sealed partial class EditorViewModel
                 }
                 ActivityLog.Record(FileActivityKind.SavedEdit, savedPath, item.Path,
                     isCurrent ? editedThumbnail : FileActivityLog.Snapshot(item.Thumbnail, 0));
+                if (isCurrent)
+                    exportedEdit = editToExport;
                 string moved = MoveToDirectory(item.Path, Path.Combine(folder, "Original"), item.FileName);
                 bool starred = StarStore.Transfer(item.Path, savedPath);
                 ActivityLog.Record(FileActivityKind.ArchivedOriginal, moved, item.Path, FileActivityLog.Snapshot(item.Thumbnail, 0));

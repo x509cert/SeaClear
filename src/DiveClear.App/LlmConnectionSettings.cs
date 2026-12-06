@@ -73,8 +73,14 @@ internal sealed record YouTubeConnectionSettings(
     }
 }
 
-internal sealed record LlmConnectionProfile(string Uri, string Model, string AccessKey, bool? ConnectionVerified = null)
+internal sealed record LlmBrowserAccount(string? ChatGptId = null, GeminiGrant? Gemini = null,
+    string? ClaudeCli = null);
+
+internal sealed record LlmConnectionProfile(string Uri, string Model, string AccessKey, bool? ConnectionVerified = null,
+    LlmBrowserAccount? Account = null)
 {
+    internal LlmConnectionProfile WithoutCredentials() => this with { AccessKey = "", Account = null, ConnectionVerified = null };
+
     internal static LlmConnectionProfile Default(LlmProvider provider) => provider switch
     {
         LlmProvider.OpenAI => new("https://api.openai.com/v1/responses", "gpt-6-luna", ""),
@@ -84,15 +90,31 @@ internal sealed record LlmConnectionProfile(string Uri, string Model, string Acc
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
 
-    internal System.Uri Validate(bool requireKey)
+    internal System.Uri Validate(LlmProvider provider, bool requireKey)
     {
         if (!System.Uri.TryCreate(Uri, UriKind.Absolute, out var endpoint)
             || endpoint.Scheme != System.Uri.UriSchemeHttps || endpoint.UserInfo.Length != 0 || endpoint.Fragment.Length != 0)
             throw new ArgumentException("Enter a complete HTTPS API URI without embedded credentials or a fragment.");
         if (string.IsNullOrWhiteSpace(Model))
             throw new ArgumentException("Enter a model ID.");
-        if (requireKey && string.IsNullOrWhiteSpace(AccessKey))
-            throw new ArgumentException("Enter an access key before testing.");
+        if (Account is not null)
+        {
+            if (!string.Equals(Uri, Default(provider).Uri, StringComparison.Ordinal))
+                throw new ArgumentException("Browser sign-in requires the provider's official API URI.");
+            bool valid = provider switch
+            {
+                LlmProvider.OpenAI => !string.IsNullOrWhiteSpace(Account.ChatGptId),
+                LlmProvider.Claude => !string.IsNullOrWhiteSpace(Account.ClaudeCli) && Path.IsPathFullyQualified(Account.ClaudeCli),
+                LlmProvider.Gemini => Account.Gemini is { } g && !string.IsNullOrWhiteSpace(g.RefreshToken)
+                    && !string.IsNullOrWhiteSpace(g.ClientSecret) && !string.IsNullOrWhiteSpace(g.ClientId)
+                    && !string.IsNullOrWhiteSpace(g.ProjectId) && g.ProjectId.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'),
+                _ => false
+            };
+            if (!valid)
+                throw new ArgumentException("This profile has no valid browser connection. Sign in again or use an API key.");
+        }
+        else if (requireKey && string.IsNullOrWhiteSpace(AccessKey))
+            throw new ArgumentException("Sign in or enter an API key before testing.");
         if (AccessKey is null || AccessKey.Contains('\r') || AccessKey.Contains('\n'))
             throw new ArgumentException("The access key must be a single line.");
         return endpoint;
@@ -133,7 +155,7 @@ internal sealed record LlmConnectionSettings
     {
         bool Ready(LlmProvider provider)
         {
-            try { Profile(provider).Validate(requireKey: true); return true; }
+            try { Profile(provider).Validate(provider, requireKey: true); return true; }
             catch (ArgumentException) { return false; }
         }
         return Enum.GetValues<LlmProvider>().Where(Ready).ToArray();
@@ -157,7 +179,8 @@ internal sealed class LlmConnectionStore(string? path = null)
     internal string FilePath { get; } = path ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SeaClear", "config.json");
 
-    private sealed record StoredProfile(string Uri, string Model, string EncryptedAccessKey, bool? ConnectionVerified = null);
+    private sealed record StoredProfile(string Uri, string Model, string EncryptedAccessKey, bool? ConnectionVerified = null,
+        string? EncryptedAccount = null);
     private sealed record StoredYouTube(string ClientId, string EncryptedClientSecret, string EncryptedRefreshToken,
         string ChannelTitle = "", string DefaultPrivacy = "Unlisted",
         string DefaultDescription = "", string DefaultTags = "", string AccountEmail = "");
@@ -176,15 +199,18 @@ internal sealed class LlmConnectionStore(string? path = null)
             return new();
         var stored = JsonSerializer.Deserialize<StoredSettings>(File.ReadAllBytes(FilePath), JsonOptions)
             ?? throw new InvalidDataException("The config file is empty.");
-        if (!Enum.TryParse<LlmProvider>(stored.SelectedProvider, out var selected) || !Enum.IsDefined(selected)
+        var providerName = stored.SelectedProvider == "OpenRouter" ? nameof(LlmProvider.OpenAI) : stored.SelectedProvider;
+        if (!Enum.TryParse<LlmProvider>(providerName, out var selected) || !Enum.IsDefined(selected)
             || stored.OpenAI is null || stored.Claude is null
             || (selected == LlmProvider.xAI && stored.XAI is null)
             || (selected == LlmProvider.Gemini && stored.Gemini is null))
             throw new InvalidDataException("The config file has invalid LLM profiles.");
-        LlmConnectionProfile Read(StoredProfile profile)
+        LlmConnectionProfile Read(LlmProvider provider, StoredProfile profile)
         {
-            var result = new LlmConnectionProfile(profile.Uri, profile.Model, Unprotect(profile.EncryptedAccessKey), profile.ConnectionVerified);
-            result.Validate(requireKey: false);
+            var account = string.IsNullOrEmpty(profile.EncryptedAccount) ? null :
+                JsonSerializer.Deserialize<LlmBrowserAccount>(Unprotect(profile.EncryptedAccount)) ?? throw new InvalidDataException("Empty provider account.");
+            var result = new LlmConnectionProfile(profile.Uri, profile.Model, Unprotect(profile.EncryptedAccessKey), profile.ConnectionVerified, account);
+            result.Validate(provider, requireKey: false);
             return result;
         }
         YouTubeConnectionSettings ReadYouTube(StoredYouTube? youtube)
@@ -212,10 +238,10 @@ internal sealed class LlmConnectionStore(string? path = null)
         return new()
         {
             SelectedProvider = selected,
-            OpenAI = Read(stored.OpenAI),
-            Claude = Read(stored.Claude),
-            XAI = stored.XAI is null ? LlmConnectionProfile.Default(LlmProvider.xAI) : Read(stored.XAI),
-            Gemini = stored.Gemini is null ? LlmConnectionProfile.Default(LlmProvider.Gemini) : Read(stored.Gemini),
+            OpenAI = Read(LlmProvider.OpenAI, stored.OpenAI),
+            Claude = Read(LlmProvider.Claude, stored.Claude),
+            XAI = stored.XAI is null ? LlmConnectionProfile.Default(LlmProvider.xAI) : Read(LlmProvider.xAI, stored.XAI),
+            Gemini = stored.Gemini is null ? LlmConnectionProfile.Default(LlmProvider.Gemini) : Read(LlmProvider.Gemini, stored.Gemini),
             YouTube = ReadYouTube(stored.YouTube),
             Export = export,
             General = general,
@@ -226,15 +252,14 @@ internal sealed class LlmConnectionStore(string? path = null)
     internal void Save(LlmConnectionSettings settings)
     {
         if (!Enum.IsDefined(settings.SelectedProvider))
-            throw new ArgumentException("Select OpenAI, Claude, xAI, or Gemini.");
-        settings.OpenAI.Validate(requireKey: false);
-        settings.Claude.Validate(requireKey: false);
-        settings.XAI.Validate(requireKey: false);
-        settings.Gemini.Validate(requireKey: false);
+            throw new ArgumentException("Select an AI provider from the list.");
+        foreach (var provider in Enum.GetValues<LlmProvider>())
+            settings.Profile(provider).Validate(provider, requireKey: false);
         settings.YouTube.Validate(requireClient: false, requireSignIn: false);
         settings.Export.Validate();
         settings.General.Validate();
-        StoredProfile Write(LlmConnectionProfile profile) => new(profile.Uri.Trim(), profile.Model.Trim(), Protect(profile.AccessKey.Trim()), profile.ConnectionVerified);
+        StoredProfile Write(LlmConnectionProfile profile) => new(profile.Uri.Trim(), profile.Model.Trim(), Protect(profile.AccessKey.Trim()),
+            profile.ConnectionVerified, profile.Account is null ? null : Protect(JsonSerializer.Serialize(profile.Account)));
         var yt = settings.YouTube;
         var storedYouTube = new StoredYouTube(
             yt.ClientId.Trim(),
@@ -276,13 +301,19 @@ internal sealed class LlmConnectionStore(string? path = null)
         Save(Load() with { Export = export });
     }
 
-    internal void SaveGeneral(GeneralSettings general)
+    internal void SaveGeneral(GeneralSettings general, AdvancedSettings keyframeOptions)
     {
         general.Validate();
-        Save(Load() with { General = general });
+        Save(Load() with { General = general, Advanced = keyframeOptions });
     }
 
-    internal void SaveAdvanced(AdvancedSettings advanced) => Save(Load() with { Advanced = advanced });
+    internal void RemoveCredentials(LlmProvider provider)
+    {
+        var saved = Load();
+        var cleared = saved.Profile(provider).WithoutCredentials();
+        if (cleared != saved.Profile(provider))
+            Save(saved.WithProfile(provider, cleared));
+    }
 
     private static string Protect(string key)
     {

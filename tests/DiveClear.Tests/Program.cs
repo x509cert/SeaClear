@@ -3028,15 +3028,13 @@ internal static partial class Program
                 await editor.LoadAsync(Path.Combine(TemporaryDirectory, "missing.png"));
                 Check(!editor.IsSplit, "A failed open changed the comparison layout.");
             });
-            await TestAsync("Comparison controls retain only synchronized side-by-side and single-image views", async () =>
+            await TestAsync("View picker selects synchronized side-by-side and single-image views", async () =>
             {
-                Button Control(string id) => FindVisuals<Button>(window).Single(control =>
-                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
                 Image ImageControl(string id) => FindVisuals<Image>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
                 var originalImage = ImageControl("OriginalPreview");
                 var editedImage = ImageControl("PhotoPreview");
-                Control("VerticalSplit").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.PreviewViewPicker.SelectedItem = window.SideBySideViewItem;
                 await Task.Delay(40);
                 window.UpdateLayout();
                 Check(editor.IsVerticalSplit && originalImage.IsVisible && editedImage.IsVisible
@@ -3047,14 +3045,11 @@ internal static partial class Program
                     && ReferenceEquals(originalImage.Source, editor.OriginalPreview)
                     && ReferenceEquals(editedImage.Source, editor.EditedPreview),
                     "Side-by-side panes are misaligned or use the wrong images.");
-                Check(!FindVisuals<Button>(window).Any(control =>
-                    System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "HorizontalSplit"),
-                    "The removed top/bottom comparison button is still present.");
-                Control("OriginalView").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.PreviewViewPicker.SelectedItem = window.OriginalViewItem;
                 await Task.Delay(40);
                 Check(!editor.IsSplit && editor.ShowOriginal && !originalImage.IsVisible
                     && ReferenceEquals(editedImage.Source, editor.OriginalPreview), "Toggle did not show full-frame original.");
-                Control("ShowOriginal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.PreviewViewPicker.SelectedItem = window.EditedViewItem;
                 await Task.Delay(40);
                 Check(!editor.ShowOriginal && ReferenceEquals(editedImage.Source, editor.EditedPreview),
                     "Toggle did not return to full-frame edited.");
@@ -3184,8 +3179,8 @@ internal static partial class Program
             {
                 listener.Flush();
                 Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
-                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 19,
-                    "Not all interactive adjustment and timeline sliders were rendered.");
+                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 20,
+                    "Not all interactive adjustment, comparison, and timeline sliders were rendered.");
             });
             Test("RGB chart renders all three channels and handles an empty histogram", () =>
             {
@@ -5384,6 +5379,10 @@ internal static partial class Program
             Check(!editor.IsPlaying && editor.PlaybackLabel == "Play", "Stop did not pause playback and restore Play.");
             play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitForPlaybackFrame(editor, 0.4);
+            window.PreviewViewPicker.SelectedItem = window.SplitSliderViewItem;
+            window.SplitPosition.Value = 0.3;
+            Check(editor.IsSliderSplit && editor.IsPlaying && !editor.IsSeeking,
+                "Using the comparison slider interrupted playback or started a seek.");
             editor.Warmth = 35;
             await WaitForPlaybackFrame(editor, 0.8);
             Check(ReferenceEquals(originalSurface, editor.OriginalPreview)
@@ -5400,7 +5399,6 @@ internal static partial class Program
                 editor.OriginalPreview.PixelHeight, EditorSettings(editor));
             Check(ReadPixels(editor.EditedPreview!).SequenceEqual(expected), "Playback panes used different frames or stale edits.");
             CheckHistogramMatchesPreview(editor);
-            editor.Comparison = ComparisonMode.Vertical;
             editor.TogglePlayback();
             await WaitForPlaybackFrame(editor, paused + 0.2);
             editor.VideoPosition = 0.2;

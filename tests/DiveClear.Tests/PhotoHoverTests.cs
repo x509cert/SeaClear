@@ -109,7 +109,7 @@ internal static partial class Program
             finally { window.Close(); }
         });
 
-        await TestAsync("Single-photo hover sits to the right of the current original or edited image and remains inside a resized window", async () =>
+        await TestAsync("Photo hover fits beside single-image and split-slider views in a resized window", async () =>
         {
             var window = new MainWindow();
             try
@@ -118,13 +118,13 @@ internal static partial class Program
                 var editor = window.Editor;
                 await editor.OpenFolderAsync(folder);
                 await editor.ThumbnailsLoaded;
-                editor.Comparison = ComparisonMode.Single;
                 var tile = PhotoHoverTile(window, "03-portrait.png");
                 var card = (Border)window.FindName("PhotoHoverCard");
                 var layout = (Grid)window.FindName("PreviewLayout");
                 var comparison = (Grid)window.FindName("ComparisonSurface");
-                foreach (bool original in new[] { false, true })
+                foreach (var (mode, original) in new[] { (ComparisonMode.Single, false), (ComparisonMode.Single, true), (ComparisonMode.Slider, false) })
                 {
+                    editor.Comparison = mode;
                     editor.ShowOriginal = original;
                     window.Width = original ? 980 : 1280;
                     window.Height = original ? 660 : 880;
@@ -136,8 +136,8 @@ internal static partial class Program
                     Point currentRight = comparison.TranslatePoint(new Point(comparison.ActualWidth, 0), layout);
                     Check(topLeft.X >= currentRight.X && topLeft.X + card.ActualWidth <= layout.ActualWidth
                         && topLeft.Y >= 0 && topLeft.Y + card.ActualHeight <= layout.ActualHeight,
-                        "The single-image hover covered the current image or extended outside the preview.");
-                    Check(editor.Comparison == ComparisonMode.Single && editor.ShowOriginal == original && editor.SelectedMediaIndex == 0,
+                        $"Hover {topLeft} {card.RenderSize} exceeded preview {layout.RenderSize} or overlapped the current image ending at {currentRight}.");
+                    Check(editor.Comparison == mode && editor.ShowOriginal == original && editor.SelectedMediaIndex == 0,
                         "Hovering changed the selected comparison mode or original/edited choice.");
                     HoverPhotoTile(tile, leave: true);
                     CheckPhotoHoverHidden(window);

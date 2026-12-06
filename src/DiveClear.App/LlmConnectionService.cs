@@ -9,7 +9,9 @@ using System.Windows.Media.Imaging;
 
 namespace DiveClear.App;
 
-internal sealed class LlmConnectionService(HttpClient? client = null)
+internal sealed class LlmConnectionService(HttpClient? client = null, string? authDirectory = null, Action<Uri>? launchBrowser = null,
+    Func<string, string, string, CancellationToken, Task<string>>? runClaude = null,
+    Func<string, CancellationToken, Task<string>>? prepareClaude = null)
 {
     internal const string TestPrompt = "Reply with exactly: \"SeaClear connection successful using \" and then add the model name.";
     internal const string ImageTestPrompt = "Reply with \"SeaClear connection successful using \" followed by the model name, then briefly describe the attached image.";
@@ -32,6 +34,44 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
         return frame;
     });
     private readonly HttpClient http = client ?? SharedClient;
+    private static readonly string DefaultAuthDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SeaClear", "Accounts");
+    private static void LaunchBrowser(Uri uri) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+    internal ChatGptSignIn ChatGpt { get; } = new(authDirectory ?? DefaultAuthDirectory, client ?? SharedClient, launchBrowser ?? LaunchBrowser);
+
+    internal Task<GeminiGrant> ConnectGeminiAsync(string file, CancellationToken token) =>
+        BrowserAuthorization.ConnectGeminiAsync(file, http, launchBrowser ?? LaunchBrowser, token);
+    internal Task<string> ClaudeAuthAsync(string executable, string action, CancellationToken token) =>
+        (runClaude ?? ClaudeConsoleSignIn.RunAsync)(executable, authDirectory ?? DefaultAuthDirectory, action, token);
+
+    internal async Task<string> ConnectClaudeAsync(CancellationToken token)
+    {
+        string directory = authDirectory ?? DefaultAuthDirectory;
+        string exe = await (prepareClaude is null ? ClaudeConsoleHelper.ForWindows().PrepareAsync(directory, token)
+            : prepareClaude(directory, token)).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        await ClaudeAuthAsync(exe, "login", token).ConfigureAwait(false);
+        return exe;
+    }
+
+    internal async Task ForgetLocalAccountsAsync(LlmProvider provider, CancellationToken token)
+    {
+        if (provider == LlmProvider.OpenAI)
+            await ChatGpt.ForgetAccountsAsync(token);
+        else if (provider == LlmProvider.Claude)
+        {
+            // ant keeps one token file per profile in this SeaClear-only configuration directory.
+            var credentials = new DirectoryInfo(Path.Combine(authDirectory ?? DefaultAuthDirectory, "ClaudeConsole", "credentials"));
+            if (credentials.Exists)
+            {
+                if (credentials.Attributes.HasFlag(FileAttributes.ReparsePoint) || credentials.Parent!.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException("Cannot clear a redirected Claude Console credentials directory.");
+                foreach (var file in credentials.EnumerateFiles("*.json", SearchOption.TopDirectoryOnly))
+                    file.Delete();
+            }
+        }
+    }
 
     internal static BitmapSource GetTestImageBitmap() => TestImageBitmap.Value;
 
@@ -62,11 +102,34 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
     private async Task<string> SendAsync(LlmProvider provider, LlmConnectionProfile profile, string prompt, byte[]? image,
         CancellationToken token, string imageMimeType = "image/jpeg")
     {
-        var endpoint = profile.Validate(requireKey: true);
+        var endpoint = profile.Validate(provider, requireKey: true);
         if (string.IsNullOrWhiteSpace(prompt))
             throw new ArgumentException("Enter a test message.");
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
-        string key = profile.AccessKey.Trim();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(image is null ? TextTimeout : ImageTimeout);
+        string key;
+        try
+        {
+            key = profile.Account switch
+            {
+                null => profile.AccessKey.Trim(),
+                _ when provider == LlmProvider.OpenAI => await ChatGpt.GetAccessTokenAsync(profile.Account.ChatGptId!, limit.Token),
+                _ when provider == LlmProvider.Claude => await ClaudeAuthAsync(profile.Account.ClaudeCli!, "token", limit.Token),
+                _ when provider == LlmProvider.Gemini => await BrowserAuthorization.RefreshGeminiAsync(profile.Account.Gemini!, http, limit.Token),
+                _ => throw new ArgumentException("This provider does not support browser sign-in.")
+            };
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException("Renewing your provider sign-in timed out.");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException
+            or System.Security.Cryptography.CryptographicException or FormatException)
+        {
+            throw new InvalidOperationException("Could not read your provider credentials. Open Configure and sign in again.");
+        }
+        bool chatPlan = profile.Account is not null && provider == LlmProvider.OpenAI;
         string? imageData = image is null ? null : Convert.ToBase64String(image);
         switch (provider)
         {
@@ -85,10 +148,17 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                         }
                     }
                 };
-                request.Content = JsonContent.Create(new { model = profile.Model.Trim(), input, max_output_tokens = image is null ? 2048 : 16384, store = false });
+                if (chatPlan && imageData is null)
+                    input = new[] { new { role = "user", content = prompt } };
+                request.Content = chatPlan
+                    ? JsonContent.Create(new { model = profile.Model.Trim(), input, store = false, stream = true })
+                    : JsonContent.Create(new { model = profile.Model.Trim(), input, max_output_tokens = image is null ? 2048 : 16384, store = false });
                 break;
             case LlmProvider.Claude:
-                request.Headers.Add("x-api-key", key);
+                if (profile.Account is null)
+                    request.Headers.Add("x-api-key", key);
+                else
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 request.Headers.Add("anthropic-version", "2026-10-21");
                 request.Content = JsonContent.Create(new
                 {
@@ -109,7 +179,13 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                 });
                 break;
             case LlmProvider.Gemini:
-                request.Headers.Add("x-goog-api-key", key);
+                if (profile.Account is null)
+                    request.Headers.Add("x-goog-api-key", key);
+                else
+                {
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                    request.Headers.Add("x-goog-user-project", profile.Account.Gemini!.ProjectId);
+                }
                 object geminiInput = imageData is null ? prompt : new[]
                 {
                     new
@@ -134,17 +210,20 @@ internal sealed class LlmConnectionService(HttpClient? client = null)
                 throw new ArgumentOutOfRangeException(nameof(provider));
         }
 
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(image is null ? TextTimeout : ImageTimeout);
         try
         {
-            using var response = await http.SendAsync(request, limit.Token);
+            using var response = await http.SendAsync(request,
+                chatPlan ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, limit.Token);
+            if (chatPlan && response.IsSuccessStatusCode)
+                return Redact(await ChatGptSignIn.ReadReplyAsync(response.Content, limit.Token), key);
+            if (chatPlan)
+                await response.Content.LoadIntoBufferAsync(1024 * 1024, limit.Token);
             string body = await response.Content.ReadAsStringAsync(limit.Token);
             if (!response.IsSuccessStatusCode)
             {
                 string message = response.StatusCode switch
                 {
-                    System.Net.HttpStatusCode.Unauthorized => "The access key was rejected.",
+                    System.Net.HttpStatusCode.Unauthorized => profile.Account is null ? "The access key was rejected." : "The provider rejected this sign-in. Reconnect your account.",
                     System.Net.HttpStatusCode.Forbidden => "This key cannot access the requested model or endpoint.",
                     System.Net.HttpStatusCode.NotFound => "Check the API URI and model ID.",
                     System.Net.HttpStatusCode.TooManyRequests => "Rate limit or API quota reached. Check billing and try later.",

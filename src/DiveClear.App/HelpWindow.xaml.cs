@@ -24,13 +24,13 @@ public partial class HelpWindow : Window
             new(1, "Check the automatic correction",
                 "Each item opens with Auto RGB already applied: SeaClear measures the red, green, and blue channels and balances them. Often that is all a shot needs.",
                 [
-                    "Choose Original, Split, or Edited above the preview. Hold for original compares temporarily without losing your view; F12 opens fullscreen.",
+                    "Use the View picker to choose Original, Edited, Side by side, or Split slider. Hold the eye button to see the original. Release it to return to your view. F12 opens fullscreen.",
                     "Channel controls comes first and opens expanded by default, with Pick neutral, Auto RGB, and the RGB gains. Quick adjustments has Exposure, Warmth, Tint, Saturation, Contrast, and Haze. Underwater recovery holds the dive-aware tools. Collapse scopes or use Panels to make more room; section choices are remembered.",
                     "Undo edit (Ctrl+Z) reverses one edit, including a complete slider drag; Redo (Ctrl+Y) reapplies it. Restore starting correction returns to the opening correction without changing rotation or trims. Reset all edits asks before clearing everything.",
                     "The restoration outlook estimates how much color a shot can get back before you spend time on it.",
                 ],
                 Load("01-auto-correction", "Step 1", 292, StepSize,
-                    "A typical blue-green photo in Split view: the original on the left, the Auto RGB result on the right. Pick a shot where the improvement is obvious.")),
+                    "A typical blue-green photo in Side by side view: the original on the left, the Auto RGB result on the right. Pick a shot where the improvement is obvious.")),
             new(2, "Balance the RGB channels gently",
                 "Water absorbs red light quickly, so most dive photos and videos have less red than green or blue. The RGB parade shows each channel's coverage across the picture, from dark (0) to bright (100); denser color means more pixels at that level. The white/pale outlines mark the pre-edit original channel ranges, so you can see what your correction changed.",
                 [
@@ -59,7 +59,7 @@ public partial class HelpWindow : Window
                     "Cuts affect only the edited preview and saved video, including its audio; the source stays untouched. Discarded sections are marked on the full-length timeline. Restore full video restores both ends without changing color corrections.",
                     "Use correction keyframes only when color changes during the video, for example as depth or lighting changes or the camera suddenly shifts white balance. A steady-looking clip usually needs just one correction, not keyframes.",
                     "For an easier way to keep a color you like, pause on that frame and open Match color beside the main review commands. Choose Use this frame as reference, then Match clip. SeaClear creates editable color keyframes for the retained range. Strength updates the match without reanalyzing; 0% restores your pre-match edits. Best for similar scenes with a changing cast; gain limits or changing subjects can need manual refinement.",
-                    "Manual keyframe controls are hidden by default. Enable Configure > Advanced > Show keyframe options and save advanced preferences to show them. Hiding the controls does not hide timeline diamonds or disable keyframes created by Match color or other tools.",
+                    "Manual keyframe controls are hidden by default. Select Configure > General > Show keyframe options, then Save general preferences. Hiding the controls does not hide timeline diamonds or disable keyframes created by Match color or other tools.",
                     "Pause before the change, make that frame look right with the RGB controls or Auto RGB, and click Set keyframe. Seek to a later frame, adjust for its conditions, and click Set keyframe again. Each keyframe stores the correction at that source time; preview, playback, and export use the same changes.",
                     "Numeric adjustments blend smoothly between keyframes. For a sudden change, place one on the last frame before it and another on the first frame after it; widely spaced keyframes would spread the change out. Water type and Protect highlights switch at the next keyframe rather than blending.",
                     "Purple timeline diamonds mark saved keyframes. Use the dropdown beside Set keyframe to jump to one; adjust and Set keyframe again to replace it, or Remove keyframe to delete it at the displayed frame. These buttons require paused playback. Keyframes are session edits, so save the finished video before closing.",
@@ -74,7 +74,7 @@ public partial class HelpWindow : Window
                 "Press S to star a keeper as you go. Later, View Starred gathers every starred photo and video from the folder and its subfolders in one window.",
                 [
                     "Activity lists every file saved, moved, or recycled this session, with a thumbnail.",
-                    "The AI box groups Identify Marine Life and Restoration Advice. Configure sits outside the AI box, with AI Provider, YouTube, Export, General, and Advanced tabs. Advanced includes the optional manual keyframe controls. Both AI request dialogs let you use the default LLM saved in Configure or choose Copy/paste details instead. Neither action applies correction settings automatically.",
+                    "The AI box groups Identify Marine Life and Restoration Advice. Configure sits outside the AI box, with AI Provider, YouTube, Export, and General tabs. General includes the optional manual keyframe controls. Both AI request dialogs let you use the default LLM saved in Configure or choose Copy/paste details instead. Neither action applies correction settings automatically.",
                 ],
                 Load("05-starred", "Step 5", 292, StepSize,
                     "The View Starred window showing several starred photos and videos.")),
