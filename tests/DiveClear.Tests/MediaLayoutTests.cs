@@ -767,9 +767,49 @@ internal static partial class Program
                 Click(window.ToggleControlsButton);
                 Check(!window.VideoTimeline.IsVisible && !window.ReviewControls.IsVisible && window.PreviewSurface.ActualHeight > previewHeight
                     && Equals(window.ToggleControlsButton.Content, "Show") && editor.IsPlaying, "Hiding Controls did not release space or stopped playback.");
+                var mini = window.OwnedWindows.OfType<CompactPlaybackWindow>().Single();
+                mini.UpdateLayout();
+                void CheckAnchored()
+                {
+                    var preview = window.PreviewSurface.PointToScreen(new Point(window.PreviewSurface.ActualWidth / 2, 0));
+                    var bar = mini.PointToScreen(new Point(mini.ActualWidth / 2, mini.ActualHeight));
+                    var dpi = VisualTreeHelper.GetDpi(window);
+                    Check(Math.Abs(bar.X - preview.X) <= 2 && Math.Abs(preview.Y - bar.Y - 4 * dpi.DpiScaleY) <= 2,
+                        $"Expected playback centered above the video: bar bottom center {bar}, preview top center {preview}.");
+                }
+                CheckAnchored();
+                Click(window.ToggleAdjustmentsButton);
+                CheckAnchored();
+                Click(window.ToggleAdjustmentsButton);
+                var buttons = FindVisuals<Button>(mini).ToArray();
+                var play = buttons.Single(button => System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "VideoPlaybackToggle");
+                Check(mini.IsVisible && !mini.ShowActivated && mini.ActualHeight < 60 && buttons.Length == 6
+                    && !FindVisuals<Slider>(mini).Any() && !FindVisuals<TextBlock>(play).Any()
+                    && System.Windows.Automation.AutomationProperties.GetName(play) == "Stop", "Hidden video controls did not show a transport-only palette.");
+                nint HitTest(Point local)
+                {
+                    Point screen = mini.PointToScreen(local);
+                    int xy = ((int)screen.Y << 16) | ((int)screen.X & 0xffff);
+                    return SendMessage(new WindowInteropHelper(mini).Handle, 0x0084, 0, xy);
+                }
+                Check(HitTest(new Point(10, mini.ActualHeight / 2)) == 2
+                    && HitTest(play.TranslatePoint(new Point(play.ActualWidth / 2, play.ActualHeight / 2), mini)) == 1,
+                    "The palette grip must drag the window (HTCAPTION) and transport buttons must accept clicks (HTCLIENT).");
+                mini.Left += 20;
+                double movedLeft = mini.Left;
+                Check(window.PlaybackBarSlot.Visibility == Visibility.Collapsed, "Moving the bar left an empty row above the video.");
+                Click(play);
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && System.Windows.Automation.AutomationProperties.GetName(play) == "Play",
+                    "The mini stop button did not stop this editor's playback.");
+                Click(buttons.Single(button => System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "VideoForward5"));
+                await WaitForPreview(editor);
+                Check(!editor.IsPlaying && Math.Abs(editor.FramePosition - editor.VideoMaximum) < 0.001,
+                    "The mini skip button did not seek the paused video.");
+                Click(play);
                 Click(window.FloatControlsButton);
                 var floating = window.FloatingControlsWindow!;
-                Check(floating.Owner == window && floating.IsVisible && !window.ControlsHost.IsVisible && window.VideoTimeline.IsVisible
+                Check(!mini.IsVisible && floating.Owner == window && floating.IsVisible && !window.ControlsHost.IsVisible && window.VideoTimeline.IsVisible
                     && Window.GetWindow(window.VideoTimeline) == floating && Equals(window.FloatControlsButton.Content, "Dock") && editor.IsPlaying,
                     "Floating hidden controls did not show the original timeline or interrupted playback.");
                 editor.PausePlayback();
@@ -778,8 +818,15 @@ internal static partial class Program
                 await WaitForPreview(editor);
                 Check(Math.Abs(editor.FramePosition - 0.8) < 0.001 && !editor.IsPlaying, "The floating timeline did not seek the editor.");
                 Click(window.ToggleControlsButton);
-                Check(!floating.IsVisible && Equals(window.ToggleControlsButton.Content, "Show"), "Floating Controls did not hide.");
+                Check(!floating.IsVisible && Equals(window.ToggleControlsButton.Content, "Show") && mini.IsVisible && Math.Abs(mini.Left - movedLeft) < 1,
+                    "Hiding floating Controls did not restore the mini transport at its moved position.");
+                PresentationKey(window, Key.F12);
+                var fullscreen = window.OwnedWindows.OfType<FullscreenWindow>().Single();
+                Check(!mini.IsVisible, "Fullscreen showed duplicate playback controls.");
+                fullscreen.Close();
+                Check(mini.IsVisible, "Leaving fullscreen did not restore the hidden pane's mini transport.");
                 await editor.LoadAsync(CreateFixture("controls-pane.png", 80, 60));
+                Check(!mini.IsVisible, "A photo retained the floating video transport.");
                 Click(window.ToggleControlsButton);
                 Check(window.FloatingControlsWindow == floating && window.PhotoMetadata.IsVisible && !window.VideoControls.IsVisible
                     && window.ReviewControls.IsVisible && Window.GetWindow(window.ReviewControls) == floating, "Showing Controls lost the window or media bindings.");

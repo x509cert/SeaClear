@@ -12,6 +12,7 @@ public partial class MainWindow
     private GeneralSettings generalPreferences = new();
     private bool preferencesLoaded;
     private bool exportDefaultsPending;
+    private bool encoderPreferencePending;
 
     private void ConnectPreferencesStore(bool loadSaved)
     {
@@ -41,6 +42,7 @@ public partial class MainWindow
             }
             if (!preferencesLoaded || generalPreferences != saved.General)
             {
+                encoderPreferencePending |= !preferencesLoaded || generalPreferences.UseHardwareEncoding != saved.General.UseHardwareEncoding;
                 generalPreferences = saved.General;
                 Editor.UnitIndex = generalPreferences.UseFeet ? 0 : 1;
                 if (!generalPreferences.ScanBlurryPhotos)
@@ -58,7 +60,14 @@ public partial class MainWindow
 
     private void ApplyPendingExportDefaults()
     {
-        if (!exportDefaultsPending || !Editor.CanOpen)
+        if (!Editor.CanOpen)
+            return;
+        if (encoderPreferencePending)
+        {
+            encoderPreferencePending = false;
+            Editor.UseHardwareEncoding = generalPreferences.UseHardwareEncoding;
+        }
+        if (!exportDefaultsPending)
             return;
         exportDefaultsPending = false;
         Editor.ExportFormat = exportDefaults.Format;

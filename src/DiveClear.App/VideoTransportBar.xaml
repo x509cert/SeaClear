@@ -1,7 +1,6 @@
 <WrapPanel x:Class="DiveClear.App.VideoTransportBar"
            xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Shared by the main timeline and fullscreen; the DataContext is the EditorViewModel. -->
     <WrapPanel.Resources>
         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Padding" Value="9,6"/>
@@ -38,23 +37,23 @@
             <TextBlock Text="-5s"/>
         </StackPanel>
     </Button>
-    <Button Click="Playback_Click" ToolTip="Play / stop (P). Stop keeps the current frame. Preview audio is muted."
+    <Button Click="Playback_Click" MinWidth="32"
             AutomationProperties.Name="{Binding PlaybackLabel}" AutomationProperties.AutomationId="VideoPlaybackToggle">
-        <StackPanel Orientation="Horizontal">
-            <Path>
-                <Path.Style>
-                    <Style TargetType="Path" BasedOn="{StaticResource {x:Type Path}}">
-                        <Setter Property="Data" Value="M 1,0 L 11,6 1,12 Z"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                <Setter Property="Data" Value="M 0,0 L 12,0 12,12 0,12 Z"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Path.Style>
-            </Path>
-            <TextBlock Text="{Binding PlaybackLabel}"/>
-        </StackPanel>
+        <Button.ToolTip>
+            <TextBlock Text="{Binding PlaybackLabel, StringFormat='{}{0} (P). Stop keeps the current frame. Preview audio is muted.'}"/>
+        </Button.ToolTip>
+        <Path Margin="0">
+            <Path.Style>
+                <Style TargetType="Path" BasedOn="{StaticResource {x:Type Path}}">
+                    <Setter Property="Data" Value="M 1,0 L 11,6 1,12 Z"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                            <Setter Property="Data" Value="M 0,0 L 12,0 12,12 0,12 Z"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Path.Style>
+        </Path>
     </Button>
     <Button Click="Skip_Click" Tag="5" ToolTip="Skip forward 5 seconds"
             AutomationProperties.Name="Forward 5 seconds" AutomationProperties.AutomationId="VideoForward5">

@@ -333,6 +333,16 @@
                             <ComboBoxItem Content="Feet (ft)"/>
                             <ComboBoxItem Content="Meters (m)"/>
                         </ComboBox>
+                        <Label Content="Video export _encoder" Target="{Binding ElementName=VideoEncoderChoice}" Margin="0,16,0,6"/>
+                        <ComboBox x:Name="VideoEncoderChoice" Width="220" HorizontalAlignment="Left"
+                                  AutomationProperties.Name="Video export encoder" AutomationProperties.AutomationId="VideoExportEncoder">
+                            <ComboBoxItem Content="Hardware (recommended)"/>
+                            <ComboBoxItem Content="Software"/>
+                        </ComboBox>
+                        <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" Margin="0,6,0,0"
+                                   Text="Hardware is usually faster. Quality varies by device, and SeaClear uses software if hardware encoding is unavailable."/>
+                        <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" Margin="0,3,0,0"
+                                   Text="Software usually takes longer but can preserve more detail in compressed video. Neither choice changes the preview."/>
                         <CheckBox x:Name="WarnOnUnsavedEditsChoice" Margin="0,16,0,0" Foreground="#E8F0F4"
                                   Content="Warn before exiting with unsaved photo or video edits"
                                   AutomationProperties.AutomationId="WarnOnUnsavedEdits"/>

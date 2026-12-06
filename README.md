@@ -84,13 +84,15 @@ SeaClear is a **Windows desktop application** (tested on Windows 11). For a port
 
 **Channel controls: gain (%)** and **Advanced** start collapsed in a new workspace. **Pick neutral** and **Auto RGB** remain visible above the hidden gain sliders. Click **Advanced** to show or hide **Quick adjustments**, **Underwater recovery**, and **RGB channel luminosity (%)**. Closing it keeps your edits and remembers which sections were open. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions.
 
-For a larger preview, choose **Panels > Controls > Hide**. Choose **Float** instead to keep the timeline and review buttons in a separate window. **Show** restores hidden controls. **Dock** or closing the floating window returns them below the preview.
+For a larger preview, choose **Panels > Controls > Hide**. For video, a small playback bar appears centered just above the preview. Drag its left grip to move it. The triangle plays the clip; the square stops it on the current frame. Choose **Show** to restore the full controls, or **Float** to move the timeline and review buttons into a separate window. **Dock** or closing that window returns them below the preview.
 
 Use the **View** picker above the preview to choose **Original**, **Edited**, **Side by side** (both full images), or **Split slider** (a draggable divider across the same photo or video frame). Hold the eye button beside **View** to see the original, then release it to return to your chosen view.
 
 **Undo edit** (**Ctrl+Z**) and **Redo** (**Ctrl+Y**) recover correction, rotation, trim, and keyframe edits; one adjustment slider drag is one action. Moving the comparison divider does not change an edit or export. **Restore starting correction** reapplies the opening correction without changing rotation or trims. **Reset all edits** asks before clearing everything. **Undo file action** (**Ctrl+Shift+Z**) remains separate.
 
 SeaClear warns before exiting if the current photo or video has unsaved manual edits. Opening a file, playing a clip, or viewing the automatic opening correction does not trigger the warning. To turn it off, clear **Warn before exiting with unsaved photo or video edits** in **Configure > General** and select **Save general preferences**.
+
+To choose how SeaClear encodes exported videos, open **Configure > General > Video export encoder** and select **Save general preferences** after choosing. **Hardware** is the default and usually finishes faster. **Software** takes longer but can retain more detail in compressed footage. This choice does not change the preview or color correction.
 
 After opening a folder, SeaClear remembers up to five **Recent folders** and scans photos in the background for possible blur. Findings appear as a **Review blurry photos** count without interrupting editing. Click to open the review dialog, adjust **Sensitivity**, and deliberately select photos before recycling them; none start checked.
 

@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private Window? adjustmentsWindow;
     private Window? mediaRibbonWindow;
     internal Window? FloatingControlsWindow { get; private set; }
+    private CompactPlaybackWindow? compactPlayback;
     private bool isClosing;
     private bool backgroundExportsStopped;
     private bool exportExitConfirmed;
@@ -138,7 +139,8 @@ public partial class MainWindow : Window
         };
         LocationChanged += (_, _) => UpdateFullscreenCoverage();
         SizeChanged += (_, _) => UpdateFullscreenCoverage();
-        StateChanged += (_, _) => UpdateFullscreenCoverage();
+        StateChanged += (_, _) => { UpdateFullscreenCoverage(); UpdateCompactPlayback(); };
+        IsVisibleChanged += (_, _) => UpdateCompactPlayback();
         CommandBindings.Add(new CommandBinding(DiagnosticsCommand, (_, _) => ToggleDiagnostics()));
         BindRestoreCorrection(this);
         if (App.IsInteractive)
@@ -357,6 +359,29 @@ public partial class MainWindow : Window
         ToggleControlsButton.Content = visible ? "Hide" : "Show";
         ToggleControlsButton.ToolTip = visible ? "Hide the controls below the preview" : "Show the controls pane";
         System.Windows.Automation.AutomationProperties.SetName(ToggleControlsButton, visible ? "Hide controls" : "Show controls");
+        UpdateCompactPlayback();
+    }
+
+    private void UpdateCompactPlayback()
+    {
+        if (isClosing)
+            return;
+        bool show = IsVisible && WindowState != WindowState.Minimized && Editor.IsVideo
+            && !IsPanelShown(ControlsHost, FloatingControlsWindow)
+            && fullscreenWindow is not { IsVisible: true, WindowState: not WindowState.Minimized };
+        if (!show)
+        {
+            if (compactPlayback is { IsVisible: true })
+                compactPlayback.Hide();
+            return;
+        }
+        if (compactPlayback is null)
+        {
+            compactPlayback = new CompactPlaybackWindow(this);
+            compactPlayback.Closed += (_, _) => compactPlayback = null;
+        }
+        if (!compactPlayback.IsVisible)
+            compactPlayback.Show();
     }
 
     private void FloatControls_Click(object sender, RoutedEventArgs e)
@@ -627,12 +652,13 @@ public partial class MainWindow : Window
         fullscreenWindow.ContentRendered += (_, _) => UpdateFullscreenCoverage();
         fullscreenWindow.LocationChanged += (_, _) => UpdateFullscreenCoverage();
         fullscreenWindow.SizeChanged += (_, _) => UpdateFullscreenCoverage();
-        fullscreenWindow.StateChanged += (_, _) => UpdateFullscreenCoverage();
-        fullscreenWindow.IsVisibleChanged += (_, _) => UpdateFullscreenCoverage();
+        fullscreenWindow.StateChanged += (_, _) => { UpdateFullscreenCoverage(); UpdateCompactPlayback(); };
+        fullscreenWindow.IsVisibleChanged += (_, _) => { UpdateFullscreenCoverage(); UpdateCompactPlayback(); };
         fullscreenWindow.Closed += (_, _) =>
         {
             fullscreenWindow = null;
             UpdateFullscreenCoverage();
+            UpdateCompactPlayback();
         };
         fullscreenWindow.Show();
         Editor.StartPlayback();
@@ -1435,6 +1461,8 @@ public partial class MainWindow : Window
     private void ToggleOriginal_Click(object sender, RoutedEventArgs e) => Editor.ToggleOriginal();
     private void Editor_TimelineChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.IsVideo))
+            UpdateCompactPlayback();
         if (e.PropertyName is nameof(EditorViewModel.Comparison) or nameof(EditorViewModel.RotationDegrees))
             UpdateSplitSlider();
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.IsPickingNeutral))

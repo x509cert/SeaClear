@@ -59,6 +59,7 @@ public partial class LlmConnectionWindow : Window
         ExportDefaultOptions.Configure(settings.Export.Format, settings.Export.Resolution, fade: settings.Export.Fade);
         DefaultQueueYouTubeChoice.IsChecked = settings.Export.QueueForYouTube;
         DefaultUnitsChoice.SelectedIndex = settings.General.UseFeet ? 0 : 1;
+        VideoEncoderChoice.SelectedIndex = settings.General.UseHardwareEncoding ? 0 : 1;
         WarnOnUnsavedEditsChoice.IsChecked = settings.General.WarnOnUnsavedEdits;
         AutoBlurScanChoice.IsChecked = settings.General.ScanBlurryPhotos;
         DefaultBlurSensitivity.Value = settings.General.BlurSensitivity;
@@ -232,7 +233,8 @@ public partial class LlmConnectionWindow : Window
         try
         {
             store.SaveGeneral(new(DefaultUnitsChoice.SelectedIndex == 0,
-                AutoBlurScanChoice.IsChecked == true, DefaultBlurSensitivity.Value, WarnOnUnsavedEditsChoice.IsChecked == true),
+                AutoBlurScanChoice.IsChecked == true, DefaultBlurSensitivity.Value, WarnOnUnsavedEditsChoice.IsChecked == true,
+                UseHardwareEncoding: VideoEncoderChoice.SelectedIndex == 0),
                 new(ShowKeyframeOptionsChoice.IsChecked == true));
             GeneralSettingsStatus.Foreground = Brushes.Turquoise;
             GeneralSettingsStatus.Text = "Saved general preferences.";

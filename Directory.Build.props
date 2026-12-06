@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <SeaClearVersion>01.0000.0084</SeaClearVersion>
+    <SeaClearVersion>01.0000.0086</SeaClearVersion>
     <Version>$(SeaClearVersion)</Version>
     <InformationalVersion>$(SeaClearVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

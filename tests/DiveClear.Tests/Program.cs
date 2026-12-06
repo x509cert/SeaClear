@@ -3554,11 +3554,13 @@ internal static partial class Program
                 window.UpdateLayout();
                 var timeline = (Slider)window.FindName("VideoTimeline");
                 var toggle = TransportButton("VideoPlaybackToggle");
+                var playIcon = ((System.Windows.Shapes.Path)toggle.Content).Data;
                 void CheckToggle(string label)
                 {
                     Check(System.Windows.Automation.AutomationProperties.GetName(toggle) == label
-                        && FindVisuals<TextBlock>(toggle).Single().Text == label,
-                        "The playback toggle's visible and accessible labels disagree with playback.");
+                        && !FindVisuals<TextBlock>(toggle).Any()
+                        && ReferenceEquals(((System.Windows.Shapes.Path)toggle.Content).Data, playIcon) == (label == "Play"),
+                        "The icon-only playback toggle did not update its symbol and accessible name together.");
                 }
                 CheckToggle("Play");
                 Check(timeline.ActualHeight >= 32, "The timeline's click target was not enlarged.");

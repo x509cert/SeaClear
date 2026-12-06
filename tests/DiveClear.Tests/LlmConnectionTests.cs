@@ -813,14 +813,17 @@ internal static partial class Program
                     && dialog.SaveGeneralSettingsButton.IsDefault && !dialog.SaveButton.IsDefault,
                     "Keyframe options were not off by default on General.");
                 var before = store.Load();
+                Check(dialog.VideoEncoderChoice.SelectedIndex == 0 && window.Editor.UseHardwareEncoding, "Hardware encoding should be the default.");
+                dialog.VideoEncoderChoice.SelectedIndex = 1;
                 dialog.ShowKeyframeOptionsChoice.IsChecked = true;
                 dialog.DefaultUnitsChoice.SelectedIndex = 1;
-                Check(!window.Editor.ShowKeyframeOptions && store.Load() == before,
+                Check(window.Editor.UseHardwareEncoding && !window.Editor.ShowKeyframeOptions && store.Load() == before,
                     "Unsaved General edits changed the editor or stored preferences.");
                 dialog.SaveGeneralSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(window.Editor.ShowKeyframeOptions && window.Editor.UnitIndex == 1
-                    && store.Load() == (before with { General = before.General with { UseFeet = false }, Advanced = new(true) }),
-                    "General did not apply and save both choices together.");
+                    && !window.Editor.UseHardwareEncoding && window.Editor.UseDirectXExport
+                    && store.Load() == (before with { General = before.General with { UseFeet = false, UseHardwareEncoding = false }, Advanced = new(true) }),
+                    "General did not apply and save the preferences independently of DirectX color correction.");
                 dialog.LlmTab.IsSelected = true;
                 dialog.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 dialog.ExportTab.IsSelected = true;
@@ -833,33 +836,39 @@ internal static partial class Program
                 var reopened = new LlmConnectionWindow(new LlmConnectionStore(path), new LlmConnectionService());
                 try
                 {
-                    Check(reopened.ShowKeyframeOptionsChoice.IsChecked == true,
-                        "Reopening Configure did not retain keyframe visibility.");
+                    Check(reopened.ShowKeyframeOptionsChoice.IsChecked == true && reopened.VideoEncoderChoice.SelectedIndex == 1,
+                        "Reopening Configure did not retain keyframe visibility and software encoding.");
                     reopened.ShowKeyframeOptionsChoice.IsChecked = false;
+                    reopened.VideoEncoderChoice.SelectedIndex = 0;
                 }
                 finally { reopened.Close(); }
                 Check(store.Load().Advanced.ShowKeyframeOptions, "Closing Configure saved an unchecked option without consent.");
                 var restarted = new MainWindow { ConnectionStore = new LlmConnectionStore(path) };
                 try
                 {
-                    Check(restarted.Editor.ShowKeyframeOptions, "The saved keyframe preference was not applied to a new editor.");
+                    Check(restarted.Editor.ShowKeyframeOptions && !restarted.Editor.UseHardwareEncoding,
+                        "The new editor did not use the saved keyframe and encoder preferences.");
                 }
                 finally { restarted.Close(); }
 
                 ((Button)window.FindName("LlmConnectionButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 dialog = window.ConnectionWindow!;
                 dialog.GeneralTab.IsSelected = true;
+                dialog.VideoEncoderChoice.SelectedIndex = 0;
                 dialog.ShowKeyframeOptionsChoice.IsChecked = false;
                 dialog.SaveGeneralSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(!window.Editor.ShowKeyframeOptions && !store.Load().Advanced.ShowKeyframeOptions,
-                    "Disabling keyframe options did not apply and persist.");
+                Check(!window.Editor.ShowKeyframeOptions && !store.Load().Advanced.ShowKeyframeOptions
+                    && window.Editor.UseHardwareEncoding && store.Load().General.UseHardwareEncoding,
+                    "Restoring hardware encoding and disabling keyframe options did not apply and persist.");
             }
             finally { window.Close(); }
             var legacy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
             legacy.Remove("Advanced");
+            legacy["General"]!.AsObject().Remove("UseHardwareEncoding");
             File.WriteAllText(path, legacy.ToJsonString());
-            Check(!new LlmConnectionStore(path).Load().Advanced.ShowKeyframeOptions,
-                "A config saved before Advanced existed did not default keyframe options to off.");
+            var olderSettings = new LlmConnectionStore(path).Load();
+            Check(!olderSettings.Advanced.ShowKeyframeOptions && olderSettings.General.UseHardwareEncoding,
+                "An older config did not default to hidden keyframe options and hardware encoding.");
         });
 
         await TestAsync("Configure sits outside AI, works without media, and reuses its tabbed dialog", async () =>

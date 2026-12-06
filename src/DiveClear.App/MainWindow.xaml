@@ -299,6 +299,7 @@
             <Grid Margin="24,20,24,18">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" MinHeight="42"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
@@ -465,7 +466,8 @@
                         </Grid>
                     </Border>
                 </Grid>
-                <Border x:Name="PreviewSurface" Grid.Row="1" Background="#091219" BorderBrush="#243641"
+                <Border x:Name="PlaybackBarSlot" Grid.Row="1" Margin="0,0,0,4" Visibility="Collapsed" IsHitTestVisible="False"/>
+                <Border x:Name="PreviewSurface" Grid.Row="2" Background="#091219" BorderBrush="#243641"
                         BorderThickness="1" CornerRadius="10" ClipToBounds="True" Focusable="True"
                         PreviewMouseLeftButtonDown="Preview_PreviewMouseLeftButtonDown"
                         MouseLeftButtonDown="Preview_MouseLeftButtonDown" MouseMove="Preview_MouseMove"
@@ -758,7 +760,7 @@
                         </Border>
                     </Grid>
                 </Border>
-                <Border x:Name="ControlsHost" Grid.Row="2">
+                <Border x:Name="ControlsHost" Grid.Row="3">
                     <Grid x:Name="ControlsPanel">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -1035,7 +1037,7 @@
                         </StackPanel>
                     </Grid>
                 </Border>
-                <Button x:Name="HiddenControlsCancelExport" Grid.Row="2" Content="Cancel export" Click="CancelExport_Click"
+                <Button x:Name="HiddenControlsCancelExport" Grid.Row="3" Content="Cancel export" Click="CancelExport_Click"
                         HorizontalAlignment="Center" Margin="0,6,0,0" Padding="12,6">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
