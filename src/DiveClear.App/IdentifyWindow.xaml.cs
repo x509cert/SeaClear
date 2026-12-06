@@ -59,9 +59,8 @@ public partial class IdentifyWindow : Window
         LoadConnection(resetChoice: true);
         SetCopyEnabled(false);
         LocationText.Text = LastLocation;
-        LocationText.SelectAll();
         if (IsLoaded)
-            LocationText.Focus();
+            FocusLocation();
         else
             Loaded += FocusLocation;
     }
@@ -69,7 +68,37 @@ public partial class IdentifyWindow : Window
     private void FocusLocation(object? sender, RoutedEventArgs e)
     {
         Loaded -= FocusLocation;
+        FocusLocation();
+    }
+
+    private void FocusLocation()
+    {
         LocationText.Focus();
+        (LocationText.Template.FindName("PART_EditableTextBox", LocationText) as TextBox)?.SelectAll();
+    }
+
+    private void AddLocation_Click(object sender, RoutedEventArgs e) => ChangeLocation(add: true);
+    private void DeleteLocation_Click(object sender, RoutedEventArgs e) => ChangeLocation(add: false);
+
+    private void ChangeLocation(bool add)
+    {
+        if (identifying is not null)
+            return;
+        string location = LocationText.Text.Trim();
+        try
+        {
+            LocationText.ItemsSource = store.ChangeMarineLifeLocation(location, add);
+            LocationText.SelectedItem = add ? location : null;
+            LocationText.Text = add ? location : "";
+            if (!add && string.Equals(LastLocation, location, StringComparison.OrdinalIgnoreCase))
+                LastLocation = "";
+            SetStatus(add ? $"Saved location: {location}." : $"Removed saved location: {location}.");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
+            or CryptographicException or FormatException or ArgumentException)
+        {
+            SetStatus(ex is ArgumentException ? ex.Message : "Could not update saved locations. Check access to the SeaClear config file.");
+        }
     }
 
     private void LoadConnection(bool resetChoice)
@@ -81,6 +110,8 @@ public partial class IdentifyWindow : Window
         try
         {
             var saved = store.Load();
+            if (resetChoice)
+                LocationText.ItemsSource = saved.MarineLifeLocations;
             if (saved.ConfiguredProviders().Contains(saved.SelectedProvider))
                 connection = saved;
         }
@@ -232,7 +263,7 @@ public partial class IdentifyWindow : Window
 
     private void SetRequestPending(bool pending)
     {
-        LocationText.IsEnabled = BuildButton.IsEnabled = !pending;
+        LocationControls.IsEnabled = BuildButton.IsEnabled = !pending;
         UseLlmChoice.IsEnabled = !pending && connection is not null;
         ClipboardChoice.IsEnabled = !pending;
         CancelRequestButton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
@@ -370,7 +401,7 @@ public partial class IdentifyWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        if (e.Key == Key.Escape && !LocationText.IsDropDownOpen)
         {
             Close();
             e.Handled = true;

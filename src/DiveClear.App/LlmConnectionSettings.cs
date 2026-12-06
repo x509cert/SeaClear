@@ -132,6 +132,7 @@ internal sealed record LlmConnectionSettings
     public ExportDefaultSettings Export { get; init; } = new();
     public GeneralSettings General { get; init; } = new();
     public AdvancedSettings Advanced { get; init; } = new();
+    public string[] MarineLifeLocations { get; init; } = [];
 
     internal LlmConnectionProfile Profile(LlmProvider provider) => provider switch
     {
@@ -186,7 +187,8 @@ internal sealed class LlmConnectionStore(string? path = null)
         string DefaultDescription = "", string DefaultTags = "", string AccountEmail = "");
     private sealed record StoredSettings(string SelectedProvider, StoredProfile OpenAI, StoredProfile Claude,
         StoredProfile? XAI = null, StoredProfile? Gemini = null, StoredYouTube? YouTube = null,
-        ExportDefaultSettings? Export = null, GeneralSettings? General = null, AdvancedSettings? Advanced = null);
+        ExportDefaultSettings? Export = null, GeneralSettings? General = null, AdvancedSettings? Advanced = null,
+        string[]? MarineLifeLocations = null);
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -245,7 +247,11 @@ internal sealed class LlmConnectionStore(string? path = null)
             YouTube = ReadYouTube(stored.YouTube),
             Export = export,
             General = general,
-            Advanced = stored.Advanced ?? new()
+            Advanced = stored.Advanced ?? new(),
+            MarineLifeLocations = stored.MarineLifeLocations is { Length: > 0 } locations
+                ? locations.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray()
+                : []
         };
     }
 
@@ -271,7 +277,7 @@ internal sealed class LlmConnectionStore(string? path = null)
             yt.DefaultTags.Trim(),
             yt.AccountEmail.Trim());
         var stored = new StoredSettings(settings.SelectedProvider.ToString(), Write(settings.OpenAI), Write(settings.Claude),
-            Write(settings.XAI), Write(settings.Gemini), storedYouTube, settings.Export, settings.General, settings.Advanced);
+            Write(settings.XAI), Write(settings.Gemini), storedYouTube, settings.Export, settings.General, settings.Advanced, settings.MarineLifeLocations);
         string directory = Path.GetDirectoryName(Path.GetFullPath(FilePath))!;
         Directory.CreateDirectory(directory);
         string temporary = Path.Combine(directory, $"config-{Guid.NewGuid():N}.tmp");
@@ -305,6 +311,20 @@ internal sealed class LlmConnectionStore(string? path = null)
     {
         general.Validate();
         Save(Load() with { General = general, Advanced = keyframeOptions });
+    }
+
+    internal string[] ChangeMarineLifeLocation(string location, bool add)
+    {
+        location = location.Trim();
+        if (location.Length == 0)
+            throw new ArgumentException(add ? "Type a location to add." : "Select a saved location to delete.");
+        var latest = Load();
+        var locations = new SortedSet<string>(latest.MarineLifeLocations, StringComparer.OrdinalIgnoreCase);
+        if (!(add ? locations.Add(location) : locations.Remove(location)))
+            throw new ArgumentException(add ? "This location is already saved." : "Select a saved location to delete.");
+        string[] updated = [.. locations];
+        Save(latest with { MarineLifeLocations = updated });
+        return updated;
     }
 
     internal void RemoveCredentials(LlmProvider provider)

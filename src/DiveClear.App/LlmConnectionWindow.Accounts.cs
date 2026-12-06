@@ -90,34 +90,6 @@ public partial class LlmConnectionWindow
         ConnectionStatus.Text = "Sign-in canceled.";
     }
 
-    private async void ModelChoices_Opened(object sender, EventArgs e)
-    {
-        if (provider != LlmProvider.OpenAI || settings.OpenAI.Account?.ChatGptId is not { } id
-            || chatModels.ContainsKey(id) || catalogRequest is not null)
-            return;
-        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        catalogRequest = cancel;
-        try
-        {
-            var models = await service.ChatGpt.ModelsAsync(id, cancel.Token);
-            if (cancel.IsCancellationRequested || models.Length == 0) return;
-            chatModels[id] = models;
-            if (provider == LlmProvider.OpenAI && settings.OpenAI.Account?.ChatGptId == id)
-            {
-                string current = ModelText.Text;
-                ModelText.ItemsSource = models;
-                ModelText.SelectedValue = current;
-                ModelText.Text = current;
-            }
-        }
-        catch (Exception ex) when (IsAccountError(ex) || ex is OperationCanceledException)
-        {
-            if (IsVisible && provider == LlmProvider.OpenAI && settings.OpenAI.Account?.ChatGptId == id)
-                ConnectionStatus.Text = "Could not refresh ChatGPT models. The saved model is unchanged.";
-        }
-        finally { catalogRequest = null; }
-    }
-
     private async void Disconnect_Click(object sender, RoutedEventArgs e)
     {
         ProviderAuthTask = ChangeAccountAsync(disconnect: true);
@@ -137,6 +109,7 @@ public partial class LlmConnectionWindow
             return;
         var previous = ProviderAuthTask;
         CancelBrowserSignIn();
+        catalogRequest?.Cancel();
         ProviderAuthTask = RemoveCredentialsAsync(selected, previous);
         await ProviderAuthTask;
     }
@@ -155,7 +128,6 @@ public partial class LlmConnectionWindow
             settings = settings.WithProfile(selected, ReadProfile().WithoutCredentials());
             if (selected == LlmProvider.OpenAI)
             {
-                catalogRequest?.Cancel();
                 chatModels.Clear();
                 ChatAccountChoice.ItemsSource = null;
             }
@@ -253,6 +225,8 @@ public partial class LlmConnectionWindow
                 if (models.Length == 0)
                     throw new InvalidDataException("This ChatGPT account has no models available to SeaClear.");
                 chatModels[chat.Id] = models;
+                try { modelCatalog.Write(provider, draft with { Account = new(ChatGptId: chat.Id) }, models); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Still use the live list for this session. */ }
                 if (!models.Any(m => m.Key == draft.Model))
                     draft = draft with { Model = models[0].Key };
                 account = new(ChatGptId: chat.Id);

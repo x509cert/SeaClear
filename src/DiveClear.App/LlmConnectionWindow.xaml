@@ -75,6 +75,13 @@
                                  IsSynchronizedWithCurrentItem="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch"
                                  AutomationProperties.Name="AI providers" AutomationProperties.AutomationId="LlmProvider">
+                            <ListBox.Template>
+                                <ControlTemplate TargetType="ListBox">
+                                    <ScrollViewer Focusable="False" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                                        <ItemsPresenter/>
+                                    </ScrollViewer>
+                                </ControlTemplate>
+                            </ListBox.Template>
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
                                     <Setter Property="Foreground" Value="#E8F0F4"/>
@@ -90,7 +97,7 @@
                                     </Setter>
                                     <Style.Triggers>
                                         <Trigger Property="IsEnabled" Value="False">
-                                            <Setter Property="Opacity" Value="0.5"/>
+                                            <Setter Property="Foreground" Value="Silver"/>
                                         </Trigger>
                                         <Trigger Property="IsSelected" Value="True">
                                             <Setter Property="Background" Value="#305657"/>
@@ -157,7 +164,7 @@
                                               IsEditable="True" IsTextSearchEnabled="True" TextSearch.TextPath="Key" SelectedValuePath="Key"
                                               DropDownOpened="ModelChoices_Opened"
                                               TextBoxBase.TextChanged="ProfileEdited"
-                                              ToolTip="Choose a suggested model or type a model ID. Availability and image support depend on the model and your API account."
+                                              ToolTip="Choose an available model or type a model ID. Refresh the saved list in General > Update Models. Not all listed models support images."
                                               AutomationProperties.Name="LLM model" AutomationProperties.AutomationId="LlmModel">
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate>
@@ -327,6 +334,11 @@
                         <TextBlock Text="General preferences" FontSize="18" FontWeight="SemiBold"/>
                         <TextBlock TextWrapping="Wrap" Foreground="#B8CAD5" Margin="0,6,0,16"
                                    Text="Saved preferences apply now and when SeaClear starts. Corrections, rotation, and trim points remain specific to each photo or video."/>
+                        <Button x:Name="UpdateModelsButton" Content="Update Models" Click="UpdateModels_Click" HorizontalAlignment="Left"
+                                AutomationProperties.AutomationId="UpdateModels"/>
+                        <TextBlock x:Name="ModelCatalogStatus" TextWrapping="Wrap" Foreground="#B8CAD5" Margin="0,5,0,16"
+                                   AutomationProperties.LiveSetting="Polite"
+                                   Text="Refresh the model lists used by AI Provider and AI photo balance. Lists are cached on this PC. No photos or prompts are sent."/>
                         <Label Content="Distance _units" Target="{Binding ElementName=DefaultUnitsChoice}" Margin="0,0,0,6"/>
                         <ComboBox x:Name="DefaultUnitsChoice" Width="180" HorizontalAlignment="Left"
                                   AutomationProperties.Name="Default distance units" AutomationProperties.AutomationId="DefaultDistanceUnits">

@@ -9,7 +9,7 @@ using System.Windows.Media.Imaging;
 
 namespace DiveClear.App;
 
-internal sealed class LlmConnectionService(HttpClient? client = null, string? authDirectory = null, Action<Uri>? launchBrowser = null,
+internal sealed partial class LlmConnectionService(HttpClient? client = null, string? authDirectory = null, Action<Uri>? launchBrowser = null,
     Func<string, string, string, CancellationToken, Task<string>>? runClaude = null,
     Func<string, CancellationToken, Task<string>>? prepareClaude = null)
 {
@@ -44,6 +44,16 @@ internal sealed class LlmConnectionService(HttpClient? client = null, string? au
         BrowserAuthorization.ConnectGeminiAsync(file, http, launchBrowser ?? LaunchBrowser, token);
     internal Task<string> ClaudeAuthAsync(string executable, string action, CancellationToken token) =>
         (runClaude ?? ClaudeConsoleSignIn.RunAsync)(executable, authDirectory ?? DefaultAuthDirectory, action, token);
+
+    private async Task<string> RequestKeyAsync(LlmProvider provider, LlmConnectionProfile profile, CancellationToken token) =>
+        profile.Account switch
+        {
+            null => profile.AccessKey.Trim(),
+            _ when provider == LlmProvider.OpenAI => await ChatGpt.GetAccessTokenAsync(profile.Account.ChatGptId!, token),
+            _ when provider == LlmProvider.Claude => await ClaudeAuthAsync(profile.Account.ClaudeCli!, "token", token),
+            _ when provider == LlmProvider.Gemini => await BrowserAuthorization.RefreshGeminiAsync(profile.Account.Gemini!, http, token),
+            _ => throw new ArgumentException("This provider does not support browser sign-in.")
+        };
 
     internal async Task<string> ConnectClaudeAsync(CancellationToken token)
     {
@@ -111,14 +121,7 @@ internal sealed class LlmConnectionService(HttpClient? client = null, string? au
         string key;
         try
         {
-            key = profile.Account switch
-            {
-                null => profile.AccessKey.Trim(),
-                _ when provider == LlmProvider.OpenAI => await ChatGpt.GetAccessTokenAsync(profile.Account.ChatGptId!, limit.Token),
-                _ when provider == LlmProvider.Claude => await ClaudeAuthAsync(profile.Account.ClaudeCli!, "token", limit.Token),
-                _ when provider == LlmProvider.Gemini => await BrowserAuthorization.RefreshGeminiAsync(profile.Account.Gemini!, http, limit.Token),
-                _ => throw new ArgumentException("This provider does not support browser sign-in.")
-            };
+            key = await RequestKeyAsync(provider, profile, limit.Token);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {

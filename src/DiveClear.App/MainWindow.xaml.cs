@@ -134,7 +134,6 @@ public partial class MainWindow : Window
         Deactivated += (_, _) =>
         {
             HidePhotoHover();
-            EndOriginalHold();
             Editor.EndEdit();
         };
         LocationChanged += (_, _) => UpdateFullscreenCoverage();
@@ -472,9 +471,8 @@ public partial class MainWindow : Window
     private void Header_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         bool compact = HeaderGrid.ActualWidth < 1200;
-        Grid.SetRow(LlmPromptButton, compact ? 1 : 0);
-        Grid.SetColumn(LlmPromptButton, compact ? 0 : 1);
-        LlmPromptButton.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(4, 0, 0, 0);
+        RestoreActions.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
+        AiPhotoButton.Margin = compact ? new Thickness(0, 2, 0, 0) : new Thickness(4, 0, 0, 0);
         BrandText.Visibility = Visibility.Visible;
         BrandText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double room = HeaderGrid.ActualWidth - HeaderActions.ActualWidth - 52 - 16;
@@ -1280,6 +1278,21 @@ public partial class MainWindow : Window
 
     private void Identify_Click(object sender, RoutedEventArgs e) => ShowIdentify();
 
+    private void AiPhoto_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Editor.CanRebalancePhoto)
+            return;
+        try
+        {
+            new AiPhotoWindow(Editor, ConnectionStore, IdentificationService) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException
+            or FormatException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
+        {
+            Editor.ReportStatus($"Could not open AI photo balance: {ex.Message}");
+        }
+    }
+
     internal void ShowIdentify()
     {
         if (isClosing || Editor.CaptureIdentifyStill() is not { } still)
@@ -1836,7 +1849,6 @@ public partial class MainWindow : Window
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (VideoTimeline.ContextMenu.IsOpen || PreviewViewPicker.IsDropDownOpen || CancelEditorTool(e)
-            || e.Key == Key.Space && HoldOriginalButton.IsKeyboardFocusWithin
             || Keyboard.Modifiers == ModifierKeys.None && WorkingFolderLink.IsKeyboardFocused && e.Key is Key.Enter or Key.Space)
             return;
         if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)

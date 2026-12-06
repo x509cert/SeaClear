@@ -120,6 +120,11 @@ internal static partial class Program
                     await RunStarredTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--ai-photo-only"))
+                {
+                    await RunAiPhotoTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--identify-only"))
                 {
                     await RunIdentifyTests();
@@ -282,6 +287,7 @@ internal static partial class Program
                 await RunReviewTests();
                 await RunWorkflowSpeedTests();
                 await RunStarredTests();
+                await RunAiPhotoTests();
                 await RunIdentifyTests();
                 await RunLlmConnectionTests();
                 await RunYouTubeTests();

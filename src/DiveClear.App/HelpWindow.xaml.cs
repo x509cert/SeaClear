@@ -24,7 +24,7 @@ public partial class HelpWindow : Window
             new(1, "Check the automatic correction",
                 "Each item opens with Auto RGB already applied: SeaClear measures the red, green, and blue channels and balances them. Often that is all a shot needs.",
                 [
-                    "Use the View picker to choose Original, Edited, Side by side, or Split slider. Hold the eye button to see the original. Release it to return to your view. F12 opens fullscreen.",
+                    "Use the View picker to choose Original, Edited, Side by side, or Split slider. F12 opens fullscreen.",
                     "Channel controls comes first and opens expanded by default, with Pick neutral, Auto RGB, and the RGB gains. Quick adjustments has Exposure, Warmth, Tint, Saturation, Contrast, and Haze. Underwater recovery holds the dive-aware tools. Collapse scopes or use Panels to make more room; section choices are remembered.",
                     "Undo edit (Ctrl+Z) reverses one edit, including a complete slider drag; Redo (Ctrl+Y) reapplies it. Restore starting correction returns to the opening correction without changing rotation or trims. Reset all edits asks before clearing everything.",
                     "The restoration outlook estimates how much color a shot can get back before you spend time on it.",
@@ -74,7 +74,7 @@ public partial class HelpWindow : Window
                 "Press S to star a keeper as you go. Later, View Starred gathers every starred photo and video from the folder and its subfolders in one window.",
                 [
                     "Activity lists every file saved, moved, or recycled this session, with a thumbnail.",
-                    "The AI box groups Identify Marine Life and Restoration Advice. Configure sits outside the AI box, with AI Provider, YouTube, Export, and General tabs. General includes the optional manual keyframe controls. Both AI request dialogs let you use the default LLM saved in Configure or choose Copy/paste details instead. Neither action applies correction settings automatically.",
+                    "The AI box contains Identify Marine Life. Its Restore section groups Restoration Advice and AI photo balance. Identify Marine Life and Restoration Advice can use the configured LLM or copy a prompt to the clipboard. AI photo balance compares a generated photo with the original and current edit. None changes your editing settings.",
                 ],
                 Load("05-starred", "Step 5", 292, StepSize,
                     "The View Starred window showing several starred photos and videos.")),

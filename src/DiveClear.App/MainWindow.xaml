@@ -198,24 +198,26 @@
                     <Border x:Name="AiGroup" Style="{StaticResource HeaderGroup}" AutomationProperties.AutomationId="AiGroup">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="AI" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
-                                <Button x:Name="IdentifyButton" Content="Identify Marine Life" Click="Identify_Click"
-                                        Padding="6,5" FontSize="11" IsEnabled="{Binding CanIdentify}"
-                                        ToolTip="Identify marine life and its position in this photo or video still using your configured LLM, or build a prompt to copy (Ctrl+Shift+I)"
-                                        AutomationProperties.Name="Identify Marine Life" AutomationProperties.AutomationId="Identify"/>
-                                <Button x:Name="LlmPromptButton" Grid.Column="1" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
-                                        IsEnabled="{Binding CanToggleLlmPrompt}" Padding="6,5" FontSize="11" Margin="4,0,0,0"
-                                        ToolTip="Build a restoration prompt for AI: the selected original photo or video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
-                                        AutomationProperties.Name="Restoration Advice" AutomationProperties.AutomationId="LlmPrompt"/>
-                            </Grid>
+                            <Button x:Name="IdentifyButton" Content="Identify Marine Life" Click="Identify_Click"
+                                    Padding="6,5" FontSize="11" VerticalAlignment="Center" IsEnabled="{Binding CanIdentify}"
+                                    ToolTip="Identify marine life and its position in this photo or video still using your configured LLM, or build a prompt to copy (Ctrl+Shift+I)"
+                                    AutomationProperties.Name="Identify Marine Life" AutomationProperties.AutomationId="Identify"/>
+                            <Border x:Name="RestoreGroup" BorderThickness="1,0,0,0" BorderBrush="#344A57" Margin="6,0,0,0" Padding="6,0,0,0"
+                                    AutomationProperties.Name="Restore">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Restore" Style="{StaticResource HeaderGroupLabel}"/>
+                                    <StackPanel x:Name="RestoreActions" Orientation="Horizontal">
+                                        <Button x:Name="LlmPromptButton" Content="{Binding LlmPromptLabel}" Click="LlmPrompt_Click"
+                                                IsEnabled="{Binding CanToggleLlmPrompt}" Padding="6,4" FontSize="11"
+                                                ToolTip="Build a restoration prompt for AI: the selected original photo or video frame, its RGB parade, channel statistics, and what SeaClear can adjust (Ctrl+Shift+L). Esc cancels."
+                                                AutomationProperties.Name="Restoration Advice" AutomationProperties.AutomationId="LlmPrompt"/>
+                                        <Button x:Name="AiPhotoButton" Content="AI photo balance" Click="AiPhoto_Click" Margin="4,0,0,0"
+                                                Padding="6,4" FontSize="11" IsEnabled="{Binding CanRebalancePhoto}"
+                                                ToolTip="Compare an AI color balance with the original photo and your edits. Nothing is sent until you choose Send."
+                                                AutomationProperties.AutomationId="AiPhotoBalance"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
                     <Button x:Name="OpenFolderButton" Content="Open folder" Click="OpenFolder_Click" IsEnabled="{Binding CanOpen}" Padding="10,10" Margin="0,0,6,0"
@@ -325,15 +327,6 @@
                                 <ComboBoxItem x:Name="SplitSliderViewItem" Content="Split slider"/>
                                 <ComboBoxItem x:Name="EditedViewItem" Content="Edited"/>
                             </ComboBox>
-                            <Button x:Name="HoldOriginalButton" Style="{StaticResource PreviewToolButton}"
-                                    PreviewMouseLeftButtonDown="HoldOriginal_Down" PreviewMouseLeftButtonUp="HoldOriginal_Up"
-                                    LostMouseCapture="HoldOriginal_LostCapture" PreviewKeyDown="HoldOriginal_KeyDown" PreviewKeyUp="HoldOriginal_KeyUp"
-                                    LostKeyboardFocus="HoldOriginal_LostFocus" AutomationProperties.Name="Hold to see original"
-                                    ToolTip="Hold to see the original. Release to return to your view. You can also focus this button and hold Space."
-                                    AutomationProperties.AutomationId="HoldOriginal">
-                                <Path Stroke="#E8F0F4" StrokeThickness="1.6" StrokeLineJoin="Round"
-                                      Data="M 1,8 Q 10,-5 19,8 Q 10,21 1,8 Z M 13,8 A 3,3 0 1 1 7,8 A 3,3 0 1 1 13,8"/>
-                            </Button>
                         </StackPanel>
                         <Button x:Name="StarButton" Click="Star_Click" Style="{StaticResource PreviewToolButton}" IsEnabled="{Binding CanStar}"
                                 ToolTip="{Binding StarToolTip}" AutomationProperties.Name="Star"

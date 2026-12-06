@@ -105,11 +105,10 @@ internal static partial class Program
                 var aiGroup = (Border)window.FindName("AiGroup");
                 Check(identifyButton.IsDescendantOf(aiGroup) && identifyButton.IsEnabled
                     && Equals(identifyButton.Content, "Identify Marine Life"), "Identify Marine Life was not an enabled AI button.");
-                Check(FindVisuals<Button>(aiGroup).Select(button => button.Content)
-                    .SequenceEqual(new object[] { "Identify Marine Life", "Restoration Advice" })
-                    && !FindVisuals<Button>((Border)window.FindName("FilesGroup")).Contains(identifyButton)
-                    && !FindVisuals<Button>((Border)window.FindName("AdjustmentsGroup")).Contains((Button)window.FindName("LlmPromptButton")),
-                    "The AI group did not contain exactly the two requested actions, or their old locations were retained.");
+                Check(window.RestoreGroup.IsDescendantOf(aiGroup) && !identifyButton.IsDescendantOf(window.RestoreGroup)
+                    && FindVisuals<Button>(window.RestoreGroup).SequenceEqual([window.LlmPromptButton, window.AiPhotoButton])
+                    && !window.AiPhotoButton.IsDescendantOf(window.AutoRgbTools),
+                    "The AI header did not group the restoration tools separately from identification.");
 
                 identifyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var identify = window.IdentifyWindow ?? throw new InvalidOperationException("Identify did not open: " + editor.Status);
@@ -117,7 +116,19 @@ internal static partial class Program
                     && identify.StillDescription.Text.Contains("Taken: 2024-05-02 10:15:00", StringComparison.Ordinal)
                     && !identify.CopyAllButton.IsEnabled && copies.Count == 0 && identify.StillPreview.Source is not null,
                     "The Identify window did not show the still before building: " + identify.StillDescription.Text);
-                identify.LocationText.Text = "Red Sea, Egypt";
+                identify.UpdateLayout();
+                Check(identify.LocationText.IsEditable && identify.LocationText.ActualWidth > 0
+                    && Math.Abs(3 * identify.LocationText.ActualWidth - identify.LocationControls.ActualWidth) <= 3,
+                    "The location picker was not editable or did not occupy one third of the old field.");
+                identify.LocationText.Text = "  Red Sea, Egypt  ";
+                identify.AddLocationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                identify.LocationText.Text = "Palau";
+                identify.AddLocationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                identify.LocationText.Text = "palau";
+                identify.AddLocationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(identify.LocationText.Items.Cast<string>().SequenceEqual(["Palau", "Red Sea, Egypt"])
+                    && copies.Count == 0, "Saving a site built a prompt or failed to trim and deduplicate the list.");
+                identify.LocationText.SelectedItem = "Red Sea, Egypt";
                 identify.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(copies.Count == 1 && ((string)copies[0].GetData(DataFormats.UnicodeText)).Contains("- Location: Red Sea, Egypt", StringComparison.Ordinal)
                     && copies[0].GetDataPresent(DataFormats.Html) && copies[0].GetDataPresent(DataFormats.Bitmap)
@@ -127,7 +138,16 @@ internal static partial class Program
                 identify.Close();
                 Check(window.IdentifyWindow is null, "The closed Identify window was still tracked.");
                 window.ShowIdentify();
-                Check(window.IdentifyWindow?.LocationText.Text == "Red Sea, Egypt", "The location was not remembered.");
+                var reopened = window.IdentifyWindow!;
+                Check(reopened.LocationText.Text == "Red Sea, Egypt"
+                    && reopened.LocationText.Items.Cast<string>().SequenceEqual(["Palau", "Red Sea, Egypt"]),
+                    "The location or the saved list was not restored.");
+                reopened.DeleteLocationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                reopened.LocationText.Text = "One-time site";
+                reopened.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(reopened.Prompt?.Location == "One-time site" && reopened.LocationText.Items.Cast<string>().SequenceEqual(["Palau"])
+                    && new LlmConnectionStore(window.ConnectionStore.FilePath).Load().MarineLifeLocations.SequenceEqual(["Palau"]),
+                    "Deleting a saved site did not persist, or building a prompt saved a one-time site.");
                 window.ShowIdentify();
                 Check(window.OwnedWindows.OfType<IdentifyWindow>().Count() == 1, "Identify opened a second window.");
                 window.IdentifyWindow!.Close();

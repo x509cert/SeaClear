@@ -17,7 +17,6 @@ public partial class MainWindow
     }
     private bool workspaceReady;
     private bool applyingWorkspace;
-    private (ComparisonMode Comparison, bool Original)? heldComparison;
     internal Func<bool>? ConfirmResetAllEdits { get; set; }
 
     private ToggleButton[] WorkspaceSections =>
@@ -72,57 +71,6 @@ public partial class MainWindow
         {
             Editor.ReportStatus("Could not save the workspace layout. Your edits are unchanged.");
         }
-    }
-
-    internal void BeginOriginalHold()
-    {
-        if (!Editor.HasImage || heldComparison is not null)
-            return;
-        heldComparison = (Editor.Comparison, Editor.ShowOriginal);
-        Editor.Comparison = ComparisonMode.Single;
-        Editor.ShowOriginal = true;
-    }
-
-    internal void EndOriginalHold()
-    {
-        if (heldComparison is not { } previous)
-            return;
-        heldComparison = null;
-        Editor.ShowOriginal = previous.Original;
-        Editor.Comparison = previous.Comparison;
-    }
-
-    private void HoldOriginal_Down(object sender, MouseButtonEventArgs e)
-    {
-        BeginOriginalHold();
-        HoldOriginalButton.Focus();
-        HoldOriginalButton.CaptureMouse();
-        e.Handled = true;
-    }
-
-    private void HoldOriginal_Up(object sender, MouseButtonEventArgs e)
-    {
-        EndOriginalHold();
-        HoldOriginalButton.ReleaseMouseCapture();
-        e.Handled = true;
-    }
-
-    private void HoldOriginal_LostCapture(object sender, MouseEventArgs e) => EndOriginalHold();
-    private void HoldOriginal_LostFocus(object sender, KeyboardFocusChangedEventArgs e) => EndOriginalHold();
-    private void HoldOriginal_KeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Space)
-            return;
-        BeginOriginalHold();
-        e.Handled = true;
-    }
-
-    private void HoldOriginal_KeyUp(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Space)
-            return;
-        EndOriginalHold();
-        e.Handled = true;
     }
 
     private static bool IsAdjustmentSlider(object source)

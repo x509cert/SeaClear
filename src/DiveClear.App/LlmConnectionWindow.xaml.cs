@@ -15,6 +15,7 @@ namespace DiveClear.App;
 public partial class LlmConnectionWindow : Window
 {
     private readonly LlmConnectionStore store;
+    private readonly ModelCatalogCache modelCatalog;
     private readonly LlmConnectionService service;
     private readonly YouTubeUploadService youtubeService;
     private YouTubeConnectionSettings youtubeSettings = new();
@@ -31,6 +32,7 @@ public partial class LlmConnectionWindow : Window
     internal LlmConnectionWindow(LlmConnectionStore store, LlmConnectionService service, YouTubeUploadService? youtubeService = null)
     {
         this.store = store;
+        modelCatalog = new(store.FilePath);
         this.service = service;
         this.youtubeService = youtubeService ?? new YouTubeUploadService();
         InitializeComponent();
@@ -85,7 +87,14 @@ public partial class LlmConnectionWindow : Window
         var profile = settings.Profile(provider);
         ProfileTitle.Text = $"{provider} connection";
         UriText.Text = profile.Uri;
-        ModelText.ItemsSource = profile.Account?.ChatGptId is { } id
+        ShowModelChoices(profile, profile.Model);
+        AccessKeyBox.Password = profile.AccessKey;
+        ShowAccount(profile);
+    }
+
+    private void ShowModelChoices(LlmConnectionProfile profile, string current)
+    {
+        ModelText.ItemsSource = modelCatalog.Read(provider, profile) ?? (profile.Account?.ChatGptId is { } id
             ? chatModels.GetValueOrDefault(id) ?? [new KeyValuePair<string, string>(profile.Model, "Saved ChatGPT model")]
             : provider switch
             {
@@ -123,11 +132,9 @@ public partial class LlmConnectionWindow : Window
                 new("gemini-3.5-flash-lite", "Ultra-low-latency, minimal-thinking image recognition")
                 ],
                 _ => throw new ArgumentOutOfRangeException(nameof(provider))
-            };
-        ModelText.SelectedValue = profile.Model;
-        ModelText.Text = profile.Model;
-        AccessKeyBox.Password = profile.AccessKey;
-        ShowAccount(profile);
+            });
+        ModelText.SelectedValue = current;
+        ModelText.Text = current;
     }
 
     private LlmConnectionProfile ReadProfile()
@@ -182,7 +189,8 @@ public partial class LlmConnectionWindow : Window
                 YouTube = latest.YouTube,
                 Export = latest.Export,
                 General = latest.General,
-                Advanced = latest.Advanced
+                Advanced = latest.Advanced,
+                MarineLifeLocations = latest.MarineLifeLocations
             };
             store.Save(saved);
             settings = saved;

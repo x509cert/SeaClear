@@ -25,6 +25,7 @@ internal static partial class Program
     {
         await RunBrowserAuthorizationTests();
         await RunChatGptSignInTests();
+        await RunModelCatalogTests();
         Test("LLM config keeps all profiles and selection, encrypts keys, and upgrades older provider configs", () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "llm config", "config.json"));
@@ -55,12 +56,18 @@ internal static partial class Program
             legacy["SelectedProvider"] = "OpenRouter";
             legacy["OpenRouter"] = new System.Text.Json.Nodes.JsonObject { ["EncryptedAccessKey"] = "ignored" };
             ((System.Text.Json.Nodes.JsonObject)legacy["General"]!).Remove("WarnOnUnsavedEdits");
+            ((System.Text.Json.Nodes.JsonObject)legacy).Remove("MarineLifeLocations");
             File.WriteAllText(store.FilePath, legacy.ToJsonString());
             var migrated = store.Load();
             Check(migrated == (settings with { SelectedProvider = LlmProvider.OpenAI }) && migrated.General.WarnOnUnsavedEdits,
                 "An obsolete default or missing exit preference discarded saved settings.");
             store.Save(migrated);
             Check(!File.ReadAllText(store.FilePath).Contains("OpenRouter"), "The retired provider was written back.");
+            store.ChangeMarineLifeLocation("Palau", add: true);
+            var withSite = store.Load();
+            Check(withSite.MarineLifeLocations.SequenceEqual(["Palau"])
+                && (withSite with { MarineLifeLocations = migrated.MarineLifeLocations }) == migrated,
+                "Saving the first dive site changed settings from the older config.");
             ((System.Text.Json.Nodes.JsonObject)legacy["OpenAI"]!).Remove("ConnectionVerified");
             ((System.Text.Json.Nodes.JsonObject)legacy["Claude"]!).Remove("ConnectionVerified");
             ((System.Text.Json.Nodes.JsonObject)legacy).Remove("XAI");

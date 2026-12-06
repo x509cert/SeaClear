@@ -39,15 +39,26 @@
                 </Grid.RowDefinitions>
                 <Label x:Name="LocationLabel" Content="_Where was this taken?" Target="{Binding ElementName=LocationText}"
                        Foreground="#E8F0F5" Padding="0" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                <TextBox x:Name="LocationText" Grid.Column="1" Padding="6,4" Background="#14212A" Foreground="#E8F0F4"
-                         BorderBrush="#3A5566" CaretBrush="#E8F0F4" VerticalContentAlignment="Center"
-                         AutomationProperties.LabeledBy="{Binding ElementName=LocationLabel}"
-                         AutomationProperties.Name="Dive location" AutomationProperties.AutomationId="IdentifyLocation"/>
+                <Grid x:Name="LocationControls" Grid.Column="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="100"/>
+                        <ColumnDefinition Width="2*"/>
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="LocationText" IsEditable="True" IsTextSearchEnabled="False"
+                              AutomationProperties.LabeledBy="{Binding ElementName=LocationLabel}"
+                              AutomationProperties.Name="Dive location" AutomationProperties.AutomationId="IdentifyLocation"/>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="AddLocationButton" Content="Add" Click="AddLocation_Click" Padding="8,4" Margin="6,0,0,0"
+                                ToolTip="Save the typed location" AutomationProperties.Name="Add dive location"/>
+                        <Button x:Name="DeleteLocationButton" Content="Delete" Click="DeleteLocation_Click" Padding="8,4" Margin="4,0,0,0"
+                                ToolTip="Remove this location from the saved list" AutomationProperties.Name="Delete saved dive location"/>
+                    </StackPanel>
+                </Grid>
                 <Button x:Name="BuildButton" Grid.Column="2" Content="Build prompt" IsDefault="True" Click="Build_Click" Margin="10,0,0,0" Padding="14,5"
                         ToolTip="Build the Marine Life prompt for this location and still (Enter)"
                         AutomationProperties.AutomationId="IdentifyBuild"/>
                 <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Foreground="#9EB2BE" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"
-                           Text="Dive site, region, or country, e.g. &quot;Blue Corner, Palau&quot; or &quot;Red Sea, Egypt&quot;. Leave blank if you'd rather not say; the location narrows the likely species a lot. SeaClear never reads GPS tags for this."/>
+                           Text="Choose a saved dive site or type a location for this request. Add saves it for future dives. Leave blank if unknown. SeaClear does not read GPS tags."/>
                 <RadioButton x:Name="UseLlmChoice" GroupName="RequestMode" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0"
                           Content="Use configured LLM (send prompt and image)" Style="{StaticResource LlmModeChoice}"
                           Checked="UseLlm_Changed" Unchecked="UseLlm_Changed"

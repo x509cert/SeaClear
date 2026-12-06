@@ -182,6 +182,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public bool CanAnalyzeClip => CanEdit && IsVideo && !IsSeeking;
     public bool IsAnalyzingClip => analysisCancellation is not null;
     public bool CanGatherLlmPrompt => CanEdit && !IsSeeking && sourcePath is not null;
+    public bool CanRebalancePhoto => CanEdit && !IsVideo && sourcePath is not null;
     public bool IsGatheringLlmPrompt => llmPromptCancellation is not null;
     /// <summary>The LLM prompt button gathers a prompt or, while one is being gathered, cancels it.</summary>
     public bool CanToggleLlmPrompt => IsGatheringLlmPrompt || CanGatherLlmPrompt;
@@ -613,10 +614,16 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
     }
 
-    public async Task OpenFolderAsync(string path, string? selectPath = null)
+    public Task OpenFolderAsync(string path, string? selectPath = null) =>
+        LoadFolderAsync(path, selectPath, openAsSaved: false);
+
+    internal Task<bool> OpenSavedPhotoAsync(string path) =>
+        LoadFolderAsync(Path.GetDirectoryName(path)!, path, openAsSaved: true);
+
+    private async Task<bool> LoadFolderAsync(string path, string? selectPath, bool openAsSaved)
     {
         if (!CanOpen || disposed)
-            return;
+            return false;
         MediaItem[] items;
         IsBusy = true;
         try
@@ -627,36 +634,52 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         catch (Exception ex) when (IsPhotoError(ex))
         {
             Status = $"Could not open folder: {ex.Message}";
-            return;
+            return false;
         }
         finally { IsBusy = false; }
         if (disposed)
-            return;
+            return false;
+        if (openAsSaved)
+        {
+            // Only replace the current review list if the exact published copy can be opened.
+            if (!items.Any(item => string.Equals(item.Path, selectPath, StringComparison.OrdinalIgnoreCase))
+                || !await LoadMediaAsync(selectPath!, openAsSaved: true))
+                return false;
+            showPhotos = true;
+            Notify(nameof(ShowPhotos));
+        }
         thumbnailCancellation?.Cancel();
+        if (!openAsSaved || !string.Equals(folderPath, path, StringComparison.OrdinalIgnoreCase))
+            folderSavedCount = folderKeptCount = folderRecycledCount = 0;
         folderPath = Path.GetFullPath(path);
         folderItems.Clear();
-        folderSavedCount = folderKeptCount = folderRecycledCount = 0;
         // Videos still exporting in the background stay out of the ribbon until they finish or fail.
         folderItems.AddRange(items.Where(item => !IsBackgroundExportPending(item.Path)));
         folderHadItems = folderItems.Count > 0;
-        RefreshMediaItems(preserveSelection: false);
+        RefreshMediaItems(preserveSelection: openAsSaved);
         if (items.Length == 0)
         {
             Status = "This folder contains no supported photos or videos.";
-            return;
+            return false;
         }
         if (MediaItems.Count == 0)
         {
             Status = "No media match the Photos / Videos filters. The current preview is unchanged.";
-            return;
+            return false;
         }
-        int selectIndex = selectPath is null ? -1 : IndexOfMedia(Path.GetFullPath(selectPath));
-        await SelectMediaAsync(Math.Max(selectIndex, 0));
+        if (openAsSaved)
+            StartPreload(selectedMediaIndex + 1);
+        else
+        {
+            int selectIndex = selectPath is null ? -1 : IndexOfMedia(Path.GetFullPath(selectPath));
+            await SelectMediaAsync(Math.Max(selectIndex, 0));
+        }
         if (!disposed)
         {
             ThumbnailsLoaded = LoadThumbnailsAsync(MediaItems.Where(item => item.Thumbnail is null).ToArray());
             FolderOpened?.Invoke(this, EventArgs.Empty);
         }
+        return !disposed && selectedMediaIndex >= 0;
     }
 
     private void UpdateMediaFilters(bool photos, bool videos)
@@ -887,7 +910,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         Notify(nameof(FolderCompleteYouTubeLabel));
     }
 
-    private async Task<bool> LoadMediaAsync(string path)
+    private async Task<bool> LoadMediaAsync(string path, bool openAsSaved = false)
     {
         if (IsBusy || disposed)
             return false;
@@ -932,7 +955,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 }
                 source ??= await ReadSourceAsync(path, fullResolution, edgeLimit, cancellation.Token);
                 var frame = source.Frame;
-                var fitted = carried ?? source.AutoSettings;
+                var fitted = openAsSaved ? CorrectionSettings.Neutral : carried ?? source.AutoSettings;
                 correctedPixels = FrameBufferCache.Rent(frame.Pixels.Length);
                 var corrected = PhotoService.CorrectInto(frame, correctedPixels, fitted, cancellation.Token);
                 return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, source.Video,
@@ -946,7 +969,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             approximateFrame = false;
             settings = loaded.Settings;
             loadedCorrection = loaded.Settings;
-            startingCorrectionLabel = carried is not null ? "Using previous item’s correction" : "Auto RGB applied";
+            startingCorrectionLabel = openAsSaved ? "AI copy as saved" : carried is not null ? "Using previous item’s correction" : "Auto RGB applied";
             ClearCorrectionKeyframes();
             original = loaded.Frame;
             sourcePixelWidth = loaded.SourceWidth;
@@ -968,7 +991,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             ClearEditHistory();
             Notify(nameof(RotationDegrees));
             sourcePath = Path.GetFullPath(path);
-            Comparison = ComparisonMode.Vertical;
+            Comparison = openAsSaved ? ComparisonMode.Single : ComparisonMode.Vertical;
             ShowOriginal = false;
             Notify(nameof(HasImage)); Notify(nameof(IsEmpty)); Notify(nameof(FileName)); Notify(nameof(WorkingFolder)); Notify(nameof(ImageInfo)); NotifyFrames();
             NotifyFolderComplete();
@@ -978,7 +1001,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Notify(nameof(IsVideoTrimmed)); Notify(nameof(VideoTrimLabel));
             Notify(nameof(VideoPosition)); Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
             Notify(string.Empty);
-            Status = carried is null ? AutoRgbStatus
+            Status = openAsSaved ? "Opened the AI copy as saved." : carried is null ? AutoRgbStatus
                 : "Carried the previous correction forward (Auto RGB skipped). Reset returns to neutral.";
             loadedSuccessfully = true;
             return true;
@@ -997,7 +1020,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             IsBusy = false;
             if (loadedSuccessfully && !disposed)
             {
-                if (carried is null)
+                if (!openAsSaved && carried is null)
                     AutoRgbApplied?.Invoke(this, EventArgs.Empty);
                 if (CanPlay)
                     playbackTask = PlayAsync();
@@ -2210,6 +2233,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         Notify(nameof(CanGatherLlmPrompt));
         Notify(nameof(CanToggleLlmPrompt));
         Notify(nameof(CanIdentify));
+        Notify(nameof(CanRebalancePhoto));
         NotifyTrimControls();
     }
 

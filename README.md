@@ -68,7 +68,9 @@ To get through a large folder faster:
 
 - **Photo and video export choices.** Export full-resolution JPEG or PNG photos and videos in H.264, HEVC, or lossless RGB, with source-size and smaller video presets. Video exports retain matching audio, can fade in and out from black and silence, and check stream metadata before saving; available hardware acceleration can help with processing and encoding.
 
-- **AI-ready advice with your actual settings.** Open **Restoration Advice** in the header's **AI** box to see the original preview and its RGB parade immediately. Enter optional details, then choose **Build prompt** to gather and copy the original preview, RGB parade, measured statistics, and SeaClear controls without an API call. **Get Restoration Advice** builds and sends them to your configured LLM, relying on the LLM itself to judge recovery potential and recommend steps. No prompt is built, copied, or sent just by opening the dialog. The instructions live in an editable `LlmPrompt.md` beside the application, so you can customize them without rebuilding.
+- **AI-ready advice with your actual settings.** Open **AI > Restore > Restoration Advice** in the header to see the original preview and its RGB parade immediately. Enter optional details, then choose **Build prompt** to gather and copy the original preview, RGB parade, measured statistics, and SeaClear controls without an API call. **Get Restoration Advice** builds and sends them to your configured LLM, relying on the LLM itself to judge recovery potential and recommend steps. No prompt is built, copied, or sent just by opening the dialog. The instructions live in an editable `LlmPrompt.md` beside the application, so you can customize them without rebuilding.
+
+- **AI photo balance (photos only).** Choose **AI > Restore > AI photo balance** in the header. Set the depth and ocean conditions or leave them unknown. Choose the provider under **Send with** and the model under **Image model**. If a request is rejected, choose another model or provider and click **Send for color balance** again. Your prompt and global default stay unchanged. The prompt asks for a subtle color adjustment, but a generated image can change details. Compare it with **Original** and **Current SeaClear edit** before choosing **Save AI copy**. SeaClear refreshes **Files** and selects the new `.ai-corrected.png` so you can review it as saved. To customize the prompt, edit [PhotoRebalancePrompt.md](src/DiveClear.App/PhotoRebalancePrompt.md) beside `SeaClear.exe` and click **Reload prompt**.
 
 - **Identify Marine Life.** **Identify Marine Life** in the **AI** box (**Ctrl+Shift+I**) asks where you took the shot, then sends the full prompt and corrected photo or displayed video still to your chosen AI provider. The reply identifies visible organisms and gives their positions and approximate bounding boxes. Without a configured LLM, or if you opt out, copy the prompt and image into an AI chat instead. Edit `MarineLifePrompt.md` beside the application to change the wording.
 
@@ -88,7 +90,7 @@ For a larger preview, choose **Panels > Controls > Hide**. For video, a small pl
 
 Click the folder path beneath the filename to open it in File Explorer with the current photo or video selected.
 
-Use the **View** picker above the preview to choose **Original**, **Edited**, **Side by side** (both full images), or **Split slider** (a draggable divider across the same photo or video frame). Hold the eye button beside **View** to see the original, then release it to return to your chosen view.
+Use the **View** picker above the preview to choose **Original**, **Edited**, **Side by side** (both full images), or **Split slider** (a draggable divider across the same photo or video frame).
 
 **Undo edit** (**Ctrl+Z**) and **Redo** (**Ctrl+Y**) recover correction, rotation, trim, and keyframe edits; one adjustment slider drag is one action. Moving the comparison divider does not change an edit or export. **Restore starting correction** reapplies the opening correction without changing rotation or trims. **Reset all edits** asks before clearing everything. **Undo file action** (**Ctrl+Shift+Z**) remains separate.
 
@@ -110,6 +112,8 @@ Open **Configure > AI Provider** (**Ctrl+Shift+K**) and select a provider. You c
 | xAI | **Open xAI API keys** opens the developer console. Create a key, then paste it into SeaClear. Signing in to the console alone does not authorize Grok requests. |
 
 Signing in does not send a photo. **Save settings** keeps your connection choice without changing the default provider. **Make Default** also selects this provider for Restoration and Marine Life. **Disconnect** removes the selected browser connection from SeaClear and makes the API-key field available again. For Google, revoke access in your Google account if you also want to invalidate the grant.
+
+Open **Model ID** to fetch the model list for a saved connection on first use. In **AI photo balance**, open **Image model** to see that provider's recognized photo-editing models, or type an image model ID for this photo. Both pickers use the same local cache. **Configure > General > Update Models** refreshes all saved connections without changing your settings or sending a photo. If a provider is offline, its previous list remains available. A listing does not guarantee access to image editing.
 
 The provider names are disabled while SeaClear waits for browser sign-in. If you close the browser tab or want to switch providers, click **Cancel sign-in** in SeaClear or press **Esc**. To erase a provider's API key and all its local sign-ins, choose **Remove credentials** and confirm. Removal takes effect immediately and leaves the model, default provider, other providers, and YouTube settings unchanged. It does not revoke keys or grants at the provider.
 
@@ -151,7 +155,7 @@ Bundling downloads missing video tools automatically and publishes a self-contai
 
 ## Keep expectations realistic
 
-SeaClear's color processing stays local. **Marine Life** uploads the current edited image and identification prompt only when you request identification with **Use configured LLM** enabled. The prompt includes the filename, typed location, capture date, and video still time, but not GPS tags or the source folder. You can use the clipboard instead. Edits do not overwrite source pixels, but review actions can move originals or send them to the Recycle Bin.
+SeaClear's manual corrections and Auto RGB stay local. **AI photo balance** sends the original preview and displayed prompt only when you select **Send for color balance**. **Marine Life** uploads the current edited image and identification prompt only when you request identification with **Use configured LLM** enabled. The prompt includes the filename, typed location, capture date, and video still time, but not GPS tags or the source folder. You can use the clipboard instead. Edits do not overwrite source pixels, but review actions can move originals or send them to the Recycle Bin.
 
 Underwater correction cannot recover color or detail that was never recorded. SeaClear currently processes 8-bit SDR imagery, not HDR, and it does not provide RAW/HEIC photo import, local masks, backscatter removal, or saved editing projects. Video keyframes are session edits, so export your result before moving on.
 

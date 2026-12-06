@@ -271,7 +271,8 @@ internal static partial class Program
                     Check(orderedActions.Zip(orderedActions.Skip(1)).All(pair => Bounds(pair.First).Right <= Bounds(pair.Second).Left),
                         "Header actions were not ordered View Starred, Activity, AI, Open folder, Configure, Files, Adjustments.");
                     Check(connection.IsVisible && connection.IsEnabled && !connection.IsDescendantOf(aiGroup)
-                        && Grid.GetRow((Button)window.FindName("LlmPromptButton")) == (width == window.MinWidth ? 1 : 0)
+                        && (width == window.MinWidth ? Bounds(window.LlmPromptButton).Bottom <= Bounds(window.AiPhotoButton).Top
+                            : Bounds(window.LlmPromptButton).Right <= Bounds(window.AiPhotoButton).Left)
                         && identify.IsDescendantOf(aiGroup)
                         && FindVisuals<Button>(aiGroup).All(button => Bounds(aiGroup).Contains(Bounds(button)))
                         && FindVisuals<Button>(toolbar).All(button => Bounds(header).Contains(Bounds(button)))
@@ -633,13 +634,13 @@ internal static partial class Program
                     window.Width = width;
                     window.UpdateLayout();
                     Rect name = Bounds(nameRow), picker = Bounds(window.PreviewViewPicker);
-                    Rect star = Bounds(window.StarButton), eye = Bounds(window.HoldOriginalButton), path = Bounds(folder);
+                    Rect star = Bounds(window.StarButton), path = Bounds(folder);
                     Check(folder.IsVisible && pathText.Text == directory && folder.Inlines.Single() == link
-                        && name.Width > 0 && name.Right <= picker.Left && picker.Right <= eye.Left && eye.Right <= star.Left
-                        && eye.Size == star.Size && Math.Abs(eye.Top - star.Top) < 1 && path.Top >= name.Bottom - 1
+                        && name.Width > 0 && name.Right <= picker.Left && picker.Right <= star.Left
+                        && star.Left - picker.Right < star.Width && path.Top >= name.Bottom - 1
                         && Bounds(window.MediaToolbar).Right <= Bounds(window.PreviewSurface).Right + 1,
                         $"Header at width {width}: path='{pathText.Text}' (expected '{directory}'), visible={folder.IsVisible}, "
-                        + $"name={name}, picker={picker}, eye={eye}, star={star}, folder={path}, toolbar={Bounds(window.MediaToolbar)}, preview={Bounds(window.PreviewSurface)}.");
+                        + $"name={name}, picker={picker}, star={star}, folder={path}, toolbar={Bounds(window.MediaToolbar)}, preview={Bounds(window.PreviewSurface)}.");
                 }
                 Check(link.Focus(), "The folder path could not receive keyboard focus.");
                 var source = PresentationSource.FromVisual(window)!;

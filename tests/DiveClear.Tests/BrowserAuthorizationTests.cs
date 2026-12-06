@@ -17,7 +17,7 @@ internal static partial class Program
 {
     private static async Task RunBrowserAuthorizationTests()
     {
-        await TestAsync("Pending sign-in dims provider choices but keeps Cancel available; Escape and retry preserve edits", async () =>
+        await TestAsync("Pending sign-in grays only the provider labels and keeps Cancel available; Escape and retry preserve edits", async () =>
         {
             string dir = Path.Combine(TemporaryDirectory, "abandoned-login");
             var store = new LlmConnectionStore(Path.Combine(dir, "config.json"));
@@ -30,18 +30,23 @@ internal static partial class Program
                 dialog.Width = dialog.MinWidth;
                 dialog.Height = dialog.MinHeight;
                 dialog.AccessKeyBox.Password = "draft-key";
+                dialog.UpdateLayout();
+                var tiles = dialog.ProviderChoice.Items.Cast<object>()
+                    .Select(item => (ListBoxItem)dialog.ProviderChoice.ItemContainerGenerator.ContainerFromItem(item))
+                    .Select(tile => (Tile: tile, tile.Background, tile.Foreground)).ToArray();
                 dialog.ProviderLogin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var first = dialog.ProviderAuthTask;
                 dialog.UpdateLayout();
                 Check(!first.IsCompleted && !dialog.ProviderChoice.IsEnabled
-                    && dialog.ProviderChoice.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem { Opacity: < 1 }
+                    && tiles.All(t => !t.Tile.IsEnabled && t.Tile.Opacity == 1 && t.Tile.Background == t.Background && t.Tile.Foreground != t.Foreground)
                     && dialog.AccessKeyBox.IsEnabled && dialog.SaveButton.IsEnabled
                     && dialog.CancelBrowserButton.IsVisible && dialog.CancelBrowserButton.IsEnabled,
                     "Waiting for a browser callback disabled the editor or hid the sign-in cancel action.");
                 var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(dialog)!, 0, Key.Escape)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 dialog.RaiseEvent(escape);
-                Check(escape.Handled && dialog.IsVisible && dialog.ProviderLogin.IsEnabled && dialog.ProviderChoice.IsEnabled && !dialog.CancelBrowserButton.IsVisible,
+                Check(escape.Handled && dialog.IsVisible && dialog.ProviderLogin.IsEnabled && dialog.ProviderChoice.IsEnabled && !dialog.CancelBrowserButton.IsVisible
+                    && tiles.All(t => t.Tile.IsEnabled && t.Tile.Foreground == t.Foreground),
                     "Escape closed Configure or did not release the sign-in immediately.");
                 dialog.ProviderLogin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var retry = dialog.ProviderAuthTask;

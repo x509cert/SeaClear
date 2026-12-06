@@ -71,7 +71,7 @@ internal static partial class Program
             }
             finally { restored.Close(); }
         });
-        await TestAsync("Named comparison views and temporary original preserve edits, and reset requires confirmation", async () =>
+        await TestAsync("Named comparison views preserve edits, and reset requires confirmation", async () =>
         {
             var window = new MainWindow();
             try
@@ -85,14 +85,9 @@ internal static partial class Program
                 Check(editor.ShowOriginal && !editor.IsSplit, "Original did not select the original view.");
                 window.PreviewViewPicker.SelectedItem = window.EditedViewItem;
                 Check(!editor.ShowOriginal && !editor.IsSplit, "Edited did not select the edited view.");
-                editor.Comparison = ComparisonMode.Vertical;
-                window.BeginOriginalHold();
-                window.BeginOriginalHold();
-                Check(editor.ShowOriginal && !editor.IsSplit, "Holding original did not temporarily switch views.");
-                window.EndOriginalHold();
-                window.EndOriginalHold();
+                window.PreviewViewPicker.SelectedItem = window.SideBySideViewItem;
                 Check(editor.IsVerticalSplit && !editor.ShowOriginal && editor.CurrentCorrection == correction,
-                    "Releasing original lost the previous view or changed corrections.");
+                    "Choosing Side by side did not show both views or changed corrections.");
                 editor.RotateRight();
                 var reset = FindVisuals<Button>(window).Single(button =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "ResetCorrection");
@@ -147,12 +142,10 @@ internal static partial class Program
                 CheckDivider(0.5);
                 Drag((track.ActualWidth - track.Thumb.ActualWidth) / 4);
                 CheckDivider(0.75);
-                window.BeginOriginalHold();
+                window.PreviewViewPicker.SelectedItem = window.OriginalViewItem;
                 window.UpdateLayout();
-                Check(!slider.IsVisible && window.EditedPane.Clip is null && window.PreviewViewPicker.SelectedItem == window.OriginalViewItem,
-                    "Holding original did not update the picker or remove clipping.");
-                window.EndOriginalHold();
-                Check(window.PreviewViewPicker.SelectedItem == window.SplitSliderViewItem, "Releasing original did not restore the picker.");
+                Check(!slider.IsVisible && window.EditedPane.Clip is null, "Choosing Original retained slider clipping.");
+                window.PreviewViewPicker.SelectedItem = window.SplitSliderViewItem;
                 CheckDivider(0.75);
                 Drag(-2 * track.ActualWidth);
                 CheckDivider(0);
@@ -196,7 +189,7 @@ internal static partial class Program
                 window.UpdateLayout();
                 var preview = (Border)window.FindName("PreviewSurface");
                 var previewBounds = preview.TransformToAncestor(window).TransformBounds(new Rect(preview.RenderSize));
-                foreach (var button in new Control[] { window.PreviewViewPicker, window.HoldOriginalButton }
+                foreach (var button in new Control[] { window.PreviewViewPicker }
                     .Concat(((WrapPanel)window.FindName("ReviewControls")).Children.OfType<Button>()))
                 {
                     if (!button.IsVisible)
