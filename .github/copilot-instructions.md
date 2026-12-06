@@ -30,7 +30,7 @@ $tests = ".\tests\DiveClear.Tests\bin\Release\net10.0-windows\win-$arch\DiveClea
 
 There is no individual-test-name filter. Use the smallest applicable `--*-only` group; selector dispatch is in `tests\DiveClear.Tests\Program.cs`. Selectors return early, so run them separately rather than combining them. The runner prints `N passed; M failed.` and returns exit code 1 on failure.
 
-Run the full suite after `MainWindow.xaml` layout changes: `RunEditorTests` includes adjustment layout and binding checks and is not reached by any focused selector. Tests reuse the startup `Application.Current.MainWindow`, which is maximized with only RGB gain expanded; use the existing `RestoreNormalLayout(window)` helper before checks that expect expanded controls.
+Run the full suite after `MainWindow.xaml` layout changes: `RunEditorTests` includes adjustment layout and binding checks and is not reached by any focused selector. Tests reuse the startup `Application.Current.MainWindow`, which is maximized with adjustment sections collapsed; use the existing `RestoreNormalLayout(window)` helper before checks that expect expanded controls.
 
 Optional performance commands:
 

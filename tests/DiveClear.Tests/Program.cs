@@ -85,6 +85,11 @@ internal static partial class Program
                     await RunPresentationTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--session-recording-only"))
+                {
+                    await RunSessionRecordingTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--file-activity-only"))
                 {
                     await RunFileActivityTests();
@@ -260,6 +265,7 @@ internal static partial class Program
                 await RunFileActivityTests();
                 await RunPlaybackStallTests();
                 await RunPresentationTests();
+                await RunSessionRecordingTests();
                 await RunFullscreenPhotoTests();
                 await RunPanelTests();
                 await RunEditorTests();
@@ -2600,11 +2606,11 @@ internal static partial class Program
         try
         {
             var editor = window.Editor;
-            Test("SeaClear opens maximized with Channel controls expanded", () =>
+            Test("SeaClear opens maximized with adjustment sections collapsed", () =>
                 Check(window.WindowState == WindowState.Maximized && AdjustmentSections.All(section =>
-                        ((System.Windows.Controls.Primitives.ToggleButton)window.FindName(section + "Toggle")).IsChecked == (section == "RgbGain")
-                        && ((FrameworkElement)window.FindName(section + "Content")).IsVisible == (section == "RgbGain")),
-                    "SeaClear did not open maximized with Channel controls expanded."));
+                        ((System.Windows.Controls.Primitives.ToggleButton)window.FindName(section + "Toggle")).IsChecked == false
+                        && !((FrameworkElement)window.FindName(section + "Content")).IsVisible),
+                    "SeaClear did not open maximized with all adjustment sections collapsed."));
             RestoreNormalLayout(window);
             await TestAsync("Desktop opens with disabled image actions", async () =>
             {

@@ -3,23 +3,23 @@ namespace DiveClear.App;
 public static partial class VideoService
 {
     internal static bool IsExportResolutionAvailable(VideoInfo video, VideoExportResolution resolution)
-        => resolution == VideoExportResolution.Original || ExportScale(video, resolution) <= 1;
+        => resolution == VideoExportResolution.Original || ExportScale(video.Width, video.Height, resolution) <= 1;
 
     internal static VideoInfo SizeForExport(VideoInfo video, VideoExportResolution resolution)
     {
-        if (resolution == VideoExportResolution.Original)
-            return video;
-        double scale = ExportScale(video, resolution);
-        if (scale >= 1)
-            return video;
-        return video with
-        {
-            Width = Math.Min(video.Width, Math.Max(1, (int)Math.Round(video.Width * scale / 2) * 2)),
-            Height = Math.Min(video.Height, Math.Max(1, (int)Math.Round(video.Height * scale / 2) * 2))
-        };
+        var (width, height) = FitDimensions(video.Width, video.Height, resolution);
+        return (width, height) == (video.Width, video.Height) ? video : video with { Width = width, Height = height };
     }
 
-    private static double ExportScale(VideoInfo video, VideoExportResolution resolution)
+    internal static (int Width, int Height) FitDimensions(int width, int height, VideoExportResolution resolution)
+    {
+        double scale = resolution == VideoExportResolution.Original ? 1 : ExportScale(width, height, resolution);
+        if (scale >= 1) return (width, height);
+        return (Math.Min(width, Math.Max(1, (int)Math.Round(width * scale / 2) * 2)),
+            Math.Min(height, Math.Max(1, (int)Math.Round(height * scale / 2) * 2)));
+    }
+
+    private static double ExportScale(int width, int height, VideoExportResolution resolution)
     {
         var (longEdge, shortEdge) = resolution switch
         {
@@ -28,8 +28,7 @@ public static partial class VideoService
             VideoExportResolution.Hd720 => (1280, 720),
             _ => throw new ArgumentOutOfRangeException(nameof(resolution))
         };
-        return Math.Min((double)longEdge / Math.Max(video.Width, video.Height),
-            (double)shortEdge / Math.Min(video.Width, video.Height));
+        return Math.Min((double)longEdge / Math.Max(width, height), (double)shortEdge / Math.Min(width, height));
     }
 
     /// <summary>The software encoder, or a hardware encoder in the order an export tries them.</summary>

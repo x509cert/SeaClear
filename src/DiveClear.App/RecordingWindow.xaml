@@ -1,0 +1,27 @@
+<Window x:Class="DiveClear.App.RecordingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Session recording" SizeToContent="WidthAndHeight" WindowStyle="ToolWindow"
+        ResizeMode="NoResize" WindowStartupLocation="Manual" ShowInTaskbar="False"
+        Background="#14232D" Foreground="#E8F0F5" FontSize="13">
+    <Grid>
+        <StackPanel x:Name="SetupPanel" Width="330" Margin="16">
+            <Label Content="_Audio input" Target="{Binding ElementName=InputDevice}" Padding="0" Foreground="#E8F0F5"/>
+            <ComboBox x:Name="InputDevice" Margin="0,4,0,0" DisplayMemberPath="Label" AutomationProperties.Name="Audio input"/>
+            <TextBlock x:Name="DeviceNotice" Margin="0,4,0,0" Foreground="#A8BBC7" TextWrapping="Wrap"/>
+            <Label Content="Recording _quality" Target="{Binding ElementName=Quality}" Margin="0,6,0,0" Padding="0" Foreground="#E8F0F5"/>
+            <ComboBox x:Name="Quality" Margin="0,4,0,0" DisplayMemberPath="Label" AutomationProperties.Name="Recording quality"/>
+            <TextBlock x:Name="RecordingStatus" Margin="0,8,0,0" TextWrapping="Wrap"/>
+            <Button x:Name="StartRecording" Content="Start recording" Click="Start_Click" Padding="12,6"
+                    HorizontalAlignment="Right" Margin="0,12,0,0"/>
+        </StackPanel>
+        <Button x:Name="StopRecording" Visibility="Collapsed" Click="Stop_Click" Padding="9,4"
+                Background="DarkRed" Foreground="White" AutomationProperties.Name="Stop recording">
+            <Button.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="Discard recording..." Click="Discard_Click"/>
+                </ContextMenu>
+            </Button.ContextMenu>
+        </Button>
+    </Grid>
+</Window>

@@ -25,15 +25,16 @@ internal static partial class Program
                 var advanced = (GroupBox)window.FindName("AdvancedAdjustmentsGroup");
                 var advancedToggle = (ToggleButton)advanced.Header;
                 var advancedContent = (StackPanel)advanced.Content;
-                Check(((ToggleButton)window.FindName("RgbGainToggle")).IsChecked == true
+                var gainToggle = (ToggleButton)window.FindName("RgbGainToggle");
+                Check(gainToggle.IsVisible && gainToggle.IsChecked == false && !window.RgbGainContent.IsVisible
                     && advancedToggle.IsVisible && advancedToggle.IsChecked == false && !advancedContent.IsVisible
                     && ((ToggleButton)window.FindName("QuickAdjustmentsToggle")).IsChecked == false
                     && gains.TranslatePoint(new Point(0, gains.ActualHeight), window).Y <= advanced.TranslatePoint(new Point(), window).Y
-                    && ((FrameworkElement)window.FindName("PickNeutralButton")).IsDescendantOf(gains)
-                    && ((FrameworkElement)window.FindName("AutoRgbButton")).IsDescendantOf(gains),
-                    "Channel controls should open first by default and contain both RGB tools.");
+                    && window.PickNeutralButton.IsVisible && window.AutoRgbButton.IsVisible,
+                    "Gain and Advanced should start collapsed with both RGB tools visible.");
                 window.Editor.ScopeIndex = 1;
                 await WaitForPreview(window.Editor);
+                gainToggle.IsChecked = true;
                 advancedToggle.IsChecked = true;
                 ((ToggleButton)window.FindName("ColorCorrectionToggle")).IsChecked = true;
                 var correction = window.Editor.CurrentCorrection;
@@ -62,7 +63,7 @@ internal static partial class Program
             try
             {
                 restored.ApplyStartupLayout();
-                Check(((ToggleButton)restored.FindName("AdvancedAdjustmentsToggle")).IsChecked == true
+                Check(restored.RgbGainToggle.IsChecked == true && restored.AdvancedAdjustmentsToggle.IsChecked == true
                     && ((ToggleButton)restored.FindName("QuickAdjustmentsToggle")).IsChecked == false
                     && ((ToggleButton)restored.FindName("ColorCorrectionToggle")).IsChecked == true
                     && ((ToggleButton)restored.FindName("ScopeVisibilityToggle")).IsChecked == false,

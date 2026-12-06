@@ -58,8 +58,7 @@ public partial class ExportNameWindow : Window
         Point anchor = saveAnchor.PointToScreen(new Point(saveAnchor.ActualWidth / 2, 0));
         Point save = ConfirmName.PointToScreen(new Point(ConfirmName.ActualWidth / 2, ConfirmName.ActualHeight));
         var anchorBounds = new NativeRect { Left = (int)anchor.X, Top = (int)anchor.Y, Right = (int)anchor.X + 1, Bottom = (int)anchor.Y + 1 };
-        var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (!GetMonitorInfo(MonitorFromRect(ref anchorBounds, 2), ref monitor))
+        if (!MonitorInfo.TryForRect(ref anchorBounds, out var monitor))
             return;
         int left = bounds.Left + (int)Math.Round(anchor.X - save.X);
         int top = bounds.Top + (int)Math.Round(anchor.Y - save.Y - 8 * VisualTreeHelper.GetDpi(saveAnchor).DpiScaleY);
@@ -69,28 +68,8 @@ public partial class ExportNameWindow : Window
         SetWindowPos(handle, 0, left, top, 0, 0, 0x0001 | 0x0004 | 0x0010);
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect
-    {
-        public int Left, Top, Right, Bottom;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo
-    {
-        public int Size;
-        public NativeRect Monitor, Work;
-        public uint Flags;
-    }
-
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint handle, out NativeRect bounds);
-
-    [DllImport("user32.dll")]
-    private static extern nint MonitorFromRect(ref NativeRect bounds, uint flags);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(nint handle, nint insertAfter, int x, int y, int width, int height, uint flags);

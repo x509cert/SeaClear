@@ -940,7 +940,17 @@
                     <Button Content="Recycle (Del)" Click="Delete_Click" Margin="0,0,8,0" Padding="12,6"
                             IsEnabled="{Binding CanReview}"
                             ToolTip="Move the original to the Recycle Bin and review the next item"
-                            AutomationProperties.AutomationId="DeleteMedia"/>
+                            AutomationProperties.Name="Recycle (Del)" AutomationProperties.AutomationId="DeleteMedia">
+                        <Button.ContentTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="13" FontWeight="Normal"
+                                               Text="&#xE74D;" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </Button.ContentTemplate>
+                    </Button>
                     <Button x:Name="SaveEditedButton" Content="Save edited (Enter)" Click="KeepCorrected_Click" Margin="0,0,8,0" Padding="12,6"
                             Background="#254C46" Foreground="#A1F0DE"
                             IsEnabled="{Binding CanReview}"

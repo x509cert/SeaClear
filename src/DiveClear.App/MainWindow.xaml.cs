@@ -163,6 +163,17 @@ public partial class MainWindow : Window
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (recording is not null)
+        {
+            e.Cancel = true;
+            if (!finishingRecording && !recordingPrompt)
+            {
+                RecordingOperation = FinishSessionRecordingAsync(this, discard: false);
+                await RecordingOperation;
+                _ = Dispatcher.BeginInvoke(new Action(Close));
+            }
+            return;
+        }
         // Exiting during an export would end the process before the export could remove its unfinished file.
         if (Editor.IsExporting && !exportExitConfirmed && ConfirmCancelExport is { } confirm)
         {

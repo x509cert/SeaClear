@@ -1000,14 +1000,15 @@ public static partial class VideoService
     private static string? AudioFade(VideoInfo video, VideoExportOptions options)
         => VideoFade.AudioFilter(video.EditedDurationSeconds, options.FadeInSeconds, options.FadeOutSeconds);
 
-    private static Process Start(string tool, IEnumerable<string> arguments, bool background = false)
+    private static Process Start(string tool, IEnumerable<string> arguments, bool background = false, System.Text.Encoding? errorEncoding = null)
     {
         var start = new ProcessStartInfo(FindTool(tool))
         {
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
-            RedirectStandardError = true
+            RedirectStandardError = true,
+            StandardErrorEncoding = errorEncoding
         };
         foreach (string argument in arguments)
             start.ArgumentList.Add(argument);

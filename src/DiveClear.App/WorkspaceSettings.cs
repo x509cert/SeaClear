@@ -6,7 +6,7 @@ namespace DiveClear.App;
 internal sealed record WorkspaceSettings(
     bool QuickExpanded = false,
     bool RecoveryExpanded = false,
-    bool GainExpanded = true,
+    bool GainExpanded = false,
     bool LuminosityExpanded = false,
     bool ScopesExpanded = true,
     bool AdvancedExpanded = false);

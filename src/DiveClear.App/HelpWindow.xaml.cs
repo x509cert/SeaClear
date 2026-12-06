@@ -92,6 +92,7 @@ public partial class HelpWindow : Window
             new(["Ctrl+Y"], "Redo one edit"),
             new(["S"], "Star or unstar the item"),
             new(["F12"], "Fullscreen; Esc returns"),
+            new(["Ctrl+Shift+F9"], "Open recording setup. Press again to start with the selected settings. During recording, press the same shortcut to stop and save."),
             new(["[", "]"], "Trim a video's start or end"),
             new(["P"], "Play or pause a video"),
             new(["F1"], "Open this guide"),
