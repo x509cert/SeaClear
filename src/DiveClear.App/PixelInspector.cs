@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -67,6 +68,13 @@ internal sealed class PixelInspector : IDisposable
         popup.Closed += Popup_Closed;
         owner.Deactivated += Owner_Deactivated;
         owner.Closed += Owner_Closed;
+        PropertyChangedEventManager.AddHandler(editor, InspectorPreferenceChanged, nameof(editor.ShowPixelInspector));
+    }
+
+    private void InspectorPreferenceChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!editor.ShowPixelInspector)
+            Hide();
     }
 
     internal void Attach(Image image, Func<bool> original)
@@ -103,6 +111,8 @@ internal sealed class PixelInspector : IDisposable
 
     private void Image_MouseMove(object sender, MouseEventArgs e)
     {
+        if (!editor.ShowPixelInspector)
+            return;
         var image = (Image)sender;
         if (Mouse.LeftButton == MouseButtonState.Pressed)
         {
@@ -135,7 +145,7 @@ internal sealed class PixelInspector : IDisposable
 
     internal bool Inspect(Image image, Point ownerPoint, bool average)
     {
-        if (disposed || !image.IsVisible || editor.IsBusy || !images.TryGetValue(image, out var original)
+        if (disposed || !editor.ShowPixelInspector || !image.IsVisible || editor.IsBusy || !images.TryGetValue(image, out var original)
             || editor.OriginalFrame is not { } source || editor.EditedPreview is not { } edited
             || !TryGetBitmapPosition(image, owner.TranslatePoint(ownerPoint, image), out double u, out double v))
         {
@@ -323,6 +333,7 @@ internal sealed class PixelInspector : IDisposable
         popup.Closed -= Popup_Closed;
         owner.Deactivated -= Owner_Deactivated;
         owner.Closed -= Owner_Closed;
+        PropertyChangedEventManager.RemoveHandler(editor, InspectorPreferenceChanged, nameof(editor.ShowPixelInspector));
         foreach (var image in images.Keys)
         {
             image.MouseMove -= Image_MouseMove;

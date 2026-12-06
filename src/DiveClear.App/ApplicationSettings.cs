@@ -27,7 +27,8 @@ internal sealed record GeneralSettings(
     bool ScanBlurryPhotos = true,
     double BlurSensitivity = DiveClear.Core.PhotoBlurDetector.DefaultBlurThreshold,
     bool WarnOnUnsavedEdits = true,
-    bool UseHardwareEncoding = true)
+    bool UseHardwareEncoding = true,
+    bool ShowPixelInspector = true)
 {
     internal void Validate()
     {

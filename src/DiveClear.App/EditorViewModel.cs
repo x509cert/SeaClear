@@ -80,6 +80,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private string? sourcePath;
     private bool feet = true;
     private bool showOriginal;
+    private bool showPixelInspector = true;
     private bool linkRgbGains;
     private bool paradeOutlineEnabled = true;
     private bool linkRgbLuminosity;
@@ -152,6 +153,18 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public event EventHandler? AutoRgbApplied;
     public ObservableCollection<MediaItem> MediaItems { get; } = [];
     public ReadOnlyObservableCollection<CorrectionKeyframe> CorrectionKeyframes { get; }
+    internal bool ShowPixelInspector
+    {
+        get => showPixelInspector;
+        set
+        {
+            if (showPixelInspector == value)
+                return;
+            showPixelInspector = value;
+            Notify();
+        }
+    }
+
     public bool ShowKeyframeOptions
     {
         get => showKeyframeOptions;

@@ -384,51 +384,40 @@
                         <TextBlock DockPanel.Dock="Right" Text="{Binding StartingCorrectionLabel}" VerticalAlignment="Top" Foreground="#9EB2BE"
                                    FontSize="11" Margin="12,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="220"
                                    ToolTip="{Binding StartingCorrectionLabel}" AutomationProperties.AutomationId="StartingCorrection"/>
-                        <TextBlock x:Name="LoadedWorkingFolder" Text="{Binding WorkingFolder}" FontSize="12" Foreground="#9EB2BE"
-                                   TextWrapping="Wrap" ToolTip="{Binding WorkingFolder}" AutomationProperties.AutomationId="LoadedWorkingFolder"/>
+                        <TextBlock x:Name="LoadedWorkingFolder" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="LoadedWorkingFolder">
+                            <Hyperlink x:Name="WorkingFolderLink" Click="OpenFileLocation_Click" Foreground="#4DDCC3"
+                                       ToolTip="Open this folder in File Explorer" AutomationProperties.AutomationId="OpenFileLocation"
+                                       AutomationProperties.Name="{Binding WorkingFolder, StringFormat='Open folder in File Explorer: {0}'}"><Run Text="{Binding WorkingFolder, Mode=OneWay}"/></Hyperlink>
+                        </TextBlock>
                     </DockPanel>
                     <StackPanel x:Name="MediaInfoPanel" Margin="0,0,14,0" VerticalAlignment="Center">
-                        <Grid HorizontalAlignment="Left">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <DockPanel x:Name="LoadedFileNameRow" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                <Grid DockPanel.Dock="Right" Width="20" Height="20" Margin="8,0,0,0"
-                                      Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
-                                    <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
-                                          Data="M 2,3 L 18,3 18,17 2,17 Z M 2,14 L 7,9 11,13 14,10 18,14 M 12,7 A 1,1 0 1 0 14,7 A 1,1 0 1 0 12,7"
-                                          ToolTip="Photo" AutomationProperties.Name="Photo"
-                                          AutomationProperties.AutomationId="PhotoFileIcon">
-                                        <Path.Style>
-                                            <Style TargetType="Path">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsVideo}" Value="True">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Path.Style>
-                                    </Path>
-                                    <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
-                                          Data="M 2,5 L 13,5 13,15 2,15 Z M 13,8 L 18,5 18,15 13,12"
-                                          Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
-                                          ToolTip="Video" AutomationProperties.Name="Video"
-                                          AutomationProperties.AutomationId="VideoFileIcon"/>
-                                </Grid>
-                                <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}"
-                                           VerticalAlignment="Center" FontWeight="SemiBold"
-                                           AutomationProperties.AutomationId="LoadedFileName"/>
-                            </DockPanel>
-                            <Button x:Name="OpenFileLocationButton" Grid.Column="1" Click="OpenFileLocation_Click"
-                                    Style="{StaticResource PreviewToolButton}"
-                                    Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}"
-                                    ToolTip="Open this file's folder in File Explorer"
-                                    AutomationProperties.Name="Open file location" AutomationProperties.AutomationId="OpenFileLocation">
-                                <Path Width="22" Height="18" Stretch="Uniform" Stroke="#E8F0F4" StrokeThickness="2" StrokeLineJoin="Round"
-                                      Data="M 1,4 L 1,17 19,17 19,6 9,6 7,3 2,3 Z"/>
-                            </Button>
-                        </Grid>
+                        <DockPanel x:Name="LoadedFileNameRow" HorizontalAlignment="Left" VerticalAlignment="Center">
+                            <Grid DockPanel.Dock="Right" Width="20" Height="20" Margin="8,0,0,0"
+                                  Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
+                                <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                      Data="M 2,3 L 18,3 18,17 2,17 Z M 2,14 L 7,9 11,13 14,10 18,14 M 12,7 A 1,1 0 1 0 14,7 A 1,1 0 1 0 12,7"
+                                      ToolTip="Photo" AutomationProperties.Name="Photo"
+                                      AutomationProperties.AutomationId="PhotoFileIcon">
+                                    <Path.Style>
+                                        <Style TargetType="Path">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsVideo}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Path.Style>
+                                </Path>
+                                <Path Stroke="#9EB2BE" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                      Data="M 2,5 L 13,5 13,15 2,15 Z M 13,8 L 18,5 18,15 13,12"
+                                      Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                                      ToolTip="Video" AutomationProperties.Name="Video"
+                                      AutomationProperties.AutomationId="VideoFileIcon"/>
+                            </Grid>
+                            <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}"
+                                       VerticalAlignment="Center" FontWeight="SemiBold"
+                                       AutomationProperties.AutomationId="LoadedFileName"/>
+                        </DockPanel>
                         <Border x:Name="SeaClearEditIndicator" Background="#243E36" BorderBrush="#4DDCC3" BorderThickness="1"
                                 CornerRadius="3" Padding="7,3" Margin="0,4,0,4" HorizontalAlignment="Left"
                                 Visibility="{Binding PreviouslyEditedBySeaClear, Converter={StaticResource BoolVisibility}}"

@@ -44,6 +44,7 @@ public partial class MainWindow
             {
                 encoderPreferencePending |= !preferencesLoaded || generalPreferences.UseHardwareEncoding != saved.General.UseHardwareEncoding;
                 generalPreferences = saved.General;
+                Editor.ShowPixelInspector = generalPreferences.ShowPixelInspector;
                 Editor.UnitIndex = generalPreferences.UseFeet ? 0 : 1;
                 if (!generalPreferences.ScanBlurryPhotos)
                     blurScanCancellation?.Cancel();

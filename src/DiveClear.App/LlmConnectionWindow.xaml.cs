@@ -61,6 +61,7 @@ public partial class LlmConnectionWindow : Window
         DefaultUnitsChoice.SelectedIndex = settings.General.UseFeet ? 0 : 1;
         VideoEncoderChoice.SelectedIndex = settings.General.UseHardwareEncoding ? 0 : 1;
         WarnOnUnsavedEditsChoice.IsChecked = settings.General.WarnOnUnsavedEdits;
+        ShowPixelInspectorChoice.IsChecked = settings.General.ShowPixelInspector;
         AutoBlurScanChoice.IsChecked = settings.General.ScanBlurryPhotos;
         DefaultBlurSensitivity.Value = settings.General.BlurSensitivity;
         ShowKeyframeOptionsChoice.IsChecked = settings.Advanced.ShowKeyframeOptions;
@@ -234,7 +235,7 @@ public partial class LlmConnectionWindow : Window
         {
             store.SaveGeneral(new(DefaultUnitsChoice.SelectedIndex == 0,
                 AutoBlurScanChoice.IsChecked == true, DefaultBlurSensitivity.Value, WarnOnUnsavedEditsChoice.IsChecked == true,
-                UseHardwareEncoding: VideoEncoderChoice.SelectedIndex == 0),
+                UseHardwareEncoding: VideoEncoderChoice.SelectedIndex == 0, ShowPixelInspector: ShowPixelInspectorChoice.IsChecked == true),
                 new(ShowKeyframeOptionsChoice.IsChecked == true));
             GeneralSettingsStatus.Foreground = Brushes.Turquoise;
             GeneralSettingsStatus.Text = "Saved general preferences.";

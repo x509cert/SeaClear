@@ -52,7 +52,7 @@ To get through a large folder faster:
 
 - **RGB parade, histogram, and clipping warnings.** Inspect channel balance, shadows, and highlights while editing or playing footage. White exclamation marks identify sustained clipping or overexposure in individual channels and fade after the condition clears.
 
-- **Pixel-level inspection.** Hover over a photo or video to compare original and corrected RGB values and luminosity at the same point. Hold Shift to average a small area instead of sampling one pixel.
+- **Pixel-level inspection.** Hover over a photo or video to compare original and corrected RGB values and luminosity at the same point. Hold Shift to average a small area instead of sampling one pixel. To hide the popup in both the editor and fullscreen, clear **Configure > General > Show pixel inspector on hover** and select **Save general preferences**.
 
 - **Correction keyframes for changing conditions.** Depth, lighting, and camera white balance can change during a single clip, so a correction that works at the start may be wrong later. Keyframes save corrections at chosen moments and blend numeric settings between them, letting the color follow the dive instead of forcing one setting onto the whole video. Manual controls are hidden by default. To show them, select **Configure > General > Show keyframe options**, then **Save general preferences**. Hiding the controls does not hide timeline markers or disable corrections created by Match color or other tools.
 
@@ -85,6 +85,8 @@ SeaClear is a **Windows desktop application** (tested on Windows 11). For a port
 **Channel controls: gain (%)** and **Advanced** start collapsed in a new workspace. **Pick neutral** and **Auto RGB** remain visible above the hidden gain sliders. Click **Advanced** to show or hide **Quick adjustments**, **Underwater recovery**, and **RGB channel luminosity (%)**. Closing it keeps your edits and remembers which sections were open. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions.
 
 For a larger preview, choose **Panels > Controls > Hide**. For video, a small playback bar appears centered just above the preview. Drag its left grip to move it. The triangle plays the clip; the square stops it on the current frame. Choose **Show** to restore the full controls, or **Float** to move the timeline and review buttons into a separate window. **Dock** or closing that window returns them below the preview.
+
+Click the folder path beneath the filename to open it in File Explorer with the current photo or video selected.
 
 Use the **View** picker above the preview to choose **Original**, **Edited**, **Side by side** (both full images), or **Split slider** (a draggable divider across the same photo or video frame). Hold the eye button beside **View** to see the original, then release it to return to your chosen view.
 

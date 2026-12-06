@@ -882,10 +882,11 @@ internal static partial class Program
             {
                 window.Width = window.MinWidth;
                 var folder = (System.Windows.Controls.TextBlock)window.FindName("LoadedWorkingFolder");
+                var pathText = (System.Windows.Documents.Run)window.WorkingFolderLink.Inlines.Single();
                 var preview = (System.Windows.Controls.Border)window.FindName("PreviewSurface");
                 var elapsed = FindVisuals<System.Windows.Controls.TextBlock>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "ExportElapsed");
-                Check(folder.Text == "", "The empty editor displayed a stale working folder.");
+                Check(pathText.Text == "", "The empty editor displayed a stale working folder.");
                 string directory = Path.Combine(TemporaryDirectory, "full working folder with spaces");
                 Directory.CreateDirectory(directory);
                 string video = Path.Combine(directory, "video.mkv");
@@ -899,7 +900,7 @@ internal static partial class Program
                     window.UpdateLayout();
                     var name = FindVisuals<System.Windows.Controls.TextBlock>(window).Single(control =>
                         System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "LoadedFileName");
-                    Check(folder.IsVisible && folder.Text == Path.GetDirectoryName(Path.GetFullPath(source))
+                    Check(folder.IsVisible && pathText.Text == Path.GetDirectoryName(Path.GetFullPath(source))
                         && folder.FontSize == elapsed.FontSize && folder.TextWrapping == System.Windows.TextWrapping.Wrap
                         && folder.TranslatePoint(new System.Windows.Point(), window).Y
                             >= name.TranslatePoint(new System.Windows.Point(0, name.ActualHeight), window).Y
@@ -907,7 +908,7 @@ internal static partial class Program
                             <= preview.TranslatePoint(new System.Windows.Point(), window).Y,
                         "The header folder was missing, overlapped the preview, was above the filename, or used a different font size.");
                     await window.Editor.LoadAsync(source + ".missing");
-                    Check(folder.Text == Path.GetDirectoryName(Path.GetFullPath(source)), "A failed open changed the displayed source folder.");
+                    Check(pathText.Text == Path.GetDirectoryName(Path.GetFullPath(source)), "A failed open changed the displayed source folder.");
                 }
             }
             finally { window.Close(); }

@@ -606,7 +606,7 @@ internal static partial class Program
             }
             finally { window.Close(); }
         });
-        await TestAsync("The compact preview toolbar fits beside the filename and opens its location in File Explorer", async () =>
+        await TestAsync("The compact preview toolbar fits beside the filename and the folder path opens File Explorer", async () =>
         {
             var window = new MainWindow();
             var launched = new List<ProcessStartInfo>();
@@ -614,9 +614,11 @@ internal static partial class Program
             try
             {
                 await ShowLinkedRgbWindowAsync(window);
-                var button = (Button)window.FindName("OpenFileLocationButton");
+                var link = window.WorkingFolderLink;
+                var folder = window.LoadedWorkingFolder;
+                var pathText = (System.Windows.Documents.Run)link.Inlines.Single();
                 window.UpdateLayout();
-                Check(!button.IsVisible, "The file-location button appeared without loaded media.");
+                Check(!folder.IsVisible, "The folder link appeared without loaded media.");
                 string directory = Path.Combine(TemporaryDirectory, "file location, with spaces");
                 Directory.CreateDirectory(directory);
                 string photo = Path.Combine(directory, "location photo.png");
@@ -625,29 +627,34 @@ internal static partial class Program
                 await WaitForPreview(window.Editor);
                 window.UpdateLayout();
                 var nameRow = (FrameworkElement)window.FindName("LoadedFileNameRow");
-                var folder = (TextBlock)window.FindName("LoadedWorkingFolder");
                 Rect Bounds(FrameworkElement element) => element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
                 foreach (double width in new[] { 1280d, window.MinWidth })
                 {
                     window.Width = width;
                     window.UpdateLayout();
-                    Rect location = Bounds(button), name = Bounds(nameRow), picker = Bounds(window.PreviewViewPicker);
+                    Rect name = Bounds(nameRow), picker = Bounds(window.PreviewViewPicker);
                     Rect star = Bounds(window.StarButton), eye = Bounds(window.HoldOriginalButton), path = Bounds(folder);
-                    Check(button.IsVisible && button.IsEnabled && name.Width > 0 && location.Left >= name.Right - 1
-                        && location.Left - name.Right < 12 && location.Right <= picker.Left && picker.Right <= eye.Left && eye.Right <= star.Left
-                        && location.Size == star.Size && eye.Size == star.Size && Math.Abs(location.Top - picker.Top) < 1
-                        && Math.Abs(eye.Top - star.Top) < 1 && path.Top >= location.Bottom - 1
+                    Check(folder.IsVisible && pathText.Text == directory && folder.Inlines.Single() == link
+                        && name.Width > 0 && name.Right <= picker.Left && picker.Right <= eye.Left && eye.Right <= star.Left
+                        && eye.Size == star.Size && Math.Abs(eye.Top - star.Top) < 1 && path.Top >= name.Bottom - 1
                         && Bounds(window.MediaToolbar).Right <= Bounds(window.PreviewSurface).Right + 1,
-                        "The filename, view picker, and icon buttons did not fit in one row above the folder path.");
+                        $"Header at width {width}: path='{pathText.Text}' (expected '{directory}'), visible={folder.IsVisible}, "
+                        + $"name={name}, picker={picker}, eye={eye}, star={star}, folder={path}, toolbar={Bounds(window.MediaToolbar)}, preview={Bounds(window.PreviewSurface)}.");
                 }
-                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(link.Focus(), "The folder path could not receive keyboard focus.");
+                var source = PresentationSource.FromVisual(window)!;
+                var enter = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                link.RaiseEvent(enter);
+                Check(!enter.Handled, "The editor intercepted Enter on the folder link for a review action.");
+                enter.RoutedEvent = Keyboard.KeyDownEvent;
+                link.RaiseEvent(enter);
                 Check(launched.Count == 1 && launched[0].FileName == "explorer.exe" && !launched[0].UseShellExecute
                     && launched[0].Arguments == $"/select,\"{Path.GetFullPath(photo)}\"",
-                    "The folder button did not open File Explorer with the loaded file selected.");
+                    "Enter on the folder path did not open File Explorer with the loaded file selected.");
                 File.Delete(photo);
-                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                link.RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
                 Check(launched.Count == 2 && launched[1].Arguments == $"\"{Path.GetFullPath(directory)}\"",
-                    "The folder button did not fall back to opening the folder after the file was removed.");
+                    "The folder link did not open the containing folder after the file was removed.");
             }
             finally { window.Close(); }
         });
@@ -886,9 +893,26 @@ internal static partial class Program
                 window.UpdateLayout();
                 Check(ribbon.IsVisible && Equals(toggle.Content, "Hide") && ribbon.SelectedIndex == 1 && ReferenceEquals(ribbon.Items[0], firstItem),
                     "Restoring the ribbon lost its current selection or cached items.");
+                void OpenPanels()
+                {
+                    window.PanelToolsButton.IsChecked = true;
+                    window.UpdateLayout();
+                    Check(window.PanelToolsPopup.IsOpen && floatingButton.IsVisible, "The Files action must start in the open Panels menu.");
+                }
+                OpenPanels();
                 Click(floatingButton);
                 var floating = window.FloatingMediaRibbonWindow!;
                 floating.UpdateLayout();
+                window.UpdateLayout();
+                Check(!window.PanelToolsPopup.IsOpen && Mouse.Captured is null,
+                    "Panels kept mouse capture after floating Files; the first title-bar click would dismiss the menu.");
+                // Send the native title-bar Close command once, without moving the user's mouse.
+                SendMessage(new WindowInteropHelper(floating).Handle, 0x0112, 0xF060, 0);
+                Check(!floating.IsVisible && window.FloatingMediaRibbonWindow is null && ReferenceEquals(host.Child, panel)
+                    && ribbon.SelectedIndex == 1, "A single title-bar Close did not dock Files with its selection intact.");
+                OpenPanels();
+                Click(floatingButton);
+                floating = window.FloatingMediaRibbonWindow!;
                 window.UpdateLayout();
                 Check(floating.IsVisible && ReferenceEquals(floating.Owner, window) && !host.IsVisible
                     && ReferenceEquals(Window.GetWindow(ribbon), floating) && ReferenceEquals(floating.Content, panel)
@@ -907,8 +931,10 @@ internal static partial class Program
                 Click(toggle);
                 Check(!floating.IsVisible && Equals(toggle.Content, "Show"), "Floating hide did not update the header Show control.");
                 CheckPhotoHoverHidden(window);
+                OpenPanels();
                 Click(toggle);
-                Check(floating.IsVisible && Equals(toggle.Content, "Hide") && ReferenceEquals(window.FloatingMediaRibbonWindow, floating),
+                Check(!window.PanelToolsPopup.IsOpen && Mouse.Captured is null && floating.IsVisible
+                    && Equals(toggle.Content, "Hide") && ReferenceEquals(window.FloatingMediaRibbonWindow, floating),
                     "Restoring the floating ribbon created a replacement or failed to show it.");
                 Click((Button)window.FindName("DockMediaRibbonButton"));
                 window.UpdateLayout();

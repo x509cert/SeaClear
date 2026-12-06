@@ -346,6 +346,10 @@
                         <CheckBox x:Name="WarnOnUnsavedEditsChoice" Margin="0,16,0,0" Foreground="#E8F0F4"
                                   Content="Warn before exiting with unsaved photo or video edits"
                                   AutomationProperties.AutomationId="WarnOnUnsavedEdits"/>
+                        <CheckBox x:Name="ShowPixelInspectorChoice" Margin="0,16,0,0" Foreground="#E8F0F4"
+                                  Content="Show pixel inspector on hover" AutomationProperties.AutomationId="ShowPixelInspector"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" Margin="0,6,0,0"
+                                   Text="Compare the original and edited color values under the pointer in the preview or fullscreen."/>
                         <CheckBox x:Name="ShowKeyframeOptionsChoice" Content="Show keyframe options"
                                   Foreground="#E8F0F4" Margin="0,16,0,0" AutomationProperties.AutomationId="ShowKeyframeOptions"/>
                         <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" Margin="0,6,0,0"

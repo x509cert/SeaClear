@@ -865,10 +865,11 @@ internal static partial class Program
             var legacy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
             legacy.Remove("Advanced");
             legacy["General"]!.AsObject().Remove("UseHardwareEncoding");
+            legacy["General"]!.AsObject().Remove("ShowPixelInspector");
             File.WriteAllText(path, legacy.ToJsonString());
             var olderSettings = new LlmConnectionStore(path).Load();
-            Check(!olderSettings.Advanced.ShowKeyframeOptions && olderSettings.General.UseHardwareEncoding,
-                "An older config did not default to hidden keyframe options and hardware encoding.");
+            Check(!olderSettings.Advanced.ShowKeyframeOptions && olderSettings.General.UseHardwareEncoding && olderSettings.General.ShowPixelInspector,
+                "An older config did not retain the defaults for keyframe options, hardware encoding, and hover inspection.");
         });
 
         await TestAsync("Configure sits outside AI, works without media, and reuses its tabbed dialog", async () =>

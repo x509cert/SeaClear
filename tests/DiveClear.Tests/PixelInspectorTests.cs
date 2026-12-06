@@ -49,6 +49,50 @@ internal static partial class Program
         using (var stream = File.Create(photo))
             encoder.Save(stream);
 
+        await TestAsync("General can disable and restore hover inspection in the editor and fullscreen", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "inspector-preference", "config.json"));
+            var window = new MainWindow { ConnectionStore = store };
+            window.Show();
+            try
+            {
+                await window.Editor.LoadAsync(photo);
+                await WaitForPreview(window.Editor);
+                window.UpdateLayout();
+                var image = window.EditedPreviewImage;
+                var point = InspectorPoint(window, image, 1, 1);
+                var dialog = new LlmConnectionWindow(store, new LlmConnectionService()) { Owner = window };
+                dialog.Show();
+                dialog.GeneralTab.IsSelected = true;
+                Check(dialog.ShowPixelInspectorChoice.IsChecked == true, "The pixel inspector was not on by default.");
+                dialog.ShowPixelInspectorChoice.IsChecked = false;
+                image.Cursor = Cursors.Hand;
+                Check(window.PixelInspector.Inspect(image, point, false), "An unsaved preference disabled the inspector.");
+                void Save() => dialog.SaveGeneralSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Save();
+                Check(!window.PixelInspector.IsOpen && window.PixelInspector.Inspection is null && image.Cursor == Cursors.Hand
+                    && !window.PixelInspector.Inspect(image, point, true), "Saving Off did not dismiss the popup, restore the cursor, or block Shift sampling.");
+                var restarted = new MainWindow { ConnectionStore = new LlmConnectionStore(store.FilePath) };
+                try { Check(!restarted.Editor.ShowPixelInspector, "A new editor did not retain the saved Off preference."); }
+                finally { restarted.Close(); }
+
+                var fullscreen = new FullscreenWindow(window.Editor) { Owner = window };
+                fullscreen.Show();
+                fullscreen.UpdateLayout();
+                var surface = fullscreen.FullscreenImage;
+                var fullPoint = InspectorPoint(fullscreen, surface, 1, 1);
+                Check(!fullscreen.PixelInspector.Inspect(surface, fullPoint, false), "New fullscreen windows ignored the saved preference.");
+                dialog.ShowPixelInspectorChoice.IsChecked = true;
+                Save();
+                Check(fullscreen.PixelInspector.Inspect(surface, fullPoint, true) && window.PixelInspector.Inspect(image, point, false),
+                    "Saving On did not restore hover inspection in both open windows.");
+                dialog.ShowPixelInspectorChoice.IsChecked = false;
+                Save();
+                Check(!fullscreen.PixelInspector.IsOpen && !window.PixelInspector.IsOpen, "An open inspector survived disabling the preference.");
+            }
+            finally { window.Close(); }
+        });
+
         await TestAsync("Inspector scope cursor has a transparent center and restores each preview's original cursor", async () =>
         {
             byte[] data = PixelInspector.CreateSightCursorData();

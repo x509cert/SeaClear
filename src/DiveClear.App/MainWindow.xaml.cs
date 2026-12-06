@@ -254,6 +254,8 @@ public partial class MainWindow : Window
 
     private void ToggleMediaRibbon_Click(object sender, RoutedEventArgs e)
     {
+        if (mediaRibbonWindow is not null)
+            PanelToolsButton.IsChecked = false;
         HidePhotoHover();
         TogglePanelVisibility(MediaRibbonHost, mediaRibbonWindow);
         UpdateMediaRibbonToggle();
@@ -289,6 +291,7 @@ public partial class MainWindow : Window
 
     private void FloatMediaRibbon_Click(object sender, RoutedEventArgs e)
     {
+        PanelToolsButton.IsChecked = false;
         HidePhotoHover();
         if (mediaRibbonWindow is not null)
         {
@@ -1833,7 +1836,8 @@ public partial class MainWindow : Window
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (VideoTimeline.ContextMenu.IsOpen || PreviewViewPicker.IsDropDownOpen || CancelEditorTool(e)
-            || e.Key == Key.Space && HoldOriginalButton.IsKeyboardFocusWithin)
+            || e.Key == Key.Space && HoldOriginalButton.IsKeyboardFocusWithin
+            || Keyboard.Modifiers == ModifierKeys.None && WorkingFolderLink.IsKeyboardFocused && e.Key is Key.Enter or Key.Space)
             return;
         if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
         {
