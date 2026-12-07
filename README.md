@@ -115,6 +115,8 @@ Signing in does not send a photo. **Save settings** keeps your connection choice
 
 Open **Model ID** to fetch the model list for a saved connection on first use. In **AI photo balance**, open **Image model** to see that provider's recognized photo-editing models, or type an image model ID for this photo. Both pickers use the same local cache. **Configure > General > Update Models** refreshes all saved connections without changing your settings or sending a photo. If a provider is offline, its previous list remains available. A listing does not guarantee access to image editing.
 
+While SeaClear is identifying marine life, requesting restoration advice, or recoloring a photo, the action button changes to **Cancel**. Click it or press **Esc** to stop waiting and keep the dialog open. SeaClear ignores late replies and saves nothing. Canceling cannot recall an image already sent to a provider.
+
 The provider names are disabled while SeaClear waits for browser sign-in. If you close the browser tab or want to switch providers, click **Cancel sign-in** in SeaClear or press **Esc**. To erase a provider's API key and all its local sign-ins, choose **Remove credentials** and confirm. Removal takes effect immediately and leaves the model, default provider, other providers, and YouTube settings unchanged. It does not revoke keys or grants at the provider.
 
 The **YouTube** tab holds your Google OAuth Desktop App Client ID and Secret, Google sign-in/sign-out, and trip defaults for description, tags, and visibility. **Save YouTube settings** saves these independently of LLM edits; secrets and refresh tokens remain encrypted. Export and queue dialogs contain no account configuration.

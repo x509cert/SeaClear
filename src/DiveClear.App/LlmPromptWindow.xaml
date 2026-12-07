@@ -44,6 +44,8 @@
                          AutomationProperties.Name="Optional restoration details" AutomationProperties.AutomationId="RestorationDetails"/>
                 <Button x:Name="RequestButton" Grid.Column="2" Content="Build prompt" IsDefault="True" Click="Request_Click" Padding="14,5" Margin="10,0,0,0"
                         AutomationProperties.AutomationId="RestorationRequest"/>
+                <Button x:Name="CancelRequestButton" Grid.Column="2" Content="Cancel request (Esc)" Click="CancelRequest_Click" Padding="14,5" Margin="10,0,0,0"
+                        Visibility="Collapsed" AutomationProperties.AutomationId="RestorationCancel"/>
                 <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Foreground="#9EB2BE" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"
                            Text="Optional: lighting, location, problems, or desired look."/>
                 <RadioButton x:Name="UseLlmChoice" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0" GroupName="RequestMode" Content="Use configured LLM (send prompt and images)"
@@ -107,7 +109,6 @@
             </Grid>
         </Grid>
         <WrapPanel Grid.Row="3" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="CancelRequestButton" Content="Cancel request" Click="CancelRequest_Click" Margin="0,0,8,0" Visibility="Collapsed"/>
             <Button x:Name="CopyAllButton" Content="Copy Prompt (All)" Click="CopyAll_Click" Margin="0,0,8,0"
                     ToolTip="Copy the text, the formatted prompt with images A and B, and the combined picture"
                     AutomationProperties.AutomationId="LlmPromptCopyAll"/>

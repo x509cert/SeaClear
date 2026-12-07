@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DiveClear.App;
@@ -517,8 +518,14 @@ internal static partial class Program
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var oldRequest = dialog.IdentificationTask;
                 Check(!dialog.LocationText.IsEnabled && dialog.CancelRequestButton.IsEnabled
+                    && dialog.CancelRequestButton.IsVisible && !dialog.BuildButton.IsVisible
                     && dialog.WaitingProgress.IsVisible && dialog.WaitingProgress.IsIndeterminate,
                     "Identification did not expose cancellation and an animated waiting indicator.");
+                var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(dialog)!, 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                dialog.RaiseEvent(escape);
+                Check(escape.Handled && dialog.IsVisible && dialog.BuildButton.IsEnabled && !dialog.CancelRequestButton.IsVisible,
+                    "Escape did not stop identification in place.");
                 dialog.ShowStill(still with { Path = @"C:\dives\new still.mp4", VideoSeconds = 20 });
                 stale.SetResult(LlmReply("""{"output":[{"content":[{"type":"output_text","text":"Stale identification"}]}]}"""));
                 await oldRequest;

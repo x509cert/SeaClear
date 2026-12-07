@@ -57,6 +57,8 @@
                 <Button x:Name="BuildButton" Grid.Column="2" Content="Build prompt" IsDefault="True" Click="Build_Click" Margin="10,0,0,0" Padding="14,5"
                         ToolTip="Build the Marine Life prompt for this location and still (Enter)"
                         AutomationProperties.AutomationId="IdentifyBuild"/>
+                <Button x:Name="CancelRequestButton" Grid.Column="2" Content="Cancel identification (Esc)" Click="CancelRequest_Click"
+                        Margin="10,0,0,0" Padding="14,5" Visibility="Collapsed" IsEnabled="False" AutomationProperties.AutomationId="IdentifyCancel"/>
                 <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Foreground="#9EB2BE" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"
                            Text="Choose a saved dive site or type a location for this request. Add saves it for future dives. Leave blank if unknown. SeaClear does not read GPS tags."/>
                 <RadioButton x:Name="UseLlmChoice" GroupName="RequestMode" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0"
@@ -142,8 +144,6 @@
             </Grid>
         </Grid>
         <WrapPanel Grid.Row="3" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="CancelRequestButton" Content="Cancel identification" Click="CancelRequest_Click" Margin="0,0,8,0"
-                    Visibility="Collapsed" IsEnabled="False" AutomationProperties.AutomationId="IdentifyCancel"/>
             <Button x:Name="CopyAllButton" Content="Copy Prompt (All)" Click="CopyAll_Click" Margin="0,0,8,0" IsEnabled="False"
                     ToolTip="Copy the text, the formatted prompt with the image, and the image"
                     AutomationProperties.AutomationId="IdentifyCopyAll"/>

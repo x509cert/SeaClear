@@ -219,7 +219,16 @@ internal static partial class Program
                     && !dialog.WaitingProgress.IsIndeterminate && dialog.UseLlmChoice.IsEnabled,
                     "An empty/incomplete LLM response escaped Restoration's error handling or hid the reason.");
                 dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                dialog.CancelRequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.CancelRequestButton.IsVisible && !dialog.RequestButton.IsVisible, "Cancel did not replace the restoration action.");
+                if (defaultProvider == LlmProvider.Claude)
+                {
+                    var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(dialog)!, 0, Key.Escape)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                    dialog.RaiseEvent(escape);
+                    Check(escape.Handled && dialog.IsVisible, "Escape closed Restoration instead of canceling.");
+                }
+                else
+                    dialog.CancelRequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await dialog.RequestTask;
                 Check(dialog.CopyStatus.Text == "Restoration request canceled." && !dialog.WaitingProgress.IsIndeterminate
                     && dialog.UseLlmChoice.IsEnabled, "Cancel did not stop the request and restore its controls.");

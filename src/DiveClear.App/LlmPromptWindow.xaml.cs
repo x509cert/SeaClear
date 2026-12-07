@@ -162,6 +162,7 @@ public partial class LlmPromptWindow : Window
     {
         UseLlmChoice.IsEnabled = !pending && connection is not null;
         ClipboardChoice.IsEnabled = RequestButton.IsEnabled = !pending;
+        RequestButton.Visibility = pending ? Visibility.Collapsed : Visibility.Visible;
         DetailsText.IsEnabled = !pending && buildPrompt is not null;
         CancelRequestButton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
         WaitingProgress.IsIndeterminate = pending;
@@ -253,7 +254,15 @@ public partial class LlmPromptWindow : Window
         if (!loadingConnection)
             UpdateMode();
     }
-    private void CancelRequest_Click(object sender, RoutedEventArgs e) => requesting?.Cancel();
+    private void CancelRequest_Click(object sender, RoutedEventArgs e) => StopRequest();
+
+    private void StopRequest()
+    {
+        if (requesting is null) return;
+        CancelRequest();
+        SetCopyEnabled(Prompt is not null);
+        CopyStatus.Text = "Restoration request canceled.";
+    }
 
     private void Details_Changed(object sender, TextChangedEventArgs e)
     {
@@ -315,7 +324,10 @@ public partial class LlmPromptWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            Close();
+            if (requesting is not null)
+                StopRequest();
+            else if (!e.IsRepeat)
+                Close();
             e.Handled = true;
         }
     }

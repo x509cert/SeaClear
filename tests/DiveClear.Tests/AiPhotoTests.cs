@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DiveClear.App;
@@ -221,9 +222,17 @@ internal static partial class Program
                     "The second approval overwrote a copy, missed a new file, or reset the video filter.");
 
                 var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var late = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                int attempts = 0;
                 using var waiting = new HttpClient(new LlmTestHandler(async (_, token) =>
                 {
-                    entered.SetResult();
+                    if (Interlocked.Increment(ref attempts) == 1)
+                    {
+                        entered.SetResult();
+                        await late.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Check(token.IsCancellationRequested, "Cancel did not reach the photo provider.");
+                        return LlmReply(goodReply);
+                    }
                     await Task.Delay(Timeout.Infinite, token);
                     return LlmReply("{}");
                 }));
@@ -231,8 +240,23 @@ internal static partial class Program
                 canceled.Show();
                 Task pending = canceled.RequestAsync();
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                canceled.Close();
+                Check(canceled.CancelButton.IsVisible && !canceled.RequestButton.IsVisible, "Cancel did not replace Send.");
+                canceled.CancelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(canceled.IsVisible && canceled.RequestButton.IsEnabled && !canceled.SaveButton.IsEnabled, "Cancel did not allow a retry.");
+                Task retry = canceled.RequestAsync();
+                late.SetResult();
                 await pending.WaitAsync(TimeSpan.FromSeconds(10));
+                Check(canceled.CancelButton.IsVisible && !canceled.RequestButton.IsEnabled && canceled.AiImage.Source is null,
+                    "A canceled reply overwrote the active retry.");
+                var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(canceled)!, 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                canceled.RaiseEvent(escape);
+                await retry.WaitAsync(TimeSpan.FromSeconds(10));
+                Check(escape.Handled && canceled.IsVisible && canceled.StatusText.Text.Contains("canceled") && !canceled.SaveButton.IsEnabled,
+                    "Escape did not cancel recoloring in place.");
+                Task closing = canceled.RequestAsync();
+                canceled.Close();
+                await closing.WaitAsync(TimeSpan.FromSeconds(10));
                 Check(canceled.AiImage.Source is null && editor.ActivityLog.SavedCount == 2, "Closing a pending request published a result.");
 
                 string video = Path.Combine(TemporaryDirectory, "ai-balance-video.mp4");

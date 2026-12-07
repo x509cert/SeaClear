@@ -264,6 +264,7 @@ public partial class IdentifyWindow : Window
     private void SetRequestPending(bool pending)
     {
         LocationControls.IsEnabled = BuildButton.IsEnabled = !pending;
+        BuildButton.Visibility = pending ? Visibility.Collapsed : Visibility.Visible;
         UseLlmChoice.IsEnabled = !pending && connection is not null;
         ClipboardChoice.IsEnabled = !pending;
         CancelRequestButton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
@@ -393,7 +394,15 @@ public partial class IdentifyWindow : Window
         if (!loadingConnection)
             UpdateMode();
     }
-    private void CancelRequest_Click(object sender, RoutedEventArgs e) => identifying?.Cancel();
+    private void CancelRequest_Click(object sender, RoutedEventArgs e) => StopIdentification();
+
+    private void StopIdentification()
+    {
+        if (identifying is null) return;
+        CancelIdentification();
+        SetStatus("Marine Life identification canceled.");
+        IdentificationStatus?.Invoke(CopyStatus.Text);
+    }
     private void CopyAll_Click(object sender, RoutedEventArgs e) => Copy(LlmPromptParts.All);
     private void CopyText_Click(object sender, RoutedEventArgs e) => Copy(LlmPromptParts.Text);
     private void CopyImage_Click(object sender, RoutedEventArgs e) => Copy(LlmPromptParts.Image);
@@ -403,7 +412,10 @@ public partial class IdentifyWindow : Window
     {
         if (e.Key == Key.Escape && !LocationText.IsDropDownOpen)
         {
-            Close();
+            if (identifying is not null)
+                StopIdentification();
+            else if (!e.IsRepeat)
+                Close();
             e.Handled = true;
         }
     }

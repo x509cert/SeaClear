@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using DiveClear.Core;
 
@@ -28,6 +29,7 @@ public partial class AiPhotoWindow : Window
 
     private ProviderOption? Selected => ProviderPicker.SelectedItem as ProviderOption;
     private CancellationTokenSource? pending;
+    private bool savingCopy;
     private CancellationTokenSource? catalogRequest;
     private bool settingModels, modelEdited;
     internal Task ModelUpdateTask { get; private set; } = Task.CompletedTask;
@@ -299,9 +301,10 @@ public partial class AiPhotoWindow : Window
         SaveButton.IsEnabled = false;
     }
 
-    private void SetBusy(CancellationTokenSource? operation)
+    private void SetBusy(CancellationTokenSource? operation, bool saving = false)
     {
         pending = operation;
+        savingCopy = saving;
         Conditions.IsEnabled = operation is null;
         ProviderPicker.IsEnabled = ConfigureButton.IsEnabled = operation is null;
         ImageModelPicker.IsEnabled = operation is null && Selected is { Problem: null };
@@ -312,6 +315,9 @@ public partial class AiPhotoWindow : Window
             RefreshProviders();
         UpdateSendButton();
         SaveButton.IsEnabled = operation is null && approvedImage is not null;
+        RequestButton.Visibility = operation is null ? Visibility.Visible : Visibility.Collapsed;
+        CancelButton.Content = saving ? "Cancel save (Esc)" : "Cancel color balance (Esc)";
+        CancelButton.IsEnabled = operation is not null;
         CancelButton.Visibility = operation is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -350,15 +356,20 @@ public partial class AiPhotoWindow : Window
             approvedImage = result;
             StatusText.Text = $"{option.Provider} ({model}) returned a {result.PixelWidth} x {result.PixelHeight} image. Compare it before saving a PNG beside {Path.GetFileName(path)}.";
         }
-        catch (OperationCanceledException) { StatusText.Text = "Request canceled. Nothing was saved."; }
+        catch (OperationCanceledException)
+        {
+            if (pending == operation && !closed)
+                StatusText.Text = "Color balance canceled. Nothing was saved.";
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException
             or InvalidOperationException or ArgumentException or TimeoutException or JsonException or FormatException or NotSupportedException
             or System.Runtime.InteropServices.COMException)
         {
-            StatusText.Text = ex is JsonException or FormatException or NotSupportedException or System.Runtime.InteropServices.COMException
-                ? "The provider returned an unreadable image or response. Nothing was saved." : ex.Message;
+            if (pending == operation && !closed)
+                StatusText.Text = ex is JsonException or FormatException or NotSupportedException or System.Runtime.InteropServices.COMException
+                    ? "The provider returned an unreadable image or response. Nothing was saved." : ex.Message;
         }
-        finally { SetBusy(null); }
+        finally { if (pending == operation) SetBusy(null); }
     }
 
     private async void Save_Click(object sender, RoutedEventArgs e) => await SaveAsync();
@@ -368,7 +379,7 @@ public partial class AiPhotoWindow : Window
         if (closed || pending is not null || approvedImage is not { } approved || !SamePhoto)
             return;
         using var operation = new CancellationTokenSource();
-        SetBusy(operation);
+        SetBusy(operation, saving: true);
         string? saved = null;
         try
         {
@@ -403,6 +414,31 @@ public partial class AiPhotoWindow : Window
         finally { SetBusy(null); }
     }
 
-    private void Cancel_Click(object sender, RoutedEventArgs e) => pending?.Cancel();
+    private void StopOperation()
+    {
+        if (pending is null || !CancelButton.IsVisible || pending.IsCancellationRequested)
+            return;
+        if (savingCopy)
+        {
+            CancelButton.IsEnabled = false;
+            StatusText.Text = "Canceling save...";
+            pending.Cancel();
+            return;
+        }
+        var operation = pending;
+        operation.Cancel();
+        SetBusy(null);
+        StatusText.Text = "Color balance canceled. Nothing was saved.";
+    }
+
+    private void Cancel_Click(object sender, RoutedEventArgs e) => StopOperation();
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || pending is null)
+            return;
+        StopOperation();
+        e.Handled = true;
+    }
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 }
