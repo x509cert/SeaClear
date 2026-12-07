@@ -14,6 +14,25 @@ internal static partial class Program
 {
     private static async Task RunAiPhotoTests()
     {
+        Test("AI versions link to the exact source and re-editing a version does not nest output folders", () =>
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(TemporaryDirectory, "AI versions")).FullName;
+            string first = CreateFixture(Path.Combine(folder, "reef.png"), 20, 15);
+            string second = CreateFixture(Path.Combine(folder, "reef.jpg"), 20, 15);
+            var pixels = PhotoService.Load(first, false).ToBitmap();
+            string Save(string source)
+            {
+                var file = new FileInfo(source);
+                return AiPhotoCorrection.SaveCopy(source, file.Length, file.LastWriteTimeUtc, pixels, default);
+            }
+            string a = Save(first), b = Save(second), c = Save(b);
+            var items = MediaItem.ReadFolder(folder);
+            Check(items.Length == 2 && items.Single(i => i.Path == first).AiVersions.SequenceEqual([a])
+                && items.Single(i => i.Path == second).AiVersions.SequenceEqual([b, c])
+                && c == Path.Combine(folder, "Corrected", "AI", "reef.02.ai-corrected.png"),
+                "An approved version was nested, lost, or associated with the wrong source.");
+        });
+
         await TestAsync("Photo recovery discovers image models, shares General's cache, and sends only the explicitly selected edit", async () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "photo catalog", "config.json"));
@@ -49,6 +68,20 @@ internal static partial class Program
                 await owner.Editor.LoadAsync(CreateFixture("catalog reef.png", 80, 50));
                 var photo = new AiPhotoWindow(owner.Editor, store, service) { Owner = owner };
                 photo.Show();
+                photo.Width = photo.MinWidth;
+                photo.Height = photo.MinHeight;
+                photo.UpdateLayout();
+                Check(!photo.PromptDetails.IsExpanded && !photo.SaveButton.IsVisible && photo.RequestButton.IsVisible && photo.Disclosure.IsVisible,
+                    "Opening photo balance did not prioritize the comparison and show the upload destination.");
+                photo.PromptDetails.IsExpanded = true;
+                photo.UpdateLayout();
+                Check(photo.PromptText.IsVisible && photo.PromptText.IsReadOnly && photo.PromptText.Text.Length > 0
+                    && photo.PromptText.Background is SolidColorBrush promptBackground && promptBackground.Color == Color.FromRgb(0x14, 0x21, 0x2A)
+                    && photo.OriginalImage.ActualHeight > 30 && photo.RequestButton.TranslatePoint(new Point(0, photo.RequestButton.ActualHeight), photo).Y <= photo.ActualHeight,
+                    "The expanded dark prompt obscured the comparison or clipped the action at minimum size.");
+                photo.WindowState = WindowState.Maximized;
+                photo.PromptDetails.IsExpanded = false;
+                photo.UpdateLayout();
                 photo.ImageModelPicker.IsDropDownOpen = true;
                 await photo.ModelUpdateTask;
                 photo.ImageModelPicker.IsDropDownOpen = false;
@@ -68,7 +101,7 @@ internal static partial class Program
                 Check(photo.ImageModelPicker.Items.Contains("gpt-image-three") && photo.ImageModelPicker.Text == "gpt-image-two"
                     && lists == 2 && edits == 0, "Refreshing discarded the selection or did not reuse General's cache.");
                 await photo.RequestAsync();
-                Check(edits == 1 && photo.SaveButton.IsEnabled && store.Load() == settings, "Selecting an image model changed defaults or failed to return an edit.");
+                Check(edits == 1 && photo.SaveButton.IsVisible && photo.SaveButton.IsEnabled && store.Load() == settings, "Selecting an image model changed defaults or failed to offer saving the result.");
                 photo.Close();
                 photo = new AiPhotoWindow(owner.Editor, store, service) { Owner = owner };
                 photo.Show();
@@ -116,7 +149,8 @@ internal static partial class Program
         {
             string folder = Directory.CreateDirectory(Path.Combine(TemporaryDirectory, "AI photo files")).FullName;
             string source = CreateFixture(Path.Combine(folder, "reef.png"), 1800, 40);
-            string saved = Path.ChangeExtension(source, "ai-corrected.png");
+            string outputs = Path.Combine(folder, "Corrected", "AI");
+            string saved = Path.Combine(outputs, "reef.ai-corrected.png");
             byte[] originalBytes = File.ReadAllBytes(source);
             var owner = new MainWindow();
             await ShowLinkedRgbWindowAsync(owner);
@@ -184,7 +218,10 @@ internal static partial class Program
                     && ReadPixels((BitmapSource)dialog.EditedImage.Source).SequenceEqual(ReadPixels(PhotoService.Correct(preview, edits).ToBitmap(90)))
                     && dialog.AiImage.Source is BitmapSource balanced && ReadPixels(balanced).SequenceEqual(generated.Pixels)
                     && dialog.SaveButton.IsEnabled && !File.Exists(saved), "The three previews, upload, or approval boundary were incorrect.");
-                await dialog.SaveAsync();
+                Check(!dialog.SaveNextButton.IsVisible, "A standalone photo offered to advance a nonexistent queue.");
+                var saving = dialog.SaveAsync(openCopy: true);
+                Check(!dialog.WaitingProgress.IsVisible && !dialog.WaitingProgress.IsIndeterminate, "Saving a local copy showed the AI waiting indicator.");
+                await saving;
                 var output = PhotoService.Load(saved, false);
                 Check(output.Width == generated.Width && output.Height == generated.Height && output.Pixels.SequenceEqual(generated.Pixels)
                     && File.ReadAllBytes(source).SequenceEqual(originalBytes) && editor.ActivityLog.Entries[0].Path == saved,
@@ -192,16 +229,18 @@ internal static partial class Program
                 void CheckOpenedCopy(string expected)
                 {
                     owner.UpdateLayout();
-                    Check(!dialog.IsVisible && editor.FolderPath == folder && editor.SourcePath == expected
+                    Check(!dialog.IsVisible && editor.FolderPath == outputs && editor.SourcePath == expected
                         && owner.MediaRibbon.SelectedItem is MediaItem tile && tile.Path == expected
                         && editor.MediaItems[editor.SelectedMediaIndex] == tile && ReadPixels(editor.Preview!).SequenceEqual(generated.Pixels),
                         "Save did not close the dialog, select the published file in the ribbon, and display it as saved.");
                 }
                 CheckOpenedCopy(saved);
                 byte[] previousCopy = File.ReadAllBytes(saved);
-                await editor.SelectMediaAsync(editor.MediaItems.IndexOf(editor.MediaItems.Single(item => item.Path == source)));
+                string nextPhoto = CreateFixture(Path.Combine(folder, "starfish.png"), 40, 30);
+                await editor.OpenFolderAsync(folder, source);
+                var sourceTile = editor.MediaItems.Single(item => item.Path == source);
+                Check(sourceTile.HasAiVersions && sourceTile.AiVersions.SequenceEqual([saved]), "Reopening the source folder lost its saved-version badge.");
                 editor.ShowVideos = false;
-                editor.ShowPhotos = false;
                 dialog = new AiPhotoWindow(editor, store, new LlmConnectionService(client)) { Owner = owner };
                 dialog.Show();
                 dialog.TemplatePath = Path.Combine(TemporaryDirectory, "my-photo-prompt.md");
@@ -214,12 +253,26 @@ internal static partial class Program
                     "A rejected response changed the selected photo or left a stale result available to save.");
                 reply = goodReply;
                 await dialog.RequestAsync();
-                string newNeighbor = CreateFixture(Path.Combine(folder, "other.png"), 40, 30);
-                await dialog.SaveAsync();
-                CheckOpenedCopy(Path.ChangeExtension(source, "01.ai-corrected.png"));
-                Check(File.ReadAllBytes(saved).SequenceEqual(previousCopy) && editor.ShowPhotos && !editor.ShowVideos
-                    && editor.MediaItems.Count == 4 && editor.MediaItems.Any(item => item.Path == newNeighbor),
-                    "The second approval overwrote a copy, missed a new file, or reset the video filter.");
+                var displayedResult = dialog.AiImage.Source;
+                reply = """{"output":[]}""";
+                await dialog.RequestAsync();
+                Check(ReferenceEquals(displayedResult, dialog.AiImage.Source) && dialog.SaveNextButton.IsEnabled,
+                    "A failed retry discarded the last successful result.");
+                Check(dialog.SaveNextButton.IsVisible, "A folder review did not offer Save & next.");
+                await dialog.SaveAsync(openCopy: false);
+                Check(!dialog.IsVisible && editor.SourcePath == nextPhoto && editor.FolderPath == folder && File.ReadAllBytes(saved).SequenceEqual(previousCopy)
+                    && editor.ShowPhotos && !editor.ShowVideos && editor.MediaItems.Count == 2
+                    && sourceTile.AiVersions.SequenceEqual([saved, Path.Combine(outputs, "reef.01.ai-corrected.png")])
+                    && File.ReadAllBytes(source).SequenceEqual(originalBytes),
+                    "Save & next changed the original, overwrote a version, or left the source queue.");
+                reply = goodReply;
+                dialog = new AiPhotoWindow(editor, store, new LlmConnectionService(client)) { Owner = owner };
+                dialog.Show();
+                await dialog.RequestAsync();
+                Check(Equals(dialog.SaveNextButton.Content, "Save AI copy & finish"), "The last photo offered a nonexistent next photo.");
+                await dialog.SaveAsync(openCopy: false);
+                Check(!dialog.IsVisible && editor.SourcePath == nextPhoto && editor.MediaItems.Count == 2
+                    && editor.MediaItems[editor.SelectedMediaIndex].HasAiVersions, "Finishing moved the last source or lost its version badge.");
 
                 var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var late = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -241,11 +294,14 @@ internal static partial class Program
                 Task pending = canceled.RequestAsync();
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 Check(canceled.CancelButton.IsVisible && !canceled.RequestButton.IsVisible, "Cancel did not replace Send.");
+                Check(canceled.WaitingProgress.IsVisible && canceled.WaitingProgress.IsIndeterminate, "No animated indicator while awaiting the provider.");
                 canceled.CancelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!canceled.WaitingProgress.IsVisible && !canceled.WaitingProgress.IsIndeterminate, "Cancel did not stop the AI waiting indicator.");
                 Check(canceled.IsVisible && canceled.RequestButton.IsEnabled && !canceled.SaveButton.IsEnabled, "Cancel did not allow a retry.");
                 Task retry = canceled.RequestAsync();
                 late.SetResult();
                 await pending.WaitAsync(TimeSpan.FromSeconds(10));
+                Check(canceled.WaitingProgress.IsVisible && canceled.WaitingProgress.IsIndeterminate, "A late reply stopped the retry's waiting indicator.");
                 Check(canceled.CancelButton.IsVisible && !canceled.RequestButton.IsEnabled && canceled.AiImage.Source is null,
                     "A canceled reply overwrote the active retry.");
                 var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(canceled)!, 0, Key.Escape)
@@ -257,7 +313,7 @@ internal static partial class Program
                 Task closing = canceled.RequestAsync();
                 canceled.Close();
                 await closing.WaitAsync(TimeSpan.FromSeconds(10));
-                Check(canceled.AiImage.Source is null && editor.ActivityLog.SavedCount == 2, "Closing a pending request published a result.");
+                Check(canceled.AiImage.Source is null && editor.ActivityLog.SavedCount == 3, "Closing a pending request published a result.");
 
                 string video = Path.Combine(TemporaryDirectory, "ai-balance-video.mp4");
                 await RunVideoToolAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=s=64x48:r=5:d=1", "-c:v", "libx264", video]);
@@ -310,19 +366,11 @@ internal static partial class Program
                 store.Save(config with { SelectedProvider = LlmProvider.Claude });
                 Check(!dialog.RequestButton.IsEnabled && dialog.Disclosure.Text.Contains("Claude"),
                     "An unsupported new default did not disable sending.");
-                var changeDefault = dialog.Dispatcher.InvokeAsync(() =>
+                store.Save(config with
                 {
-                    var settings = dialog.OwnedWindows.OfType<LlmConnectionWindow>().Single();
-                    try
-                    {
-                        settings.ProviderChoice.SelectedValue = LlmProvider.Gemini;
-                        settings.ModelText.Text = "gemini-image-test";
-                        settings.MakeDefaultButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    }
-                    finally { settings.Close(); }
+                    SelectedProvider = LlmProvider.Gemini,
+                    Gemini = config.Gemini with { Model = "gemini-image-test" }
                 });
-                dialog.ConfigureButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await changeDefault.Task;
                 Check(dialog.RequestButton.IsEnabled && dialog.Disclosure.Text.Contains("Gemini (gemini-image-test)")
                     && calls.Count == 2 && dialog.PromptText.Text == prompt, "Saving a working default did not re-enable Send for the same photo.");
                 await dialog.RequestAsync();

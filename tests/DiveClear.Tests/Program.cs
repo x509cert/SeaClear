@@ -2636,13 +2636,12 @@ internal static partial class Program
                     "The welcome screen did not display the SeaClear logo.");
                 var helpButton = (Button)window.FindName("HelpButton");
                 var chooseFolderButton = (Button)window.FindName("ChooseFolderButton");
-                var actions = (Grid)window.FindName("WelcomeActionsGrid");
                 window.UpdateLayout();
                 Check(window.FindName("StartupHardwareTrigger") is null && window.FindName("StartupHardwarePopup") is null
-                    && Math.Abs(helpButton.TranslatePoint(new Point(), window).X - actions.TranslatePoint(new Point(), window).X) < 1
-                    && helpButton.TranslatePoint(new Point(helpButton.ActualWidth, 0), window).X
-                        < chooseFolderButton.TranslatePoint(new Point(), window).X,
-                    "Welcome controls should align Help flush left and Choose a folder flush right, without the technical hover popup.");
+                    && Math.Abs(chooseFolderButton.TranslatePoint(new Point(), emptyIcon).X) < 1
+                    && Math.Abs(helpButton.TranslatePoint(new Point(), emptyIcon).X) < 1
+                    && helpButton.TranslatePoint(new Point(), chooseFolderButton).Y >= chooseFolderButton.ActualHeight,
+                    "Choose a folder should align with the welcome heading, with Help below it and no technical hover popup.");
                 double height = window.Height;
                 try
                 {

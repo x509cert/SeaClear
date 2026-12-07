@@ -997,6 +997,25 @@ public partial class MainWindow : Window
             MediaRibbon.ScrollIntoView(Editor.MediaItems[Editor.SelectedMediaIndex]);
     }
 
+    private void AiVersions_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: MediaItem item } button || !Editor.CanOpen)
+            return;
+        HidePhotoHover();
+        var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (string path in item.AiVersions)
+        {
+            var version = new MenuItem { Header = Path.GetFileName(path) };
+            version.Click += async (_, _) =>
+            {
+                if (!await Editor.OpenSavedPhotoAsync(path))
+                    Editor.ReportStatus($"Could not open the saved AI version: {path}");
+            };
+            menu.Items.Add(version);
+        }
+        menu.IsOpen = true;
+    }
+
     private async void MediaPhoto_MouseEnter(object sender, MouseEventArgs e)
     {
         if (sender is not ListBoxItem { DataContext: MediaItem item } tile || ReferenceEquals(hoveredPhoto, item))

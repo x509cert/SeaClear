@@ -47,6 +47,9 @@ public partial class AiPhotoWindow : Window
         this.service = service;
         original = frame;
         path = source;
+        SaveNextButton.Visibility = InSourceQueue ? Visibility.Visible : Visibility.Collapsed;
+        if (NextSourcePhoto is null)
+            SaveNextButton.Content = "Save AI copy & finish";
         var file = new FileInfo(source);
         length = file.Length;
         lastWrite = file.LastWriteTimeUtc;
@@ -187,8 +190,7 @@ public partial class AiPhotoWindow : Window
             try
             {
                 var target = LlmConnectionService.GetPhotoEditTarget(option.Provider, option.Profile, ImageModelPicker.Text);
-                Disclosure.Text = $"Send the original preview and prompt to {option.Provider} ({target.Model}) at {target.Endpoint}. Charges may apply. "
-                    + "Check the returned image for changes to detail or framing before saving.";
+                Disclosure.Text = $"Send shares the original preview and prompt with {option.Provider} ({target.Model}) at {target.Endpoint}. Charges may apply.";
             }
             catch (ArgumentException ex) { problem = ex.Message; }
         }
@@ -237,12 +239,6 @@ public partial class AiPhotoWindow : Window
         finally { if (catalogRequest == request) catalogRequest = null; }
     }
 
-    private void Configure_Click(object sender, RoutedEventArgs e)
-    {
-        catalogRequest?.Cancel();
-        new LlmConnectionWindow(store, service) { Owner = this }.ShowDialog();
-    }
-
     private void UpdateSendButton() =>
         RequestButton.IsEnabled = pending is null && Selected is { Problem: null } && PromptText.Text.Length > 0
             && ImageModelPicker.Text.Trim() is { Length: > 0 and <= 512 } model && !model.Any(char.IsControl);
@@ -250,6 +246,9 @@ public partial class AiPhotoWindow : Window
     internal string TemplatePath { get; set; } = AiPhotoCorrection.TemplatePath;
 
     private bool SamePhoto => editor.CanRebalancePhoto && ReferenceEquals(original, editor.OriginalFrame) && editor.SourcePath == path;
+    private bool InSourceQueue => editor.SelectedMediaIndex >= 0 && editor.FolderPath is { } folder && !AiPhotoCorrection.IsOutputFolder(folder);
+    private MediaItem? NextSourcePhoto => InSourceQueue ? editor.MediaItems.Skip(editor.SelectedMediaIndex + 1)
+        .FirstOrDefault(item => !item.IsVideo && !item.FileName.EndsWith(AiPhotoCorrection.CopySuffix, StringComparison.OrdinalIgnoreCase)) : null;
 
     private void Conditions_Changed(object sender, TextChangedEventArgs e)
     {
@@ -284,7 +283,7 @@ public partial class AiPhotoWindow : Window
         {
             PromptText.Text = AiPhotoCorrection.BuildPrompt(TemplatePath, depth, WaterInput.Text);
             UpdateSendButton();
-            StatusText.Text = "Review the prompt before sending. To change it, edit PhotoRebalancePrompt.md beside SeaClear.exe and click Reload prompt.";
+            StatusText.Text = "Depth and ocean conditions are optional. Nothing is sent until you choose Send.";
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -298,15 +297,20 @@ public partial class AiPhotoWindow : Window
     {
         approvedImage = null;
         AiImage.Source = null;
-        SaveButton.IsEnabled = false;
+        ResultCaption.Text = "AI color balance";
+        RequestButton.Content = "Send for color balance";
+        SaveButton.IsEnabled = SaveNextButton.IsEnabled = false;
     }
 
     private void SetBusy(CancellationTokenSource? operation, bool saving = false)
     {
         pending = operation;
         savingCopy = saving;
+        bool waitingForAi = operation is not null && !saving;
+        WaitingProgress.IsIndeterminate = waitingForAi;
+        WaitingProgress.Visibility = waitingForAi ? Visibility.Visible : Visibility.Collapsed;
         Conditions.IsEnabled = operation is null;
-        ProviderPicker.IsEnabled = ConfigureButton.IsEnabled = operation is null;
+        ProviderPicker.IsEnabled = operation is null;
         ImageModelPicker.IsEnabled = operation is null && Selected is { Problem: null };
         if (operation is not null)
             catalogRequest?.Cancel();
@@ -314,7 +318,7 @@ public partial class AiPhotoWindow : Window
         if (operation is null)
             RefreshProviders();
         UpdateSendButton();
-        SaveButton.IsEnabled = operation is null && approvedImage is not null;
+        SaveButton.IsEnabled = SaveNextButton.IsEnabled = operation is null && approvedImage is not null;
         RequestButton.Visibility = operation is null ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.Content = saving ? "Cancel save (Esc)" : "Cancel color balance (Esc)";
         CancelButton.IsEnabled = operation is not null;
@@ -337,7 +341,6 @@ public partial class AiPhotoWindow : Window
             StatusText.Text = "The saved AI connection changed. Review the provider and model, then click Send.";
             return;
         }
-        ClearResult();
         using var operation = new CancellationTokenSource();
         var token = operation.Token;
         SetBusy(operation);
@@ -354,7 +357,9 @@ public partial class AiPhotoWindow : Window
                 throw new InvalidOperationException("The selected photo changed. Reopen AI photo balance.");
             AiImage.Source = result;
             approvedImage = result;
-            StatusText.Text = $"{option.Provider} ({model}) returned a {result.PixelWidth} x {result.PixelHeight} image. Compare it before saving a PNG beside {Path.GetFileName(path)}.";
+            ResultCaption.Text = $"AI color balance: {option.Provider} ({model})";
+            RequestButton.Content = "Retry with selected model";
+            StatusText.Text = $"Compare the {result.PixelWidth} x {result.PixelHeight} result for changes to color, detail, or framing before saving in Corrected\\AI.";
         }
         catch (OperationCanceledException)
         {
@@ -372,11 +377,12 @@ public partial class AiPhotoWindow : Window
         finally { if (pending == operation) SetBusy(null); }
     }
 
-    private async void Save_Click(object sender, RoutedEventArgs e) => await SaveAsync();
+    private async void Save_Click(object sender, RoutedEventArgs e) => await SaveAsync(openCopy: true);
+    private async void SaveNext_Click(object sender, RoutedEventArgs e) => await SaveAsync(openCopy: false);
 
-    internal async Task SaveAsync()
+    internal async Task SaveAsync(bool openCopy)
     {
-        if (closed || pending is not null || approvedImage is not { } approved || !SamePhoto)
+        if (closed || pending is not null || approvedImage is not { } approved || !SamePhoto || (!openCopy && !InSourceQueue))
             return;
         using var operation = new CancellationTokenSource();
         SetBusy(operation, saving: true);
@@ -390,19 +396,33 @@ public partial class AiPhotoWindow : Window
             editor.ReportStatus($"Saved AI color balance: {saved}");
             if (closed || !SamePhoto)
                 return;
+            if (InSourceQueue)
+                editor.MediaItems[editor.SelectedMediaIndex].AddAiVersion(saved);
             CancelButton.Visibility = Visibility.Collapsed;
-            StatusText.Text = "Refreshing files and opening the saved AI photo...";
-            if (await editor.OpenSavedPhotoAsync(saved))
+            if (openCopy)
             {
+                StatusText.Text = "Opening the saved AI photo...";
+                if (!await editor.OpenSavedPhotoAsync(saved))
+                {
+                    StatusText.Text = $"Saved the AI copy to {saved}, but could not open it.";
+                    editor.ReportStatus(StatusText.Text);
+                    return;
+                }
                 editor.ReportStatus($"Saved and opened AI color balance: {saved}");
-                if (!closed)
-                    Close();
+            }
+            else if (NextSourcePhoto is { } next)
+            {
+                await editor.SelectMediaAsync(editor.MediaItems.IndexOf(next));
+                editor.ReportStatus(string.Equals(editor.SourcePath, next.Path, StringComparison.OrdinalIgnoreCase)
+                    ? $"Saved AI copy: {saved}. Reviewing {next.FileName}."
+                    : $"Saved AI copy: {saved}. Could not open {next.FileName}.");
             }
             else
             {
-                StatusText.Text = $"Saved the AI copy to {saved}, but could not select it in Files.";
-                editor.ReportStatus(StatusText.Text);
+                editor.ReportStatus($"Saved AI copy: {saved}. No more photos in this review list.");
             }
+            if (!closed)
+                Close();
         }
         catch (OperationCanceledException) { StatusText.Text = "Save canceled."; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException
@@ -432,6 +452,9 @@ public partial class AiPhotoWindow : Window
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => StopOperation();
+
+    private void ComparisonArea_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        RequestSettings.MaxHeight = e.NewSize.Height * 0.6;
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {

@@ -6,61 +6,209 @@
         MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
         MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width}"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="#14232D" Foreground="#E8F0F5" PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#14212A"/>
+            <Setter Property="Foreground" Value="#E8F0F4"/>
+            <Setter Property="CaretBrush" Value="#E8F0F4"/>
+            <Setter Property="BorderBrush" Value="#3A5566"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="Label">
+            <Setter Property="Foreground" Value="#B8CAD5"/>
+            <Setter Property="Padding" Value="0,0,0,4"/>
+        </Style>
+        <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="Foreground" Value="#E8F0F4"/>
+            <Setter Property="Background" Value="#14212A"/>
+            <Setter Property="BorderBrush" Value="#3A5566"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"/>
+                            <ToggleButton Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Grid Background="Transparent">
+                                            <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                                  Data="M 0,0 L 8,0 L 4,4 Z" Fill="#B8CAD5"/>
+                                        </Grid>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="Choice" Margin="8,0,24,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+                            <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" Margin="1,1,22,1" Background="Transparent"
+                                     Foreground="{TemplateBinding Foreground}" BorderThickness="0" IsReadOnly="{TemplateBinding IsReadOnly}"/>
+                            <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
+                                   IsOpen="{TemplateBinding IsDropDownOpen}">
+                                <Border Background="#17242D" BorderBrush="#3A5566" BorderThickness="1" MinWidth="{Binding ActualWidth, ElementName=Frame}"
+                                        MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="True">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEditable" Value="True">
+                                <Setter TargetName="Choice" Property="Visibility" Value="Collapsed"/>
+                                <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="#4DDCC3"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#E8F0F4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Row" Background="Transparent" Padding="8,5">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#305657"/>
+                            </Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#354E5C"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PreviewFrame" TargetType="Border">
+            <Setter Property="Background" Value="#0C171F"/>
+            <Setter Property="BorderBrush" Value="#293C48"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="5"/>
+        </Style>
+        <Style x:Key="PreviewCaption" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="2,0,2,6"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+    </Window.Resources>
     <DockPanel Margin="16">
-        <StackPanel DockPanel.Dock="Top">
-            <TextBlock x:Name="Disclosure" TextWrapping="Wrap"/>
-            <TextBlock Text="Confirm the dive conditions or leave them blank if unknown. Changes here do not change your editor settings."
-                       TextWrapping="Wrap" Margin="0,8,0,4" Foreground="#B8CAD5"/>
-            <WrapPanel x:Name="Conditions">
-                <Label x:Name="DepthCaption" Target="{Binding ElementName=DepthInput}" Foreground="#E8F0F5"/>
-                <TextBox x:Name="DepthInput" Width="72" Padding="4" VerticalContentAlignment="Center" MaxLength="16"
-                         TextChanged="Conditions_Changed"/>
-                <Label Content="_Ocean conditions" Target="{Binding ElementName=WaterInput}" Foreground="#E8F0F5" Margin="12,0,0,0"/>
-                <TextBox x:Name="WaterInput" Width="235" MaxLength="300" Padding="4" VerticalContentAlignment="Center"
-                         TextChanged="Conditions_Changed" ToolTip="For example: blue water, poor visibility, natural light"/>
-            </WrapPanel>
-            <Expander Header="Prompt sent with the original photo" Foreground="#E8F0F5" IsExpanded="True" Margin="0,8,0,0">
-                <DockPanel>
-                    <Button x:Name="ReloadButton" DockPanel.Dock="Right" Content="Reload prompt" Click="ReloadPrompt_Click" Margin="6,0,0,0"
-                            VerticalAlignment="Top" ToolTip="Reload PhotoRebalancePrompt.md from beside SeaClear.exe"/>
-                    <TextBox x:Name="PromptText" IsReadOnly="True" MaxHeight="110" Padding="6" TextWrapping="Wrap"
-                             VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Exact photo editing prompt"/>
-                </DockPanel>
-            </Expander>
-        </StackPanel>
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-            <TextBlock x:Name="StatusText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock x:Name="StatusText" Foreground="#B8CAD5" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <ProgressBar x:Name="WaitingProgress" Height="4" Margin="0,8,0,0" Visibility="Collapsed"
+                         Foreground="#4DDCC3" Background="#293C48" AutomationProperties.Name="Waiting for AI photo balance"
+                         AutomationProperties.AutomationId="PhotoBalanceWaiting"/>
             <WrapPanel HorizontalAlignment="Right" Margin="0,8,0,0">
-                <Label Content="Send _with:" Target="{Binding ElementName=ProviderPicker}" Foreground="#E8F0F5" VerticalAlignment="Center"/>
-                <ComboBox x:Name="ProviderPicker" MinWidth="110" VerticalAlignment="Center"
-                          SelectionChanged="Provider_Changed" AutomationProperties.Name="Photo balance provider"/>
-                <Label Content="_Image model:" Target="{Binding ElementName=ImageModelPicker}" Foreground="#E8F0F5" VerticalAlignment="Center"/>
-                <ComboBox x:Name="ImageModelPicker" Width="215" VerticalAlignment="Center" IsEditable="True" IsTextSearchEnabled="False"
-                          DropDownOpened="ImageModels_Opened" TextBoxBase.TextChanged="ImageModel_Changed"
-                          ToolTip="Choose or type a model for this photo. Refresh the list in Configure > General > Update Models."
-                          AutomationProperties.Name="Photo recovery image model"/>
-                <Button x:Name="ConfigureButton" Content="Configure..." Click="Configure_Click" Margin="6,0" Padding="8,6"
-                        ToolTip="Edit AI provider settings or change the default"/>
-                <Button x:Name="RequestButton" Content="Send for color balance" Click="Request_Click"/>
+                <Button x:Name="RequestButton" Content="Send for color balance" Click="Request_Click" Background="#4DDCC3" Foreground="#102029"/>
                 <Button x:Name="CancelButton" Content="Cancel color balance (Esc)" Click="Cancel_Click" Visibility="Collapsed"
                         AutomationProperties.AutomationId="PhotoBalanceCancel"/>
-                <Button x:Name="SaveButton" Content="Save AI copy" Click="Save_Click" Margin="6,0,0,0" IsEnabled="False"/>
+                <StackPanel Orientation="Horizontal">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Source, ElementName=AiImage}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <Button x:Name="SaveNextButton" Content="Save AI copy &amp; next" Click="SaveNext_Click" Margin="6,0,0,0" IsEnabled="False"
+                            ToolTip="Save in Corrected\AI and continue reviewing source photos"/>
+                    <Button x:Name="SaveButton" Content="Save AI copy &amp; open" Click="Save_Click" Margin="6,0,0,0" IsEnabled="False"
+                            ToolTip="Save the displayed AI result and open it without another correction"/>
+                </StackPanel>
                 <Button Content="Close" Click="Close_Click" Margin="6,0,0,0"/>
             </WrapPanel>
         </StackPanel>
-        <Grid Margin="0,16,0,0">
+        <Grid SizeChanged="ComparisonArea_SizeChanged">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
             </Grid.RowDefinitions>
-            <TextBlock Text="Original" HorizontalAlignment="Center"/>
-            <TextBlock Grid.Column="1" Text="Current SeaClear edit" HorizontalAlignment="Center"/>
-            <TextBlock Grid.Column="2" Text="AI color balance" HorizontalAlignment="Center"/>
-            <Image Grid.Row="1" x:Name="OriginalImage" Margin="3" Stretch="Uniform" AutomationProperties.Name="Original photo"/>
-            <Image Grid.Row="1" Grid.Column="1" x:Name="EditedImage" Margin="3" Stretch="Uniform" AutomationProperties.Name="Current SeaClear edit"/>
-            <Image Grid.Row="1" Grid.Column="2" x:Name="AiImage" Margin="3" Stretch="Uniform" AutomationProperties.Name="AI color balance"/>
+            <ScrollViewer x:Name="RequestSettings" Grid.ColumnSpan="3" Margin="0,0,0,12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Border Background="#102029" BorderBrush="#293C48" BorderThickness="1" CornerRadius="4" Padding="12,8">
+                    <StackPanel>
+                        <WrapPanel>
+                            <StackPanel Margin="0,0,10,6">
+                                <Label Content="Send _with" Target="{Binding ElementName=ProviderPicker}"/>
+                                <ComboBox x:Name="ProviderPicker" Width="138" SelectionChanged="Provider_Changed" AutomationProperties.Name="Photo balance provider"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6">
+                                <Label Content="_Image model" Target="{Binding ElementName=ImageModelPicker}"/>
+                                <ComboBox x:Name="ImageModelPicker" Width="210" IsEditable="True" IsTextSearchEnabled="False"
+                                          DropDownOpened="ImageModels_Opened" TextBoxBase.TextChanged="ImageModel_Changed"
+                                          ToolTip="Choose or type a model for this photo. Refresh the list in Configure > General > Update Models."
+                                          AutomationProperties.Name="Photo recovery image model"/>
+                            </StackPanel>
+                            <StackPanel x:Name="Conditions" Orientation="Horizontal" Margin="0,0,0,6"
+                                        ToolTip="Optional for this request. Leave blank if unknown.">
+                                <StackPanel Margin="0,0,10,0">
+                                    <Label x:Name="DepthCaption" Target="{Binding ElementName=DepthInput}"/>
+                                    <TextBox x:Name="DepthInput" Width="70" Height="32" MaxLength="16" TextChanged="Conditions_Changed"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <Label Content="_Ocean conditions" Target="{Binding ElementName=WaterInput}"/>
+                                    <TextBox x:Name="WaterInput" Width="190" Height="32" MaxLength="300" TextChanged="Conditions_Changed"
+                                             ToolTip="Optional. For example: blue water, poor visibility, natural light"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </WrapPanel>
+                        <TextBlock x:Name="Disclosure" Foreground="#B8CAD5" TextWrapping="Wrap" Margin="0,2,0,6"/>
+                        <Expander x:Name="PromptDetails" Header="View prompt" Foreground="#E8F0F5" IsExpanded="False">
+                            <StackPanel Margin="0,6,0,0">
+                                <TextBox x:Name="PromptText" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True" Height="130"
+                                         Padding="12" VerticalContentAlignment="Top" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" BorderBrush="#293C48"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Exact photo editing prompt"/>
+                                <DockPanel Margin="0,6,0,0">
+                                    <Button x:Name="ReloadButton" DockPanel.Dock="Right" Content="Reload prompt" Click="ReloadPrompt_Click" Padding="10,4"/>
+                                    <TextBlock Foreground="#B8CAD5" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"
+                                               Text="To change the prompt, edit PhotoRebalancePrompt.md beside SeaClear.exe, then reload."/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+                </Border>
+            </ScrollViewer>
+            <TextBlock Grid.Row="1" Text="Original" Style="{StaticResource PreviewCaption}"/>
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="Current SeaClear edit" Style="{StaticResource PreviewCaption}"/>
+            <TextBlock Grid.Row="1" Grid.Column="2" x:Name="ResultCaption" Text="AI color balance" Foreground="#4DDCC3"
+                       Style="{StaticResource PreviewCaption}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            <Border Grid.Row="2" Margin="0,0,4,0" Style="{StaticResource PreviewFrame}">
+                <Image x:Name="OriginalImage" Stretch="Uniform" AutomationProperties.Name="Original photo"/>
+            </Border>
+            <Border Grid.Row="2" Grid.Column="1" Margin="2,0,2,0" Style="{StaticResource PreviewFrame}">
+                <Image x:Name="EditedImage" Stretch="Uniform" AutomationProperties.Name="Current SeaClear edit"/>
+            </Border>
+            <Border Grid.Row="2" Grid.Column="2" Margin="4,0,0,0" Style="{StaticResource PreviewFrame}">
+                <Grid>
+                    <Image x:Name="AiImage" Stretch="Uniform" AutomationProperties.Name="AI color balance"/>
+                    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9EB2BE" TextWrapping="Wrap" TextAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Setter Property="Text" Value="Your AI result will appear here"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Source, ElementName=AiImage}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsIndeterminate, ElementName=WaitingProgress}" Value="True">
+                                        <Setter Property="Text" Value="Waiting for AI..."/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+            </Border>
         </Grid>
     </DockPanel>
 </Window>

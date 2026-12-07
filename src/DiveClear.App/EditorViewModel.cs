@@ -919,6 +919,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Status = $"{Path.GetFileName(path)} is still exporting in the background. It reopens here if that export fails or is canceled.";
             return false;
         }
+        openAsSaved |= path.EndsWith(AiPhotoCorrection.CopySuffix, StringComparison.OrdinalIgnoreCase)
+            && AiPhotoCorrection.IsOutputFolder(Path.GetDirectoryName(Path.GetFullPath(path))!);
         PausePlayback();
         var cancellation = new CancellationTokenSource();
         loadCancellation = cancellation;

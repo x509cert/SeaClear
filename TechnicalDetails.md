@@ -169,7 +169,9 @@ The dialog fills `{{depth}}` and `{{conditions}}` in `PhotoRebalancePrompt.md` a
 
 OpenAI API keys can use native image models through `images/edits` or the configured Responses model through its image-generation tool. Gemini and xAI use their image-editing models. Claude and ChatGPT plan sign-in do not support image output through these connections. Listing or selecting a model sends no photo. SeaClear does not substitute an RGB recipe or automatically retry with a different provider.
 
-**Save AI copy** writes the displayed generated image at its returned dimensions, which may differ from the source. Review textures and framing as well as color: the prompt asks the model to preserve detail but cannot enforce it. The PNG is saved beside the source as `name.ai-corrected.png`, then `name.01.ai-corrected.png` if needed. SeaClear records the save in Activity, refreshes the folder, selects the new file in **Files**, and closes the comparison dialog. The new photo opens as saved, without another correction. The source file stays in place and unchanged.
+Saving writes the displayed result at its returned dimensions in `Corrected\AI`, first as `name.ai-corrected.png`, then `name.01.ai-corrected.png`, without overwriting. SeaClear records the save in Activity. **Save AI copy & next** keeps the current folder and filters and selects the next visible source photo. At the last photo, **Save AI copy & finish** leaves the source selected. A standalone photo offers **Save AI copy & open** only. Opening a saved version shows it without another correction. Saving never moves the source. Earlier copies saved beside their sources are not moved.
+
+New PNGs carry a relative source filename in a `SeaClearSource` text field, not an absolute path. The **AI ✓** ribbon badge lists versions belonging to that source, even when photos share a basename. The right-hand comparison shows which provider and model produced the displayed result. Retrying with a different model does not replace that result unless the new request succeeds.
 
 ## Marine Life
 

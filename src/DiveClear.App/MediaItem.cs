@@ -34,7 +34,18 @@ public sealed class MediaItem(string path) : INotifyPropertyChanged
     public bool IsAlternateBurst => IsBurst && burstGroup % 2 == 1;
     internal int BurstGroup => burstGroup;
     public bool IsStarred { get; private set; } = StarStore.IsStarred(path);
+    private readonly List<string> aiVersions = [];
+    internal IReadOnlyList<string> AiVersions => aiVersions;
+    public bool HasAiVersions => aiVersions.Count > 0;
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void AddAiVersion(string copy)
+    {
+        if (aiVersions.Contains(copy, StringComparer.OrdinalIgnoreCase)) return;
+        aiVersions.Add(copy);
+        if (aiVersions.Count == 1)
+            PropertyChanged?.Invoke(this, new(nameof(HasAiVersions)));
+    }
 
     internal void RefreshStar()
     {
@@ -65,7 +76,11 @@ public sealed class MediaItem(string path) : INotifyPropertyChanged
     public static bool IsSupported(string path) => VideoService.IsVideo(path)
         || System.IO.Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".tif" or ".tiff" or ".bmp";
 
-    public static MediaItem[] ReadFolder(string folder) => Directory.EnumerateFiles(folder)
-        .Where(IsSupported).OrderBy(System.IO.Path.GetFileName, StringComparer.OrdinalIgnoreCase)
-        .ThenBy(path => path, StringComparer.Ordinal).Select(path => new MediaItem(path)).ToArray();
+    public static MediaItem[] ReadFolder(string folder)
+    {
+        var items = Directory.EnumerateFiles(folder).Where(IsSupported).OrderBy(System.IO.Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(path => path, StringComparer.Ordinal).Select(path => new MediaItem(path)).ToArray();
+        AiPhotoCorrection.FindVersions(folder, items);
+        return items;
+    }
 }

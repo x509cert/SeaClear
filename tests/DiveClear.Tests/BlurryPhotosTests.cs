@@ -313,6 +313,8 @@ internal static partial class Program
 
             // A fresh window shows the recorded recent folders on the splash screen and filters missing folders.
             Directory.Delete(folder2, recursive: true);
+            recentStore.Record(Directory.CreateDirectory(Path.Combine(TemporaryDirectory, "workflow-day3")).FullName);
+            recentStore.Record(Directory.CreateDirectory(Path.Combine(TemporaryDirectory, "workflow-day4")).FullName);
             var reopened = new MainWindow { RecentFoldersStore = recentStore };
             try
             {
@@ -320,8 +322,18 @@ internal static partial class Program
                 reopened.UpdateLayout();
                 var recentPanel = (FrameworkElement)reopened.FindName("RecentFoldersPanel");
                 var recentList = (ItemsControl)reopened.FindName("RecentFoldersList");
-                Check(recentPanel.Visibility == Visibility.Visible && recentList.Items.Count == 1,
+                Check(recentPanel.Visibility == Visibility.Visible && recentList.Items.Count == 3,
                     "Splash screen did not display existing recent folders or failed to filter deleted folders.");
+                var tiles = FindVisuals<Button>(recentList).ToArray();
+                var choose = reopened.ChooseFolderButton;
+                Check(Math.Abs(tiles[0].TranslatePoint(new Point(), choose).X) < 1
+                    && tiles[0].TranslatePoint(new Point(), choose).Y >= choose.ActualHeight
+                    && Math.Abs(tiles[1].TranslatePoint(new Point(), tiles[0]).Y) < 1
+                    && tiles[1].TranslatePoint(new Point(), tiles[0]).X >= tiles[0].ActualWidth
+                    && Math.Abs(tiles[2].TranslatePoint(new Point(), tiles[0]).X) < 1
+                    && tiles[2].TranslatePoint(new Point(), tiles[0]).Y >= tiles[0].ActualHeight
+                    && reopened.HelpButton.TranslatePoint(new Point(), tiles[2]).Y >= tiles[2].ActualHeight,
+                    "Recent folders should start under Choose a folder, wrap after two tiles, and end above Help.");
             }
             finally
             {
