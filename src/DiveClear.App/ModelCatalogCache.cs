@@ -17,20 +17,20 @@ internal sealed class ModelCatalogCache(string configPath)
         return Path.Combine(directory, $"{provider}-{hash}.json");
     }
 
-    internal KeyValuePair<string, string>[]? Read(LlmProvider provider, LlmConnectionProfile profile)
+    internal LlmModelInfo[]? Read(LlmProvider provider, LlmConnectionProfile profile)
     {
         try
         {
             using var stream = File.OpenRead(FileName(provider, profile));
             if (stream.Length > 8 * 1024 * 1024)
                 return null;
-            var models = JsonSerializer.Deserialize<KeyValuePair<string, string>[]>(stream);
+            var models = JsonSerializer.Deserialize<LlmModelInfo[]>(stream);
             return models is { Length: > 0 } && models.All(m => !string.IsNullOrWhiteSpace(m.Key)) ? models : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
-    internal void Write(LlmProvider provider, LlmConnectionProfile profile, KeyValuePair<string, string>[] models)
+    internal void Write(LlmProvider provider, LlmConnectionProfile profile, LlmModelInfo[] models)
     {
         if (models.Length == 0)
             throw new InvalidDataException("The provider returned no models.");

@@ -132,6 +132,7 @@ public partial class AiPhotoWindow : Window
         {
             ProviderPicker.ItemsSource = null;
             Disclosure.Text = "Could not load the saved AI providers. Check Configure before sending.";
+            ShowStatus(Disclosure.Text, error: true);
             UpdateSendButton();
         }
     }
@@ -144,14 +145,15 @@ public partial class AiPhotoWindow : Window
         {
             ShowImageModels(option);
             if (IsLoaded && approvedImage is null && PromptText.Text.Length > 0)
-                StatusText.Text = option.Problem is null ? "Review the image model, then click Send for color balance." : "Choose a provider that can edit images.";
+                ShowStatus(option.Problem is null ? "Review the image model, then click Send for color balance."
+                    : "Choose a provider that can edit images.", error: option.Problem is not null);
         }
         else
             ImageModelPicker.IsEnabled = false;
         UpdateSendButton();
     }
 
-    private void ShowImageModels(ProviderOption option, KeyValuePair<string, string>[]? cached = null)
+    private void ShowImageModels(ProviderOption option, LlmModelInfo[]? cached = null)
     {
         cached ??= option.Problem is null ? modelCatalog.Read(option.Provider, option.Profile) : null;
         var discovered = cached?.Select(m => m.Key).Where(id => LlmConnectionService.IsPhotoEditModel(option.Provider, id)).ToArray() ?? [];
@@ -217,7 +219,7 @@ public partial class AiPhotoWindow : Window
     {
         using var request = new CancellationTokenSource();
         catalogRequest = request;
-        StatusText.Text = $"Getting image models from {option.Provider}...";
+        ShowStatus($"Getting image models from {option.Provider}...");
         try
         {
             var models = await service.ListModelsAsync(option.Provider, option.Profile, request.Token);
@@ -225,16 +227,16 @@ public partial class AiPhotoWindow : Window
             modelCatalog.Write(option.Provider, option.Profile, models);
             if (Selected != option) return;
             ShowImageModels(option, models);
-            StatusText.Text = models.Any(m => LlmConnectionService.IsPhotoEditModel(option.Provider, m.Key))
+            ShowStatus(models.Any(m => LlmConnectionService.IsPhotoEditModel(option.Provider, m.Key))
                 ? "Choose an image model, then click Send for color balance."
-                : "No recognized image-edit models in this catalog. Use the suggested model or enter another ID.";
+                : "No recognized image-edit models in this catalog. Use the suggested model or enter another ID.");
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or IOException or InvalidDataException
             or UnauthorizedAccessException or HttpRequestException or InvalidOperationException or JsonException or ArgumentException or FormatException or CryptographicException)
         {
             if (!request.IsCancellationRequested && Selected == option)
-                StatusText.Text = "Could not load image models. The current model is unchanged. Retry in Configure > General > Update Models.";
+                ShowStatus("Could not load image models. The current model is unchanged. Retry in Configure > AI Provider > Update Models.", error: true);
         }
         finally { if (catalogRequest == request) catalogRequest = null; }
     }
@@ -263,6 +265,12 @@ public partial class AiPhotoWindow : Window
             RefreshPrompt();
     }
 
+    private void ShowStatus(string message, bool error = false)
+    {
+        StatusText.Tag = error ? "Error" : null;
+        StatusText.Text = message;
+    }
+
     private void RefreshPrompt()
     {
         ClearResult();
@@ -274,7 +282,7 @@ public partial class AiPhotoWindow : Window
             {
                 PromptText.Clear();
                 RequestButton.IsEnabled = false;
-                StatusText.Text = "Enter a nonnegative depth, or leave it blank if unknown.";
+                ShowStatus("Enter a nonnegative depth, or leave it blank if unknown.", error: true);
                 return;
             }
             depth = FormattableString.Invariant($"{value} {unit}");
@@ -283,13 +291,13 @@ public partial class AiPhotoWindow : Window
         {
             PromptText.Text = AiPhotoCorrection.BuildPrompt(TemplatePath, depth, WaterInput.Text);
             UpdateSendButton();
-            StatusText.Text = "Depth and ocean conditions are optional. Nothing is sent until you choose Send.";
+            ShowStatus("Depth and ocean conditions are optional. Nothing is sent until you choose Send.");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             PromptText.Clear();
             RequestButton.IsEnabled = false;
-            StatusText.Text = $"Could not load the photo editing prompt: {ex.Message}";
+            ShowStatus($"Could not load the photo editing prompt: {ex.Message}", error: true);
         }
     }
 
@@ -338,7 +346,7 @@ public partial class AiPhotoWindow : Window
             return;
         if (option != shown || ImageModelPicker.Text.Trim() != model)
         {
-            StatusText.Text = "The saved AI connection changed. Review the provider and model, then click Send.";
+            ShowStatus("The saved AI connection changed. Review the provider and model, then click Send.", error: true);
             return;
         }
         using var operation = new CancellationTokenSource();
@@ -348,7 +356,7 @@ public partial class AiPhotoWindow : Window
         {
             string prompt = PromptText.Text;
             var bitmap = (BitmapSource)OriginalImage.Source;
-            StatusText.Text = $"Waiting for {option.Provider} ({model}) to balance the photo...";
+            ShowStatus($"Waiting for {option.Provider} ({model}) to balance the photo...");
             byte[] image = await Task.Run(() => LlmPromptService.Encode(new PngBitmapEncoder(), bitmap), token);
             token.ThrowIfCancellationRequested();
             var result = await Task.Run(() => service.RebalancePhotoAsync(option.Provider, option.Profile, prompt, image, token, model), token);
@@ -359,20 +367,25 @@ public partial class AiPhotoWindow : Window
             approvedImage = result;
             ResultCaption.Text = $"AI color balance: {option.Provider} ({model})";
             RequestButton.Content = "Retry with selected model";
-            StatusText.Text = $"Compare the {result.PixelWidth} x {result.PixelHeight} result for changes to color, detail, or framing before saving in Corrected\\AI.";
+            ShowStatus($"Compare the {result.PixelWidth} x {result.PixelHeight} result for changes to color, detail, or framing before saving in Corrected\\AI.");
         }
         catch (OperationCanceledException)
         {
             if (pending == operation && !closed)
-                StatusText.Text = "Color balance canceled. Nothing was saved.";
+                ShowStatus("Color balance canceled. Nothing was saved.");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException
             or InvalidOperationException or ArgumentException or TimeoutException or JsonException or FormatException or NotSupportedException
             or System.Runtime.InteropServices.COMException)
         {
             if (pending == operation && !closed)
-                StatusText.Text = ex is JsonException or FormatException or NotSupportedException or System.Runtime.InteropServices.COMException
+            {
+                string message = ex is JsonException or FormatException or NotSupportedException or System.Runtime.InteropServices.COMException
                     ? "The provider returned an unreadable image or response. Nothing was saved." : ex.Message;
+                if (approvedImage is not null)
+                    message += " The previous AI result is still shown; this attempt produced no new image.";
+                ShowStatus(message, error: true);
+            }
         }
         finally { if (pending == operation) SetBusy(null); }
     }
@@ -389,7 +402,7 @@ public partial class AiPhotoWindow : Window
         string? saved = null;
         try
         {
-            StatusText.Text = "Saving the approved AI image...";
+            ShowStatus("Saving the approved AI image...");
             saved = await Task.Run(() => AiPhotoCorrection.SaveCopy(path, length, lastWrite, approved, operation.Token));
             approvedImage = null;
             editor.ActivityLog.Record(FileActivityKind.SavedEdit, saved, path, FileActivityLog.Snapshot(approved, 0));
@@ -401,10 +414,10 @@ public partial class AiPhotoWindow : Window
             CancelButton.Visibility = Visibility.Collapsed;
             if (openCopy)
             {
-                StatusText.Text = "Opening the saved AI photo...";
+                ShowStatus("Opening the saved AI photo...");
                 if (!await editor.OpenSavedPhotoAsync(saved))
                 {
-                    StatusText.Text = $"Saved the AI copy to {saved}, but could not open it.";
+                    ShowStatus($"Saved the AI copy to {saved}, but could not open it.", error: true);
                     editor.ReportStatus(StatusText.Text);
                     return;
                 }
@@ -424,11 +437,12 @@ public partial class AiPhotoWindow : Window
             if (!closed)
                 Close();
         }
-        catch (OperationCanceledException) { StatusText.Text = "Save canceled."; }
+        catch (OperationCanceledException) { ShowStatus("Save canceled."); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException
             or ArgumentException or NotSupportedException or FormatException or System.Runtime.InteropServices.COMException)
         {
-            StatusText.Text = saved is null ? $"Could not save the AI copy: {ex.Message}" : $"Saved the AI copy to {saved}, but could not open it: {ex.Message}";
+            ShowStatus(saved is null ? $"Could not save the AI copy: {ex.Message}"
+                : $"Saved the AI copy to {saved}, but could not open it: {ex.Message}", error: true);
             editor.ReportStatus(StatusText.Text);
         }
         finally { SetBusy(null); }
@@ -441,14 +455,14 @@ public partial class AiPhotoWindow : Window
         if (savingCopy)
         {
             CancelButton.IsEnabled = false;
-            StatusText.Text = "Canceling save...";
+            ShowStatus("Canceling save...");
             pending.Cancel();
             return;
         }
         var operation = pending;
         operation.Cancel();
         SetBusy(null);
-        StatusText.Text = "Color balance canceled. Nothing was saved.";
+        ShowStatus("Color balance canceled. Nothing was saved.");
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => StopOperation();

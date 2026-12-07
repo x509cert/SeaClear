@@ -101,7 +101,50 @@
     </Window.Resources>
     <DockPanel Margin="16">
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-            <TextBlock x:Name="StatusText" Foreground="#B8CAD5" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <Border x:Name="StatusPanel" CornerRadius="6">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Tag, ElementName=StatusText}" Value="Error">
+                                <Setter Property="Background" Value="#3A1C24"/>
+                                <Setter Property="BorderBrush" Value="#FF6A75"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="Padding" Value="12,9"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <TextBlock x:Name="StatusHeading" Text="Error" FontSize="15" FontWeight="SemiBold"
+                               Foreground="#FF9AA4" Margin="0,0,0,4">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Tag, ElementName=StatusText}" Value="Error">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock x:Name="StatusText" TextWrapping="Wrap">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="#B8CAD5"/>
+                                <Setter Property="AutomationProperties.LiveSetting" Value="Polite"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="Error">
+                                        <Setter Property="Foreground" Value="#FFE4E8"/>
+                                        <Setter Property="AutomationProperties.LiveSetting" Value="Assertive"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Border>
             <ProgressBar x:Name="WaitingProgress" Height="4" Margin="0,8,0,0" Visibility="Collapsed"
                          Foreground="#4DDCC3" Background="#293C48" AutomationProperties.Name="Waiting for AI photo balance"
                          AutomationProperties.AutomationId="PhotoBalanceWaiting"/>
@@ -146,7 +189,7 @@
                                 <Label Content="_Image model" Target="{Binding ElementName=ImageModelPicker}"/>
                                 <ComboBox x:Name="ImageModelPicker" Width="210" IsEditable="True" IsTextSearchEnabled="False"
                                           DropDownOpened="ImageModels_Opened" TextBoxBase.TextChanged="ImageModel_Changed"
-                                          ToolTip="Choose or type a model for this photo. Refresh the list in Configure > General > Update Models."
+                                          ToolTip="Choose or type a model for this photo. Refresh the list in Configure > AI Provider > Update Models."
                                           AutomationProperties.Name="Photo recovery image model"/>
                             </StackPanel>
                             <StackPanel x:Name="Conditions" Orientation="Horizontal" Margin="0,0,0,6"

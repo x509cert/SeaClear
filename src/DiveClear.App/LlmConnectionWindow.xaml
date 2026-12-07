@@ -60,11 +60,20 @@
                         <ColumnDefinition Width="*" MaxWidth="780"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <StackPanel Grid.RowSpan="3" Margin="0,0,14,0" IsEnabled="{Binding IsEnabled, ElementName=ProfileFields}">
+                    <DockPanel x:Name="ModelCatalogTools" Grid.ColumnSpan="2" Margin="0,0,0,12">
+                        <Button x:Name="UpdateModelsButton" Content="Update Models" Click="UpdateModels_Click" Margin="0,0,12,0"
+                                VerticalAlignment="Center" AutomationProperties.AutomationId="UpdateModels"
+                                ToolTip="Refresh the model lists used by AI Provider and AI photo balance for all saved connections."/>
+                        <TextBlock x:Name="ModelCatalogStatus" TextWrapping="Wrap" Foreground="#B8CAD5" VerticalAlignment="Center"
+                                   AutomationProperties.LiveSetting="Polite"
+                                   Text="All saved providers. Cached locally; no photos or prompts sent."/>
+                    </DockPanel>
+                    <StackPanel Grid.Row="1" Grid.RowSpan="3" Margin="0,0,14,0" IsEnabled="{Binding IsEnabled, ElementName=ProfileFields}">
                         <Label Content="_Providers" Target="{Binding ElementName=ProviderChoice}" FontWeight="SemiBold" Margin="0,0,0,8"/>
                         <StackPanel x:Name="PendingBrowserSignIn" Visibility="Collapsed" Margin="0,0,0,8">
                             <TextBlock Text="Waiting for browser sign-in" TextWrapping="Wrap" Margin="0,0,0,4"/>
@@ -114,7 +123,7 @@
                         <TextBlock Margin="4,10,4,0" TextWrapping="Wrap" Foreground="#B8CAD5"
                                    Text="Some AI providers require a paid subscription or charge separately for API use."/>
                     </StackPanel>
-                    <ScrollViewer x:Name="ProviderForm" Grid.Column="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer x:Name="ProviderForm" Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
                             <StackPanel Margin="0,0,0,10">
                                 <TextBlock x:Name="ProfileTitle" FontSize="18" FontWeight="SemiBold"/>
@@ -164,13 +173,31 @@
                                               IsEditable="True" IsTextSearchEnabled="True" TextSearch.TextPath="Key" SelectedValuePath="Key"
                                               DropDownOpened="ModelChoices_Opened"
                                               TextBoxBase.TextChanged="ProfileEdited"
-                                              ToolTip="Choose an available model or type a model ID. Refresh the saved list in General > Update Models. Not all listed models support images."
+                                              ToolTip="Choose an available model or type a model ID. Update Models refreshes all saved providers. Known image-generation/editing models are marked; other models remain listed. Image input support is separate."
                                               AutomationProperties.Name="LLM model" AutomationProperties.AutomationId="LlmModel">
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate>
-                                                <StackPanel Margin="0,2">
-                                                    <TextBlock Text="{Binding Key}" FontWeight="SemiBold"/>
-                                                    <TextBlock Text="{Binding Value}" FontSize="12"/>
+                                                <StackPanel Margin="0,3" ToolTip="{Binding Details}" ToolTipService.ShowDuration="30000">
+                                                    <WrapPanel>
+                                                        <TextBlock Text="{Binding Key}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="Image model" Foreground="#4DDCC3" Background="#24483F"
+                                                                   FontSize="11" FontWeight="SemiBold" Padding="5,1" Margin="8,0,0,0"
+                                                                   ToolTip="Provider-reported image output or a known image-generation/editing model family. Availability and supported operations depend on your account.">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsImageModel}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </WrapPanel>
+                                                    <TextBlock Text="{Binding Value}" FontSize="12" MaxWidth="600" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding MetadataSummary}" FontSize="11" Foreground="#B8CAD5"
+                                                               MaxWidth="600" TextWrapping="Wrap"/>
                                                 </StackPanel>
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>
@@ -208,7 +235,7 @@
                             </Grid>
                         </StackPanel>
                     </ScrollViewer>
-                    <Grid Grid.Row="1" Grid.Column="1">
+                    <Grid Grid.Row="2" Grid.Column="1">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" SharedSizeGroup="Labels"/>
                             <ColumnDefinition Width="*"/>
@@ -233,7 +260,7 @@
                             </Border>
                         </Popup>
                     </Grid>
-                    <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                    <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
                         <Button x:Name="MakeDefaultButton" Content="Make Default" Click="MakeDefault_Click" Margin="0,0,6,0"
                                 ToolTip="Save this provider and model as the default for Restoration and Marine Life. No API request is made."
                                 AutomationProperties.AutomationId="LlmMakeDefault"/>
@@ -334,11 +361,6 @@
                         <TextBlock Text="General preferences" FontSize="18" FontWeight="SemiBold"/>
                         <TextBlock TextWrapping="Wrap" Foreground="#B8CAD5" Margin="0,6,0,16"
                                    Text="Saved preferences apply now and when SeaClear starts. Corrections, rotation, and trim points remain specific to each photo or video."/>
-                        <Button x:Name="UpdateModelsButton" Content="Update Models" Click="UpdateModels_Click" HorizontalAlignment="Left"
-                                AutomationProperties.AutomationId="UpdateModels"/>
-                        <TextBlock x:Name="ModelCatalogStatus" TextWrapping="Wrap" Foreground="#B8CAD5" Margin="0,5,0,16"
-                                   AutomationProperties.LiveSetting="Polite"
-                                   Text="Refresh the model lists used by AI Provider and AI photo balance. Lists are cached on this PC. No photos or prompts are sent."/>
                         <Label Content="Distance _units" Target="{Binding ElementName=DefaultUnitsChoice}" Margin="0,0,0,6"/>
                         <ComboBox x:Name="DefaultUnitsChoice" Width="180" HorizontalAlignment="Left"
                                   AutomationProperties.Name="Default distance units" AutomationProperties.AutomationId="DefaultDistanceUnits">

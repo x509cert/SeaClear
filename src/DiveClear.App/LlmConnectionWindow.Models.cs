@@ -1,11 +1,24 @@
 using System.Net.Http;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace DiveClear.App;
 
 public partial class LlmConnectionWindow
 {
     internal Task ModelUpdateTask { get; private set; } = Task.CompletedTask;
+
+    internal sealed record ModelChoice(string Key, string Value, bool IsImageModel, string MetadataSummary, string Details);
+
+    private void SetModelChoices(LlmModelInfo[] models, string current)
+    {
+        ModelText.ItemsSource = models.Select(model =>
+            new ModelChoice(model.Key, model.Value,
+                model.ImageOutput == true || LlmConnectionService.IsKnownImageModel(provider, model.Key), model.Summary, model.Details))
+            .OrderByDescending(model => model.IsImageModel).ToArray();
+        ModelText.SelectedValue = current;
+        ModelText.Text = current;
+    }
 
     private async void ModelChoices_Opened(object sender, EventArgs e)
     {
@@ -32,19 +45,27 @@ public partial class LlmConnectionWindow
         using var cancel = new CancellationTokenSource();
         catalogRequest = cancel;
         UpdateModelsButton.IsEnabled = false;
-        var status = only is null ? ModelCatalogStatus : ConnectionStatus;
+        var status = ModelCatalogStatus;
         try
         {
             var saved = store.Load();
+            var configured = saved.ConfiguredProviders();
+            var candidates = only is { } selected ? [selected] : Enum.GetValues<LlmProvider>();
             var results = new List<string>();
-            foreach (var candidate in saved.ConfiguredProviders())
+            for (int i = 0; i < candidates.Length; i++)
             {
-                if (only is not null && candidate != only)
+                var candidate = candidates[i];
+                if (!configured.Contains(candidate))
+                {
+                    results.Add($"{candidate}: not configured; skipped");
                     continue;
+                }
                 var profile = saved.Profile(candidate);
                 if (only is not null && !SameConnection(profile, ReadProfile()))
                     return; // Never transmit credentials or contact an endpoint from an unsaved draft.
-                status.Text = $"Getting available models from {candidate}...";
+                status.Text = $"Loading {candidate} models ({i + 1}/{candidates.Length})...";
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                cancel.Token.ThrowIfCancellationRequested();
                 string outcome;
                 try
                 {
@@ -53,14 +74,9 @@ public partial class LlmConnectionWindow
                     modelCatalog.Write(candidate, profile, models);
                     if (candidate == provider && SameConnection(profile, ReadProfile()))
                     {
-                        string current = ModelText.Text;
-                        ModelText.ItemsSource = models;
-                        ModelText.SelectedValue = current;
-                        ModelText.Text = current;
+                        SetModelChoices(models, ModelText.Text);
                     }
                     outcome = $"{models.Length} models cached";
-                    if (candidate is LlmProvider.Gemini or LlmProvider.xAI || candidate == LlmProvider.OpenAI && profile.Account is null)
-                        outcome += $" ({models.Count(m => LlmConnectionService.IsPhotoEditModel(candidate, m.Key))} recognized image-edit models)";
                 }
                 catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { outcome = "timed out; list unchanged"; }
                 catch (Exception ex) when (IsAccountError(ex))
@@ -71,11 +87,12 @@ public partial class LlmConnectionWindow
                 cancel.Token.ThrowIfCancellationRequested();
                 results.Add($"{candidate}: {outcome}");
             }
-            if (only is null || provider == only)
-                status.Text = results.Count > 0 ? string.Join(". ", results) + "."
-                    : "Save a provider connection on the AI Provider tab to get available models.";
+            status.Text = string.Join(". ", results) + ".";
         }
-        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            status.Text = "Model loading canceled. Completed lists were kept.";
+        }
         catch (Exception ex) when (IsAccountError(ex))
         {
             status.Text = "Could not read saved connections. The model lists are unchanged.";

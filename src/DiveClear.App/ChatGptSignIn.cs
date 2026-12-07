@@ -197,14 +197,15 @@ internal sealed partial class ChatGptSignIn(string directory, HttpClient http, A
         return new(access, refresh, idToken, scopes, DateTimeOffset.UtcNow.AddSeconds(seconds));
     }
 
-    internal async Task<KeyValuePair<string, string>[]> ModelsAsync(string id, CancellationToken token)
+    internal async Task<LlmModelInfo[]> ModelsAsync(string id, CancellationToken token)
     {
         string access = await GetAccessTokenAsync(id, token).ConfigureAwait(false);
         using var request = new HttpRequestMessage(HttpMethod.Get, Resource + "/models");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
         using var response = await JsonAsync(request, token).ConfigureAwait(false);
         return RequiredArray(response.RootElement, "models").Where(m => Required(m, "visibility") == "list")
-            .Select(m => KeyValuePair.Create(Required(m, "slug"), Required(m, "display_name"))).ToArray();
+            .Select(m => new LlmModelInfo(Required(m, "slug"), Required(m, "display_name"),
+                FetchedAt: DateTimeOffset.UtcNow)).ToArray();
     }
 
     internal async Task<bool> SignOutAsync(string id, CancellationToken token)

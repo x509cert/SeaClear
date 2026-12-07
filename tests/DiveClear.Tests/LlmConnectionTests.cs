@@ -395,7 +395,7 @@ internal static partial class Program
                     "Use Image was not enabled and checked by default.");
                 Check(dialog.ModelText.IsEditable && dialog.ModelText.Text == "gpt-6-luna"
                     && dialog.ModelText.Items.Count == 6
-                    && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().All(choice => choice.Value.Length > 0),
+                    && dialog.ModelText.Items.Cast<LlmConnectionWindow.ModelChoice>().All(choice => choice.Value.Length > 0),
                     "OpenAI model suggestions, descriptions, or the new default were missing.");
                 dialog.ModelText.SelectedValue = "gpt-6.2-sol";
                 Check(dialog.ModelText.Text == "gpt-6.2-sol",
@@ -405,7 +405,7 @@ internal static partial class Program
                 dialog.AccessKeyBox.Password = "demo-openai-key";
                 dialog.ProviderChoice.SelectedValue = LlmProvider.Claude;
                 Check(dialog.ModelText.Text == "claude-open-5-5" && dialog.ModelText.Items.Count == 4
-                    && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().All(choice => choice.Key.StartsWith("claude-", StringComparison.Ordinal)),
+                    && dialog.ModelText.Items.Cast<LlmConnectionWindow.ModelChoice>().All(choice => choice.Key.StartsWith("claude-", StringComparison.Ordinal)),
                     "Claude did not offer its own suggestions or retain its unlisted default as an editable ID.");
                 dialog.ModelText.SelectedValue = "claude-opus-5-5";
                 Check(dialog.ModelText.Text == "claude-opus-5-5",
@@ -568,7 +568,7 @@ internal static partial class Program
                 dialog.Show();
                 dialog.ProviderChoice.SelectedValue = LlmProvider.xAI;
                 Check(dialog.UriText.Text == "https://api.x.ai/v1/responses" && dialog.ModelText.Text == "grok-4-fast"
-                    && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().Select(choice => choice.Key)
+                    && dialog.ModelText.Items.Cast<LlmConnectionWindow.ModelChoice>().Select(choice => choice.Key)
                         .SequenceEqual(new[] { "grok-4", "grok-4-fast", "grok-2-vision-1212", "grok-3", "grok-3-mini" }),
                     "The xAI endpoint, default, or ordered model suggestions were incorrect.");
                 dialog.ModelText.SelectedValue = "grok-2-vision-1212";
@@ -624,7 +624,7 @@ internal static partial class Program
                 dialog.ProviderChoice.SelectedValue = LlmProvider.Gemini;
                 Check(dialog.UriText.Text == "https://generativelanguage.googleapis.com/v1/interactions"
                     && dialog.ModelText.Text == "gemini-4-argon"
-                    && dialog.ModelText.Items.Cast<KeyValuePair<string, string>>().Select(choice => choice.Key)
+                    && dialog.ModelText.Items.Cast<LlmConnectionWindow.ModelChoice>().Select(choice => choice.Key)
                         .SequenceEqual(new[] { "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.5-flash-lite" }),
                     "The Gemini endpoint, default, or ordered model suggestions were incorrect.");
                 dialog.ModelText.SelectedValue = "gemini-3.5-flash-lite";

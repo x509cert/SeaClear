@@ -94,11 +94,11 @@ public partial class LlmConnectionWindow : Window
 
     private void ShowModelChoices(LlmConnectionProfile profile, string current)
     {
-        ModelText.ItemsSource = modelCatalog.Read(provider, profile) ?? (profile.Account?.ChatGptId is { } id
-            ? chatModels.GetValueOrDefault(id) ?? [new KeyValuePair<string, string>(profile.Model, "Saved ChatGPT model")]
+        var models = modelCatalog.Read(provider, profile) ?? (profile.Account?.ChatGptId is { } id
+            ? chatModels.GetValueOrDefault(id) ?? [new LlmModelInfo(profile.Model, "Saved ChatGPT model")]
             : provider switch
             {
-                LlmProvider.OpenAI => new KeyValuePair<string, string>[]
+                LlmProvider.OpenAI => new LlmModelInfo[]
                 {
                 new("gpt-6.2-astra", "Highest-capability image understanding"),
                 new("gpt-6.2-sol", "Excellent balance of accuracy and cost"),
@@ -133,8 +133,7 @@ public partial class LlmConnectionWindow : Window
                 ],
                 _ => throw new ArgumentOutOfRangeException(nameof(provider))
             });
-        ModelText.SelectedValue = current;
-        ModelText.Text = current;
+        SetModelChoices(models, current);
     }
 
     private LlmConnectionProfile ReadProfile()

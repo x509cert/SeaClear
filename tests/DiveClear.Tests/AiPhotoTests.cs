@@ -33,7 +33,7 @@ internal static partial class Program
                 "An approved version was nested, lost, or associated with the wrong source.");
         });
 
-        await TestAsync("Photo recovery discovers image models, shares General's cache, and sends only the explicitly selected edit", async () =>
+        await TestAsync("Photo recovery discovers image models, shares AI Provider's cache, and sends only the explicitly selected edit", async () =>
         {
             var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "photo catalog", "config.json"));
             var settings = new LlmConnectionSettings();
@@ -91,7 +91,7 @@ internal static partial class Program
                 Check(photo.Disclosure.Text.Contains("gpt-image-two") && photo.Disclosure.Text.Contains("/images/edits"), "Disclosure did not follow the selection.");
                 var config = new LlmConnectionWindow(store, service) { Owner = photo };
                 config.Show();
-                config.GeneralTab.IsSelected = true;
+                config.LlmTab.IsSelected = true;
                 config.UpdateModelsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await config.ModelUpdateTask;
                 config.Close();
@@ -99,7 +99,7 @@ internal static partial class Program
                 await photo.ModelUpdateTask;
                 photo.ImageModelPicker.IsDropDownOpen = false;
                 Check(photo.ImageModelPicker.Items.Contains("gpt-image-three") && photo.ImageModelPicker.Text == "gpt-image-two"
-                    && lists == 2 && edits == 0, "Refreshing discarded the selection or did not reuse General's cache.");
+                    && lists == 2 && edits == 0, "Refreshing discarded the selection or did not reuse AI Provider's cache.");
                 await photo.RequestAsync();
                 Check(edits == 1 && photo.SaveButton.IsVisible && photo.SaveButton.IsEnabled && store.Load() == settings, "Selecting an image model changed defaults or failed to offer saving the result.");
                 photo.Close();
@@ -256,7 +256,8 @@ internal static partial class Program
                 var displayedResult = dialog.AiImage.Source;
                 reply = """{"output":[]}""";
                 await dialog.RequestAsync();
-                Check(ReferenceEquals(displayedResult, dialog.AiImage.Source) && dialog.SaveNextButton.IsEnabled,
+                Check(ReferenceEquals(displayedResult, dialog.AiImage.Source) && dialog.SaveNextButton.IsEnabled
+                    && dialog.StatusText.Text.Contains("previous AI result"),
                     "A failed retry discarded the last successful result.");
                 Check(dialog.SaveNextButton.IsVisible, "A folder review did not offer Save & next.");
                 await dialog.SaveAsync(openCopy: false);
@@ -320,6 +321,71 @@ internal static partial class Program
                 await editor.LoadAsync(video);
                 Check(!owner.AiPhotoButton.IsEnabled && !editor.CanRebalancePhoto, "Video enabled the photo-only action.");
                 Throws<InvalidOperationException>(() => new AiPhotoWindow(editor, store, new LlmConnectionService(client)));
+            }
+            finally { owner.Close(); }
+        });
+
+        await TestAsync("AI photo balance shows provider errors prominently and clears the alert during an explicit retry", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "photo error banner", "config.json"));
+            var settings = new LlmConnectionSettings { SelectedProvider = LlmProvider.Gemini };
+            store.Save(settings with { Gemini = settings.Gemini with { AccessKey = "test-key" } });
+            int calls = 0;
+            var retryEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseRetry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var png = Convert.ToBase64String(LlmConnectionService.CreateTestImage());
+            using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
+            {
+                if (++calls == 1)
+                    return LlmReply("{}", System.Net.HttpStatusCode.BadRequest);
+                retryEntered.TrySetResult();
+                await releaseRetry.Task.WaitAsync(token);
+                return LlmReply(JsonSerializer.Serialize(new { outputs = new[] { new { type = "image", data = png } } }));
+            }));
+            var owner = new MainWindow();
+            await ShowLinkedRgbWindowAsync(owner);
+            try
+            {
+                await owner.Editor.LoadAsync(CreateFixture("photo error.png", 120, 80));
+                var dialog = new AiPhotoWindow(owner.Editor, store, new LlmConnectionService(client)) { Owner = owner };
+                Task? retry = null;
+                try
+                {
+                    dialog.Show();
+                    dialog.Width = dialog.MinWidth;
+                    dialog.Height = dialog.MinHeight;
+                    await dialog.RequestAsync();
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    dialog.UpdateLayout();
+                    Check(dialog.StatusText.Text.Contains("Gemini") && dialog.StatusText.Text.Contains("HTTP 400")
+                        && dialog.StatusHeading.IsVisible && dialog.StatusHeading.Text == "Error"
+                        && dialog.StatusPanel.Background is SolidColorBrush errorBackground && errorBackground.Color.A > 0
+                        && dialog.StatusPanel.BorderThickness.Left > 0
+                        && System.Windows.Automation.AutomationProperties.GetLiveSetting(dialog.StatusText)
+                            == System.Windows.Automation.AutomationLiveSetting.Assertive
+                        && dialog.StatusPanel.TranslatePoint(new Point(0, dialog.StatusPanel.ActualHeight), dialog).Y
+                            <= dialog.RequestButton.TranslatePoint(new Point(), dialog).Y
+                        && dialog.RequestButton.TranslatePoint(new Point(0, dialog.RequestButton.ActualHeight), dialog).Y <= dialog.ActualHeight
+                        && dialog.RequestButton.IsEnabled && !dialog.SaveButton.IsEnabled && dialog.AiImage.Source is null,
+                        "A rejected image edit did not show a prominent, accessible error banner above reachable retry controls at minimum size.");
+                    retry = dialog.RequestAsync();
+                    await retryEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Check(!dialog.StatusHeading.IsVisible && dialog.StatusPanel.Background is SolidColorBrush background && background.Color.A == 0
+                        && dialog.WaitingProgress.IsVisible,
+                        "An old error alert remained active while retrying the image edit.");
+                    releaseRetry.TrySetResult();
+                    await retry.WaitAsync(TimeSpan.FromSeconds(10));
+                    Check(dialog.SaveButton.IsEnabled && dialog.AiImage.Source is not null && !dialog.StatusHeading.IsVisible,
+                        "A successful retry retained its error state or did not produce a savable image.");
+                }
+                finally
+                {
+                    releaseRetry.TrySetResult();
+                    dialog.Close();
+                    if (retry is not null)
+                        await retry.WaitAsync(TimeSpan.FromSeconds(10));
+                }
             }
             finally { owner.Close(); }
         });

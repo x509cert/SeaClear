@@ -11,7 +11,7 @@ namespace DiveClear.App;
 
 public partial class LlmConnectionWindow
 {
-    private readonly Dictionary<string, KeyValuePair<string, string>[]> chatModels = [];
+    private readonly Dictionary<string, LlmModelInfo[]> chatModels = [];
     private CancellationTokenSource? catalogRequest;
     private CancellationTokenSource? browserSignIn;
     internal Task ProviderAuthTask { get; private set; } = Task.CompletedTask;
