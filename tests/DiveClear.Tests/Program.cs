@@ -3033,13 +3033,13 @@ internal static partial class Program
                 await editor.LoadAsync(Path.Combine(TemporaryDirectory, "missing.png"));
                 Check(!editor.IsSplit, "A failed open changed the comparison layout.");
             });
-            await TestAsync("View picker selects synchronized side-by-side and single-image views", async () =>
+            await TestAsync("View button selects synchronized side-by-side and single-image views", async () =>
             {
                 Image ImageControl(string id) => FindVisuals<Image>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
                 var originalImage = ImageControl("OriginalPreview");
                 var editedImage = ImageControl("PhotoPreview");
-                window.PreviewViewPicker.SelectedItem = window.SideBySideViewItem;
+                SelectPreviewView(window, "Side by side");
                 await Task.Delay(40);
                 window.UpdateLayout();
                 Check(editor.IsVerticalSplit && originalImage.IsVisible && editedImage.IsVisible
@@ -3050,11 +3050,11 @@ internal static partial class Program
                     && ReferenceEquals(originalImage.Source, editor.OriginalPreview)
                     && ReferenceEquals(editedImage.Source, editor.EditedPreview),
                     "Side-by-side panes are misaligned or use the wrong images.");
-                window.PreviewViewPicker.SelectedItem = window.OriginalViewItem;
+                SelectPreviewView(window, "Original");
                 await Task.Delay(40);
                 Check(!editor.IsSplit && editor.ShowOriginal && !originalImage.IsVisible
                     && ReferenceEquals(editedImage.Source, editor.OriginalPreview), "Toggle did not show full-frame original.");
-                window.PreviewViewPicker.SelectedItem = window.EditedViewItem;
+                SelectPreviewView(window, "Color corrected");
                 await Task.Delay(40);
                 Check(!editor.ShowOriginal && ReferenceEquals(editedImage.Source, editor.EditedPreview),
                     "Toggle did not return to full-frame edited.");
@@ -4993,6 +4993,13 @@ internal static partial class Program
             $"Playback did not reach {position:0.###} seconds: {editor.Status}");
     }
 
+    private static void SelectPreviewView(MainWindow window, string view)
+    {
+        for (int i = 0; i < 4 && (string)window.PreviewViewButton.Content != view; i++)
+            window.PreviewViewButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check((string)window.PreviewViewButton.Content == view, $"The View button did not reach {view}.");
+    }
+
     private static async Task WaitForPreview(EditorViewModel editor)
     {
         var timer = Stopwatch.StartNew();
@@ -5386,7 +5393,7 @@ internal static partial class Program
             Check(!editor.IsPlaying && editor.PlaybackLabel == "Play", "Stop did not pause playback and restore Play.");
             play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitForPlaybackFrame(editor, 0.4);
-            window.PreviewViewPicker.SelectedItem = window.SplitSliderViewItem;
+            SelectPreviewView(window, "Split slider");
             window.SplitPosition.Value = 0.3;
             Check(editor.IsSliderSplit && editor.IsPlaying && !editor.IsSeeking,
                 "Using the comparison slider interrupted playback or started a seek.");

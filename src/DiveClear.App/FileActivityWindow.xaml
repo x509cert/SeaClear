@@ -61,7 +61,7 @@
             <Border Style="{StaticResource StatTile}">
                 <StackPanel>
                     <TextBlock x:Name="SavedCountText" Text="{Binding ActivityLog.SavedCount}" Foreground="#4DDCC3" Style="{StaticResource StatValue}"/>
-                    <TextBlock Text="SAVED EDITS" Style="{StaticResource StatLabel}"/>
+                    <TextBlock Text="SAVED FILES" Style="{StaticResource StatLabel}"/>
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource StatTile}">

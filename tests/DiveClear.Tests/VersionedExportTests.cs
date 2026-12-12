@@ -216,6 +216,103 @@ internal static partial class Program
             var photo = PhotoService.Load(second!.Path, false);
             Check(photo.Width == 1024 && photo.Height == 2048, "The photo suffix does not describe the actual export.");
         });
+        Test("Save still dialog notes reduced depth for deep video and unknown source formats", () =>
+        {
+            var deep = new SaveVideoStillWindow(new VideoInfo("deep.mov", 3840, 2160, 1, 30) { PixelFormat = "yuv420p10le" }, 270);
+            Check(deep.SourceDetails.Text == $"Source frame: {3840:N0} x {2160:N0} · 10-bit (yuv420p10le)"
+                && deep.OriginalDetails.Text.StartsWith($"{3840:N0} x {2160:N0} PNG", StringComparison.Ordinal)
+                && deep.CorrectedDetails.Text.StartsWith($"{2160:N0} x {3840:N0} PNG", StringComparison.Ordinal)
+                && deep.DepthNote.Visibility == Visibility.Visible
+                && deep.DepthNote.Text.Contains("this 10-bit source is saved at 8 bits"),
+                $"A 10-bit source did not show its depth or the 8-bit reduction: {deep.SourceDetails.Text} / {deep.DepthNote.Text}");
+            var unknown = new SaveVideoStillWindow(new VideoInfo("unknown.avi", 64, 48, 1, 5), 0);
+            Check(unknown.SourceDetails.Text == $"Source frame: 64 x 48 · color depth unknown"
+                && unknown.DepthNote.Visibility == Visibility.Collapsed,
+                $"An unknown pixel format was reported as a specific depth: {unknown.SourceDetails.Text}");
+            deep.Close();
+            unknown.Close();
+        });
+        await TestAsync("Save still captures the selected full-resolution video frame without advancing review", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "still-review");
+            Directory.CreateDirectory(folder);
+            string source = Path.Combine(folder, "reef.dive.720p.01.mp4");
+            await RunVideoToolAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1680x96:rate=5:duration=2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", source]);
+            byte[] videoBytes = File.ReadAllBytes(source);
+            var window = new MainWindow();
+            window.Show();
+            try
+            {
+                var editor = window.Editor;
+                var button = window.SaveVideoStillButton;
+                Check(!button.IsVisible, "Save still is visible without a video.");
+                await editor.OpenFolderAsync(folder);
+                Check(button.IsVisible && button.IsEnabled && editor.IsPlaying, "Save still is unavailable during playback.");
+
+                string[] shownDetails = [];
+                async Task Choose(bool? corrected)
+                {
+                    _ = window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                    {
+                        var dialog = window.OwnedWindows.OfType<SaveVideoStillWindow>().Single();
+                        shownDetails = [dialog.SourceDetails.Text, dialog.OriginalDetails.Text, dialog.CorrectedDetails.Text,
+                            dialog.DepthNote.Visibility.ToString()];
+                        if (corrected is null)
+                            dialog.DialogResult = false;
+                        else
+                        {
+                            (corrected.Value ? dialog.ColorCorrected : dialog.Original).IsChecked = true;
+                            dialog.SaveStill.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        }
+                    }));
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitUntil(() => !editor.IsBusy, "Saving the video still did not finish.");
+                }
+
+                await Choose(null);
+                Check(editor.IsPlaying && !Directory.EnumerateDirectories(folder).Any() && editor.ActivityLog.IsEmpty,
+                    "Dismissing the dialog interrupted playback or wrote a file.");
+                editor.PausePlayback();
+                editor.VideoPosition = 1.2;
+                await WaitForPreview(editor);
+                editor.Exposure = 1;
+                editor.RotateRight();
+                editor.ShowOriginal = true;
+                var expected = await VideoService.ReadFrameAsync(editor.SourceVideo!, 1.2, preview: false);
+                await Choose(false);
+                string original = Path.Combine(folder, "Unchanged", "reef.dive.720p.01.png");
+                Check(File.Exists(original) && PhotoService.Load(original, false).Pixels.SequenceEqual(expected.Pixels)
+                    && !PhotoService.ReadDetails(original).PreviouslyEditedBySeaClear,
+                    $"Original still did not preserve the full-resolution source frame: {editor.Status}");
+                string output = Path.Combine(folder, "Corrected", "reef.dive.720p.01.png");
+                Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+                File.WriteAllBytes(output, [1, 2, 3]);
+                await Choose(true);
+                string png = "PNG · 8 bits per channel RGBA (32-bit)";
+                Check(shownDetails.SequenceEqual([$"Source frame: {1680:N0} x {96:N0} · 8-bit (yuv420p)",
+                    $"{1680:N0} x {96:N0} {png}", $"{96:N0} x {1680:N0} {png}", nameof(Visibility.Collapsed)]),
+                    $"The still dialog misreported resolution or color depth: {string.Join(" | ", shownDetails)}");
+                string numbered = Path.Combine(folder, "Corrected", "reef.dive.720p.01 (1).png");
+                Check(PhotoService.ReadDetails(original) is { Width: 1680, Height: 96 } originalDetails
+                    && originalDetails.Description.Contains("32-bit")
+                    && PhotoService.ReadDetails(numbered) is { Width: 96, Height: 1680 } correctedDetails
+                    && correctedDetails.Description.Contains("32-bit"),
+                    "Saved stills do not match the resolution and color depth shown in the dialog.");
+                var edited = PhotoService.Load(numbered, false);
+                Check(edited.Width == expected.Height && edited.Height == expected.Width
+                    && edited.Pixels.SequenceEqual(ReadPixels(PhotoService.Correct(expected, editor.CurrentCorrection).ToBitmap(90)))
+                    && PhotoService.ReadDetails(numbered).PreviouslyEditedBySeaClear
+                    && File.ReadAllBytes(output).SequenceEqual(new byte[] { 1, 2, 3 }),
+                    "Corrected still lost the displayed edits, ignored rotation or overwrote an existing file.");
+                Check(editor.FramePosition == 1.2 && editor.MediaItems.Single().Path == source
+                    && editor.ActivityLog.Entries.First() is { Kind: FileActivityKind.SavedStill, Thumbnail: not null } activity
+                    && activity.Path == numbered && activity.SourcePath == source && editor.ActivityLog.SavedCount == 2
+                    && editor.HasUnsavedMediaEdits && videoBytes.SequenceEqual(File.ReadAllBytes(source)),
+                    "Saving a still altered the video, edits, playhead or review queue, or logged the wrong file.");
+            }
+            finally { window.Close(); }
+        });
         string video = Path.Combine(TemporaryDirectory, "versioned-video-source.mp4");
         await TestAsync("Video names contain actual output resolution and increment from 00 without modifying originals", async () =>
         {

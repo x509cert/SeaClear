@@ -633,7 +633,7 @@ internal static partial class Program
                 {
                     window.Width = width;
                     window.UpdateLayout();
-                    Rect name = Bounds(nameRow), picker = Bounds(window.PreviewViewPicker);
+                    Rect name = Bounds(nameRow), picker = Bounds(window.PreviewViewButton);
                     Rect star = Bounds(window.StarButton), path = Bounds(folder);
                     Check(folder.IsVisible && pathText.Text == directory && folder.Inlines.Single() == link
                         && name.Width > 0 && name.Right <= picker.Left && picker.Right <= star.Left

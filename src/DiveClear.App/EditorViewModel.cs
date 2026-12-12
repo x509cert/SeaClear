@@ -371,24 +371,30 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 ShowOriginal = false;
             RefreshShownOriginal();
             Notify(); Notify(nameof(IsSplit)); Notify(nameof(IsVerticalSplit)); Notify(nameof(IsSliderSplit)); Notify(nameof(PreviewViewIndex));
+            Notify(nameof(PreviewViewName));
             Notify(nameof(CanOutlineOriginalParade)); Notify(nameof(ShowsOriginalParadeOutline));
         }
     }
     public bool IsSplit => Comparison != ComparisonMode.Single;
     public bool IsVerticalSplit => Comparison == ComparisonMode.Vertical;
     public bool IsSliderSplit => Comparison == ComparisonMode.Slider;
+    private static readonly string[] PreviewViewNames = ["Side by side", "Split slider", "Original", "Color corrected"];
+
+    /// <summary>The comparison view, in the order the View button cycles through: side by side, split slider, original, corrected.</summary>
     public int PreviewViewIndex
     {
-        get => IsVerticalSplit ? 1 : IsSliderSplit ? 2 : ShowOriginal ? 0 : 3;
+        get => IsVerticalSplit ? 0 : IsSliderSplit ? 1 : ShowOriginal ? 2 : 3;
         set
         {
             if (value == PreviewViewIndex || value is < 0 or > 3)
                 return;
-            Comparison = value switch { 1 => ComparisonMode.Vertical, 2 => ComparisonMode.Slider, _ => ComparisonMode.Single };
+            Comparison = value switch { 0 => ComparisonMode.Vertical, 1 => ComparisonMode.Slider, _ => ComparisonMode.Single };
             if (Comparison == ComparisonMode.Single)
-                ShowOriginal = value == 0;
+                ShowOriginal = value == 2;
         }
     }
+    public string PreviewViewName => PreviewViewNames[PreviewViewIndex];
+    public void CyclePreviewView() => PreviewViewIndex = (PreviewViewIndex + 1) % PreviewViewNames.Length;
     public RgbHistogram? Histogram
     {
         get
@@ -430,6 +436,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public bool CanReview => CanEdit && sourcePath is not null;
     public bool CanOpen => !IsBusy;
     public bool CanExport => CanEdit && !IsSeeking && !IsPlaying;
+    public bool CanSaveVideoStill => CanScrub && !IsSeeking;
     public bool CanAutoFitRgb => CanEdit && !IsSeeking;
     public bool IsVideo => video is not null;
     public bool CanScrub => IsVideo && !IsBusy;
@@ -438,7 +445,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public string PlaybackLabel => IsPlaying ? "Stop" : "Play";
     public bool IsSeeking { get => seeking; private set { seeking = value; Notify(); Notify(nameof(IsUpdating)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); NotifyKeyframeControls(); } }
     public bool IsExporting { get => exporting; private set { exporting = value; Notify(); Notify(nameof(IsVideoExporting)); } }
-    public bool IsVideoExporting => IsExporting && IsVideo;
+    public bool IsVideoExporting => IsExporting && IsVideo && !savingVideoStill;
     public double ExportProgressPercent => exportFraction * 100;
     public bool IsExportProgressIndeterminate => exportProgressUnknown || exportPhase == VideoExportPhase.Finalizing;
     public bool IsUpdating => IsRendering || IsSeeking;
@@ -528,7 +535,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     }
     public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); Notify(nameof(CanViewBlurryPhotos)); NotifyKeyframeControls(); if (!value) ShowExactFrame(); } }
     public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
-    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); Notify(nameof(PreviewViewIndex)); } }
+    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); Notify(nameof(PreviewViewIndex)); Notify(nameof(PreviewViewName)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
     public int UnitIndex
     {
@@ -1052,6 +1059,75 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     }
 
     internal Task<SavedExport?> ExportVersionedAsync(string destination) => ExportCoreAsync(destination, versioned: true);
+
+    private bool savingVideoStill;
+
+    internal async Task SaveVideoStillAsync(Func<VideoInfo, int, bool?> chooseColorCorrected)
+    {
+        if (!CanSaveVideoStill || video is not { } sourceVideo || sourcePath is not { } source || disposed)
+            return;
+        double position = framePosition;
+        var correction = settings;
+        int rotation = rotationDegrees;
+        bool wasPlaying = IsPlaying;
+        PausePlayback();
+        IsBusy = true;
+        using var cancellation = new CancellationTokenSource();
+        bool? corrected = null;
+        try
+        {
+            corrected = chooseColorCorrected(sourceVideo, rotation);
+            if (corrected is not bool applyCorrection)
+                return;
+            exportCancellation = cancellation;
+            savingVideoStill = true;
+            IsExporting = true;
+            ExportDetails = "";
+            StartExportTracking(isVideo: false);
+            Status = "Saving full-resolution video still...";
+            string folder = applyCorrection ? "Corrected" : "Unchanged";
+            string directory = Path.Combine(Path.GetDirectoryName(source)!, folder);
+            var token = cancellation.Token;
+            var result = await Task.Run(async () =>
+            {
+                var frame = await VideoService.ReadFrameAsync(sourceVideo, position, preview: false, token);
+                if (applyCorrection)
+                    frame = PhotoService.Correct(frame, correction, token);
+                var bitmap = frame.ToBitmap(applyCorrection ? rotation : 0);
+                var thumbnail = FileActivityLog.Snapshot(bitmap, 0);
+                Directory.CreateDirectory(directory);
+                string temporary = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                        PhotoService.EncodeFrame(bitmap, stream, ".png", edited: applyCorrection);
+                    token.ThrowIfCancellationRequested();
+                    string saved = MoveToDirectory(temporary, directory, Path.ChangeExtension(Path.GetFileName(source), ".png"));
+                    return (saved, thumbnail);
+                }
+                finally { File.Delete(temporary); }
+            }, token);
+            ActivityLog.Record(FileActivityKind.SavedStill, result.saved, source, result.thumbnail);
+            FileActionConfirmation = Status = $"Saved still to {result.saved}";
+        }
+        catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
+        {
+            Status = "Still export canceled.";
+        }
+        catch (Exception ex) when (IsPhotoError(ex))
+        {
+            Status = $"Could not save video still: {ex.Message}";
+        }
+        finally
+        {
+            exportCancellation = null;
+            IsExporting = false;
+            savingVideoStill = false;
+            IsBusy = false;
+            if (corrected is null && wasPlaying)
+                StartPlayback();
+        }
+    }
 
     private VideoExportOptions CreateVideoExportOptions()
         => new(UseDirectXExport, UseHardwareEncoding, ExportFormat, ExportResolution)
@@ -2233,6 +2309,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         Notify(nameof(CanRemoveCorrectionKeyframe));
         Notify(nameof(CanAnalyzeClip));
         Notify(nameof(CanGatherLlmPrompt));
+        Notify(nameof(CanSaveVideoStill));
         Notify(nameof(CanToggleLlmPrompt));
         Notify(nameof(CanIdentify));
         Notify(nameof(CanRebalancePhoto));

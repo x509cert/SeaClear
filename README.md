@@ -22,6 +22,8 @@ Use the mouse wheel or two-finger trackpad scrolling over the ribbon to browse t
 
 **Save edited** can archive the unchanged source after saving successfully, or leave you editing the same asset. **Keep original** moves an already-good shot into its own folder, and **Delete** sends an unwanted source to the Windows Recycle Bin. This keeps the remaining review queue focused on what still needs attention. **Undo** (**Ctrl+Shift+Z**) reverses the last of these review actions and reopens the item.
 
+For a video, click **Save still...** at the frame you want. Choose **Original** to save the source frame in `Unchanged`, or **Color corrected** to save it with the displayed corrections and rotation in `Corrected`. Both save a full-resolution PNG beside the video in the chosen subfolder. `Reef.mp4` becomes `Reef.png`, then `Reef (1).png` if you save another there. The video stays open and unchanged. The dialog shows the source frame's resolution, color depth, and pixel format, plus each PNG's resolution and color depth (8 bits per channel RGBA, 32-bit). SeaClear reads video frames at 8 bits per channel, so the dialog warns when a deeper source, such as 10-bit video, will be saved at 8 bits.
+
 To get through a large folder faster:
 
 - **Copy** (**Ctrl+Shift+C**) and **Paste** (**Ctrl+Shift+V**), above Adjustments, apply one item's correction to another. Tick **Use for next items** to open each following item with the current correction instead of Auto RGB.
@@ -90,7 +92,7 @@ For a larger preview, choose **Panels > Controls > Hide**. For video, a small pl
 
 Click the folder path beneath the filename to open it in File Explorer with the current photo or video selected.
 
-Use the **View** picker above the preview to choose **Original**, **Edited**, **Side by side** (both full images), or **Split slider** (a draggable divider across the same photo or video frame).
+Click the **View** button above the preview to switch views. Each click moves to the next view: **Side by side** (both full images), **Split slider** (a draggable divider across the same photo or video frame), **Original**, **Color corrected**, and then back to **Side by side**. The button shows the current view, and media opens in **Side by side**.
 
 **Undo edit** (**Ctrl+Z**) and **Redo** (**Ctrl+Y**) recover correction, rotation, trim, and keyframe edits; one adjustment slider drag is one action. Moving the comparison divider does not change an edit or export. **Restore starting correction** reapplies the opening correction without changing rotation or trims. **Reset all edits** asks before clearing everything. **Undo file action** (**Ctrl+Shift+Z**) remains separate.
 
@@ -100,7 +102,7 @@ To choose how SeaClear encodes exported videos, open **Configure > General > Vid
 
 After opening a folder, SeaClear remembers up to five **Recent folders** and scans photos in the background for possible blur. Findings appear as a **Review blurry photos** count without interrupting editing. Click to open the review dialog, adjust **Sensitivity**, and deliberately select photos before recycling them; none start checked.
 
-During folder review, click **Save & next** or press **Ctrl+Enter** to quick-save with default versioned naming, archive, and move on without opening the Save dialog. **Save edited** still offers naming and export options. **Keep original** moves the unchanged source to `Unchanged`; **Recycle** uses the Recycle Bin. The screen explains file destinations and confirms completed actions. A starting-state label identifies Auto RGB or a carried correction, and an amber notice highlights carry-forward mode. Click the **almost no red** warning to expand **Underwater recovery** and apply a 50% **Apply Red Filter** starting point (`Ctrl+Z` reverts). After the last item, a **Folder complete!** card shows counts and actions for YouTube, `Corrected`, Activity, or another folder.
+During folder review, click **Save & next** or press **Ctrl+Enter** to quick-save with default versioned naming, archive, and move on without opening the Save dialog. **Save edited** still offers naming and export options. **Keep original** moves the unchanged source to `Unchanged`; **Recycle** uses the Recycle Bin. The screen confirms completed actions. A starting-state label identifies Auto RGB or a carried correction, and an amber notice highlights carry-forward mode. Click the **almost no red** warning to expand **Underwater recovery** and apply a 50% **Apply Red Filter** starting point (`Ctrl+Z` reverts). After the last item, a **Folder complete!** card shows counts and actions for YouTube, `Corrected`, Activity, or another folder.
 
 Open **Configure > AI Provider** (**Ctrl+Shift+K**) and select a provider. You can always paste an API key. The browser options work as follows:
 

@@ -1,0 +1,34 @@
+<Window x:Class="DiveClear.App.SaveVideoStillWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Save video still" Width="440" SizeToContent="Height"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#14232D" Foreground="#E8F0F5" FontSize="13">
+    <StackPanel Margin="24">
+        <TextBlock Text="Which version of this frame do you want to save?"
+                   FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock Text="{Binding FileName}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+        <TextBlock Text="{Binding VideoTimeLabel}" Foreground="#9EB2BE" Margin="0,2,0,0"/>
+        <TextBlock x:Name="SourceDetails" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,2,0,16"/>
+        <RadioButton x:Name="Original" Foreground="#E8F0F5" VerticalContentAlignment="Top">
+            <StackPanel>
+                <TextBlock Text="Original (Unchanged folder)"/>
+                <TextBlock x:Name="OriginalDetails" Foreground="#9EB2BE" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="ColorCorrected" Foreground="#E8F0F5" IsChecked="True" Margin="0,10,0,16"
+                     VerticalContentAlignment="Top">
+            <StackPanel>
+                <TextBlock Text="Color corrected (Corrected folder)"/>
+                <TextBlock x:Name="CorrectedDetails" Foreground="#9EB2BE" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            </StackPanel>
+        </RadioButton>
+        <TextBlock x:Name="DepthNote" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#F6C761" Margin="0,0,0,10"/>
+        <TextBlock Text="The full-resolution PNG uses the video's name. Existing files are kept."
+                   TextWrapping="Wrap" Foreground="#9EB2BE"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+            <Button Content="Cancel" IsCancel="True" Padding="14,7" Margin="0,0,10,0"/>
+            <Button x:Name="SaveStill" Content="Save still" IsDefault="True" Click="Save_Click" Padding="14,7"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

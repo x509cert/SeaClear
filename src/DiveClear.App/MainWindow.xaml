@@ -317,16 +317,13 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel x:Name="MediaToolbar" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Margin="0,0,6,0" Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
-                            <Label Content="_View" Target="{Binding ElementName=PreviewViewPicker}" Padding="0" Margin="0,0,5,0"
+                            <Label Content="_View" Target="{Binding ElementName=PreviewViewButton}" Padding="0" Margin="0,0,5,0"
                                    VerticalAlignment="Center" FontSize="12" Foreground="#9EB2BE"/>
-                            <ComboBox x:Name="PreviewViewPicker" Width="106" MinHeight="28" Height="28" Padding="5,2" FontSize="12"
-                                      SelectedIndex="{Binding PreviewViewIndex, Mode=TwoWay}" AutomationProperties.Name="Preview view"
-                                      ToolTip="Choose how to compare the original and edited image.">
-                                <ComboBoxItem x:Name="OriginalViewItem" Content="Original"/>
-                                <ComboBoxItem x:Name="SideBySideViewItem" Content="Side by side"/>
-                                <ComboBoxItem x:Name="SplitSliderViewItem" Content="Split slider"/>
-                                <ComboBoxItem x:Name="EditedViewItem" Content="Edited"/>
-                            </ComboBox>
+                            <Button x:Name="PreviewViewButton" Content="{Binding PreviewViewName}" Click="PreviewView_Click"
+                                    Width="118" Height="28" Padding="8,2" FontSize="12"
+                                    AutomationProperties.Name="{Binding PreviewViewName, StringFormat='Preview view: {0}'}"
+                                    AutomationProperties.AutomationId="PreviewView"
+                                    ToolTip="Click to switch the preview: Side by side, Split slider, Original, then Color corrected."/>
                         </StackPanel>
                         <Button x:Name="StarButton" Click="Star_Click" Style="{StaticResource PreviewToolButton}" IsEnabled="{Binding CanStar}"
                                 ToolTip="{Binding StarToolTip}" AutomationProperties.Name="Star"
@@ -987,15 +984,15 @@
                                     IsEnabled="{Binding CanAnalyzeClip}" Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
                                     AutomationProperties.Name="Match video color" AutomationProperties.AutomationId="MatchVideoColor"
                                     ToolTip="Choose a reference frame and automatically match the video's color to it."/>
+                            <Button x:Name="SaveVideoStillButton" Content="Save still..." Click="SaveVideoStill_Click"
+                                    Margin="8,0,0,0" Padding="12,6" IsEnabled="{Binding CanSaveVideoStill}"
+                                    Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}"
+                                    ToolTip="Save the current video frame as an original or color-corrected PNG."
+                                    AutomationProperties.AutomationId="SaveVideoStill"/>
                             <Button x:Name="CancelExportButton" Content="Cancel export" Click="CancelExport_Click" Margin="8,0,0,0" Padding="12,6"
                                     Visibility="{Binding IsExporting, Converter={StaticResource BoolVisibility}}"
                                     ToolTip="Cancel the current export without replacing the original or an existing destination file"
                                     AutomationProperties.AutomationId="CancelExport"/>
-                            <TextBlock Text="Edits go to Corrected; archived sources to Original. Keep original moves the source to Unchanged."
-                                       Width="{Binding ActualWidth, ElementName=ReviewControls}" MaxWidth="680" TextAlignment="Center"
-                                       TextWrapping="Wrap" FontSize="10" Foreground="#9EB2BE" Margin="0,5,0,0"
-                                       Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}"
-                                       AutomationProperties.AutomationId="ReviewFileDestinations"/>
                             <TextBlock Text="{Binding FileActionConfirmation}" Width="{Binding ActualWidth, ElementName=ReviewControls}"
                                        MaxWidth="680" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#4DDCC3" FontSize="11"
                                        ToolTip="{Binding FileActionConfirmation}" AutomationProperties.AutomationId="FileActionConfirmation"/>

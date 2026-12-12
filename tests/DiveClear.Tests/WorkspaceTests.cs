@@ -71,23 +71,45 @@ internal static partial class Program
             }
             finally { restored.Close(); }
         });
-        await TestAsync("Named comparison views preserve edits, and reset requires confirmation", async () =>
+        await TestAsync("View button cycles side by side, split, original and corrected without changing edits or reviewing", async () =>
         {
             var window = new MainWindow();
             try
             {
                 await ShowLinkedRgbWindowAsync(window);
-                await window.Editor.LoadAsync(CreateFixture("workspace-compare.png", 80, 60));
+                string photo = CreateFixture("workspace-compare.png", 80, 60);
+                await window.Editor.LoadAsync(photo);
                 var editor = window.Editor;
                 editor.Exposure = 1;
                 var correction = editor.CurrentCorrection;
-                window.PreviewViewPicker.SelectedItem = window.OriginalViewItem;
-                Check(editor.ShowOriginal && !editor.IsSplit, "Original did not select the original view.");
-                window.PreviewViewPicker.SelectedItem = window.EditedViewItem;
-                Check(!editor.ShowOriginal && !editor.IsSplit, "Edited did not select the edited view.");
-                window.PreviewViewPicker.SelectedItem = window.SideBySideViewItem;
-                Check(editor.IsVerticalSplit && !editor.ShowOriginal && editor.CurrentCorrection == correction,
-                    "Choosing Side by side did not show both views or changed corrections.");
+                var view = window.PreviewViewButton;
+                var states = new List<string>();
+                void Record() => states.Add($"{view.Content}:{editor.Comparison}:{editor.ShowOriginal}:"
+                    + System.Windows.Automation.AutomationProperties.GetName(view));
+                Record();
+                for (int i = 0; i < 4; i++)
+                {
+                    view.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Record();
+                }
+                Check(states.SequenceEqual([
+                    "Side by side:Vertical:False:Preview view: Side by side",
+                    "Split slider:Slider:False:Preview view: Split slider",
+                    "Original:Single:True:Preview view: Original",
+                    "Color corrected:Single:False:Preview view: Color corrected",
+                    "Side by side:Vertical:False:Preview view: Side by side"]) && editor.CurrentCorrection == correction,
+                    $"The View button did not cycle in order or changed corrections: {string.Join(" | ", states)}");
+                Check(view.Focus(), "The View button could not receive keyboard focus.");
+                var source = PresentationSource.FromVisual(window)!;
+                foreach (var key in new[] { Key.Space, Key.Enter })
+                {
+                    var press = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                    view.RaiseEvent(press);
+                    Check(!press.Handled && File.Exists(photo) && editor.FileName == "workspace-compare.png"
+                        && !window.OwnedWindows.OfType<ExportNameWindow>().Any(),
+                        $"{key} on the focused View button started a review action instead of switching the view.");
+                }
                 editor.RotateRight();
                 var reset = FindVisuals<Button>(window).Single(button =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "ResetCorrection");
@@ -110,8 +132,8 @@ internal static partial class Program
                 await ShowLinkedRgbWindowAsync(window);
                 var editor = window.Editor;
                 await editor.LoadAsync(CreateFixture("workspace-split.png", 180, 100));
-                Check(window.PreviewViewPicker.SelectedItem == window.SideBySideViewItem, "The picker did not reflect the opening view.");
-                window.PreviewViewPicker.SelectedItem = window.SplitSliderViewItem;
+                Check((string)window.PreviewViewButton.Content == "Side by side", "The View button did not reflect the opening view.");
+                SelectPreviewView(window, "Split slider");
                 window.UpdateLayout();
                 var surface = window.ComparisonSurface;
                 var slider = window.SplitPosition;
@@ -142,10 +164,10 @@ internal static partial class Program
                 CheckDivider(0.5);
                 Drag((track.ActualWidth - track.Thumb.ActualWidth) / 4);
                 CheckDivider(0.75);
-                window.PreviewViewPicker.SelectedItem = window.OriginalViewItem;
+                SelectPreviewView(window, "Original");
                 window.UpdateLayout();
                 Check(!slider.IsVisible && window.EditedPane.Clip is null, "Choosing Original retained slider clipping.");
-                window.PreviewViewPicker.SelectedItem = window.SplitSliderViewItem;
+                SelectPreviewView(window, "Split slider");
                 CheckDivider(0.75);
                 Drag(-2 * track.ActualWidth);
                 CheckDivider(0);
@@ -189,7 +211,7 @@ internal static partial class Program
                 window.UpdateLayout();
                 var preview = (Border)window.FindName("PreviewSurface");
                 var previewBounds = preview.TransformToAncestor(window).TransformBounds(new Rect(preview.RenderSize));
-                foreach (var button in new Control[] { window.PreviewViewPicker }
+                foreach (var button in new Control[] { window.PreviewViewButton }
                     .Concat(((WrapPanel)window.FindName("ReviewControls")).Children.OfType<Button>()))
                 {
                     if (!button.IsVisible)

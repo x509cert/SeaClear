@@ -7,7 +7,7 @@ using System.Windows.Media.Imaging;
 
 namespace DiveClear.App;
 
-public enum FileActivityKind { SavedEdit, ArchivedOriginal, KeptUnchanged, Recycled }
+public enum FileActivityKind { SavedEdit, ArchivedOriginal, KeptUnchanged, Recycled, SavedStill }
 
 public enum FileActivityState { Available, Recycled, Missing }
 
@@ -19,7 +19,8 @@ public sealed class FileActivity : INotifyPropertyChanged
         Frozen(Color.FromRgb(0x4D, 0xDC, 0xC3)),
         Frozen(Color.FromRgb(0x7F, 0xB2, 0xFF)),
         Frozen(Color.FromRgb(0xF6, 0xC7, 0x61)),
-        Frozen(Color.FromRgb(0xFF, 0x6A, 0x75))
+        Frozen(Color.FromRgb(0xFF, 0x6A, 0x75)),
+        Frozen(Color.FromRgb(0x4D, 0xDC, 0xC3))
     ];
     private FileActivityState state;
     private string? youTubeUrl;
@@ -53,6 +54,7 @@ public sealed class FileActivity : INotifyPropertyChanged
     public string Title => Kind switch
     {
         FileActivityKind.SavedEdit => "SAVED EDIT",
+        FileActivityKind.SavedStill => "SAVED STILL",
         FileActivityKind.ArchivedOriginal => "ORIGINAL ARCHIVED",
         FileActivityKind.KeptUnchanged => "KEPT AS IS",
         _ => "RECYCLED"
@@ -61,6 +63,7 @@ public sealed class FileActivity : INotifyPropertyChanged
     public string Detail => Kind switch
     {
         FileActivityKind.SavedEdit => SourcePath is null ? "Corrected copy written" : $"Corrected copy of {System.IO.Path.GetFileName(SourcePath)}",
+        FileActivityKind.SavedStill => $"Frame from {System.IO.Path.GetFileName(SourcePath)}",
         FileActivityKind.ArchivedOriginal => "Original moved to the Original folder",
         FileActivityKind.KeptUnchanged => "Moved to Unchanged",
         _ => "Moved to the Recycle Bin"
@@ -152,7 +155,7 @@ public sealed class FileActivityLog : INotifyPropertyChanged
     public ObservableCollection<FileActivity> Entries { get; } = [];
     public int Count => Entries.Count;
     public bool IsEmpty => Entries.Count == 0;
-    public int SavedCount => CountOf(FileActivityKind.SavedEdit);
+    public int SavedCount => CountOf(FileActivityKind.SavedEdit) + CountOf(FileActivityKind.SavedStill);
     public int MovedCount => CountOf(FileActivityKind.ArchivedOriginal) + CountOf(FileActivityKind.KeptUnchanged);
     public int RecycledCount => CountOf(FileActivityKind.Recycled);
     public FileActivity? LatestPublishableVideo => Entries.FirstOrDefault(entry => entry.CanPostToYouTube);
@@ -183,7 +186,7 @@ public sealed class FileActivityLog : INotifyPropertyChanged
         ? $"Open the YouTube queue and review details for {video.FileName}"
         : "Open the YouTube queue to review video details before uploading";
     public string Summary => IsEmpty ? "No files written yet"
-        : $"{Plural(SavedCount, "saved edit")} · {Plural(MovedCount, "move")} · {RecycledCount} recycled";
+        : $"{Plural(SavedCount, "saved file")} · {Plural(MovedCount, "move")} · {RecycledCount} recycled";
 
     internal FileActivity Record(FileActivityKind kind, string path, string? sourcePath = null, BitmapSource? thumbnail = null,
         string? recycledItem = null)

@@ -10,11 +10,13 @@ namespace DiveClear.App;
 
 public sealed record PhotoFrame(byte[] Pixels, int Width, int Height, double DpiX, double DpiY)
 {
+    internal static PixelFormat Format => PixelFormats.Bgra32;
+
     internal WriteableBitmap UpdateBitmap(WriteableBitmap? bitmap)
     {
         if (bitmap is null || bitmap.PixelWidth != Width || bitmap.PixelHeight != Height
             || bitmap.DpiX != DpiX || bitmap.DpiY != DpiY)
-            bitmap = new WriteableBitmap(Width, Height, DpiX, DpiY, PixelFormats.Bgra32, null);
+            bitmap = new WriteableBitmap(Width, Height, DpiX, DpiY, Format, null);
         bitmap.WritePixels(new Int32Rect(0, 0, Width, Height), Pixels, Width * 4, 0);
         return bitmap;
     }
@@ -23,7 +25,7 @@ public sealed record PhotoFrame(byte[] Pixels, int Width, int Height, double Dpi
     {
         if (rotationDegrees is not (0 or 90 or 180 or 270))
             throw new ArgumentOutOfRangeException(nameof(rotationDegrees));
-        BitmapSource bitmap = BitmapSource.Create(Width, Height, DpiX, DpiY, PixelFormats.Bgra32, null, Pixels, Width * 4);
+        BitmapSource bitmap = BitmapSource.Create(Width, Height, DpiX, DpiY, Format, null, Pixels, Width * 4);
         if (rotationDegrees != 0)
             bitmap = new TransformedBitmap(bitmap, new RotateTransform(rotationDegrees));
         bitmap.Freeze();
@@ -286,21 +288,12 @@ public static class PhotoService
         token.ThrowIfCancellationRequested();
         var frame = Load(sourcePath, preview: false);
         frame = Correct(frame, settings, token);
-        BitmapEncoder encoder = Path.GetExtension(destinationPath).ToLowerInvariant() switch
-        {
-            ".jpg" or ".jpeg" => new JpegBitmapEncoder { QualityLevel = 95 },
-            ".png" => new PngBitmapEncoder(),
-            _ => throw new NotSupportedException("Export supports JPEG (.jpg) and PNG (.png).")
-        };
-        encoder.Frames.Add(BitmapFrame.Create(frame.ToBitmap(rotationDegrees), null,
-            ExportMetadata.CreatePhoto(encoder is JpegBitmapEncoder),
-            new ReadOnlyCollection<ColorContext>([new ColorContext(PixelFormats.Bgra32)])));
         // Encode next to the destination and replace only after a successful write.
         string temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
-                encoder.Save(stream);
+                EncodeFrame(frame.ToBitmap(rotationDegrees), stream, Path.GetExtension(destinationPath), edited: true);
             token.ThrowIfCancellationRequested();
             File.Move(temporary, destinationPath, overwrite: true);
         }
@@ -309,6 +302,19 @@ public static class PhotoService
             if (File.Exists(temporary))
                 File.Delete(temporary);
         }
+    }
+
+    internal static void EncodeFrame(BitmapSource bitmap, Stream stream, string extension, bool edited)
+    {
+        BitmapEncoder encoder = extension.ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => new JpegBitmapEncoder { QualityLevel = 95 },
+            ".png" => new PngBitmapEncoder(),
+            _ => throw new NotSupportedException("Export supports JPEG (.jpg) and PNG (.png).")
+        };
+        encoder.Frames.Add(BitmapFrame.Create(bitmap, null, edited ? ExportMetadata.CreatePhoto(encoder is JpegBitmapEncoder) : null,
+            new ReadOnlyCollection<ColorContext>([new ColorContext(PixelFormats.Bgra32)])));
+        encoder.Save(stream);
     }
 
     // Used to group bursts; an unreadable date is treated as unknown.

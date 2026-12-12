@@ -24,7 +24,7 @@ public partial class HelpWindow : Window
             new(1, "Check the automatic correction",
                 "Each item opens with Auto RGB already applied: SeaClear measures the red, green, and blue channels and balances them. Often that is all a shot needs.",
                 [
-                    "Use the View picker to choose Original, Edited, Side by side, or Split slider. F12 opens fullscreen.",
+                    "Click the View button to switch between Side by side, Split slider, Original, and Color corrected. F12 opens fullscreen.",
                     "Channel controls comes first and opens expanded by default, with Pick neutral, Auto RGB, and the RGB gains. Quick adjustments has Exposure, Warmth, Tint, Saturation, Contrast, and Haze. Underwater recovery holds the dive-aware tools. Collapse scopes or use Panels to make more room; section choices are remembered.",
                     "Undo edit (Ctrl+Z) reverses one edit, including a complete slider drag; Redo (Ctrl+Y) reapplies it. Restore starting correction returns to the opening correction without changing rotation or trims. Reset all edits asks before clearing everything.",
                     "The restoration outlook estimates how much color a shot can get back before you spend time on it.",

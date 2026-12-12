@@ -180,7 +180,7 @@ internal static partial class Program
                 && log.Entries[3].Path == Path.Combine(folder, "Corrected", "a.png")
                 && log.Entries.All(entry => entry.Thumbnail is not null)
                 && log.SavedCount == 2 && log.MovedCount == 2 && log.RecycledCount == 1
-                && log.Summary == "2 saved edits · 2 moves · 1 recycled",
+                && log.Summary == "2 saved files · 2 moves · 1 recycled",
                 $"Review actions were not logged newest first: {string.Join(", ", kinds)}");
 
             var exportEntry = log.Entries.Single(entry => entry.Path == export);

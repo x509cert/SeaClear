@@ -1148,6 +1148,17 @@ public partial class MainWindow : Window
         PhotoHoverCard.Height = image.Height * scale;
     }
 
+    private void PreviewView_Click(object sender, RoutedEventArgs e) => Editor.CyclePreviewView();
+
+    private async void SaveVideoStill_Click(object sender, RoutedEventArgs e)
+    {
+        await Editor.SaveVideoStillAsync((video, rotation) =>
+        {
+            var dialog = new SaveVideoStillWindow(video, rotation) { Owner = this, DataContext = Editor };
+            return dialog.ShowDialog() == true ? dialog.ColorCorrected.IsChecked == true : null;
+        });
+    }
+
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
         if (!Editor.CanExport)
@@ -1867,8 +1878,9 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (VideoTimeline.ContextMenu.IsOpen || PreviewViewPicker.IsDropDownOpen || CancelEditorTool(e)
-            || Keyboard.Modifiers == ModifierKeys.None && WorkingFolderLink.IsKeyboardFocused && e.Key is Key.Enter or Key.Space)
+        if (VideoTimeline.ContextMenu.IsOpen || CancelEditorTool(e)
+            || Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Enter or Key.Space
+                && (WorkingFolderLink.IsKeyboardFocused || PreviewViewButton.IsKeyboardFocused))
             return;
         if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
         {
