@@ -40,8 +40,8 @@
             <Setter Property="CompactLabelWidth" Value="100"/>
             <Setter Property="Margin" Value="0,0,0,4"/>
         </Style>
-        <!-- Depth and water type only feed Color recovery and Apply Red Filter; dim them while both are 0
-             but keep them editable so conditions can be preset. -->
+        <!-- Depth only feeds Color recovery and Apply Red Filter; dim it while both are 0
+             but keep it editable so the depth can be preset. -->
         <Style x:Key="DiveConditionInput" TargetType="FrameworkElement">
             <Style.Triggers>
                 <DataTrigger Binding="{Binding DiveConditionsActive}" Value="False">
@@ -1330,15 +1330,15 @@
                                                 <local:AdjustmentControl Label="Color recovery (%)" Value="{Binding Strength}"
                                                     ToolTip="How strongly to compensate for the underwater color cast."/>
                                                 <local:AdjustmentControl Label="Apply Red Filter (%)" Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
-                                                    ToolTip="Estimate missing red from green/blue detail using depth and water type. The Close-up / night scene also accounts for a dive light or strobe. Estimated color, not recovered original color."/>
+                                                    ToolTip="Estimate missing red from green/blue detail using depth and the scene's water type. The Close-up / night scene also accounts for a dive light or strobe. Estimated color, not recovered original color."/>
                                                 <CheckBox x:Name="KeepWaterBlueCheck" Content="Keep water blue" IsChecked="{Binding KeepWaterBlue}" FontSize="11" Margin="0,0,0,6"
                                                           AutomationProperties.AutomationId="KeepWaterBlue"
                                                           ToolTip="For Apply Red Filter: fades the red estimate out where blue is well above green, as in open water, so the background stays blue instead of turning purple or gray while subjects still get red. No effect while Apply Red Filter is 0%."/>
                                                 <TextBlock x:Name="DiveConditionsHint" Style="{StaticResource DiveConditionsHint}"
-                                                           Text="Set Color recovery or Apply Red Filter above 0% to use these."
+                                                           Text="Set Color recovery or Apply Red Filter above 0% to use Depth."
                                                            FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,0,0,6"
                                                            AutomationProperties.AutomationId="DiveConditionsHint"/>
-                                                <Grid x:Name="DepthRow" Margin="0,0,0,2" Style="{StaticResource DiveConditionInput}">
+                                                <Grid x:Name="DepthRow" Style="{StaticResource DiveConditionInput}">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
                                                         <ColumnDefinition Width="*"/>
@@ -1358,19 +1358,6 @@
                                                               AutomationProperties.Name="Depth unit">
                                                         <ComboBoxItem Content="ft"/>
                                                         <ComboBoxItem Content="m"/>
-                                                    </ComboBox>
-                                                </Grid>
-                                                <Grid x:Name="WaterTypeRow" Margin="0,0,0,6" Style="{StaticResource DiveConditionInput}">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="*"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="Water type" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                    <ComboBox Grid.Column="1" MinHeight="20" Height="20" Padding="2,0" FontSize="11"
-                                                              SelectedIndex="{Binding WaterIndex}" AutomationProperties.Name="Water type"
-                                                              ToolTip="Blue open-ocean or green coastal water. Used only by Color recovery and Apply Red Filter.">
-                                                        <ComboBoxItem Content="Blue / open ocean"/>
-                                                        <ComboBoxItem Content="Green / coastal water"/>
                                                     </ComboBox>
                                                 </Grid>
                                             </StackPanel>

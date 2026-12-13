@@ -384,19 +384,12 @@ internal static partial class Program
                 await WaitForPreview(editor);
                 Check(editor.RedReconstruction == 0, "New photos enabled Apply Red Filter by default.");
                 window.UpdateLayout();
-                var waterLabel = FindVisuals<TextBlock>(window).Single(value => value.Text == "Water type");
-                var waterChoice = FindVisuals<ComboBox>(window).Single(value =>
-                    System.Windows.Automation.AutomationProperties.GetName(value) == "Water type");
-                var labelCenter = waterLabel.TranslatePoint(new Point(waterLabel.ActualWidth, waterLabel.ActualHeight / 2), window);
-                var choiceCenter = waterChoice.TranslatePoint(new Point(0, waterChoice.ActualHeight / 2), window);
-                Check(labelCenter.X < choiceCenter.X && Math.Abs(labelCenter.Y - choiceCenter.Y) < 1
-                    && waterChoice.ActualWidth > 120,
-                    "Water type and its dropdown do not share a usable single row.");
+                Check(!FindVisuals<ComboBox>(window).Any(value =>
+                    System.Windows.Automation.AutomationProperties.GetName(value) == "Water type")
+                    && window.FindName("WaterTypeRow") is null,
+                    "Water type kept a control although only scene presets set it.");
                 var depthUnit = FindVisuals<ComboBox>(window).Single(value =>
                     System.Windows.Automation.AutomationProperties.GetName(value) == "Depth unit");
-                Check(Math.Abs(waterChoice.ActualHeight - depthUnit.ActualHeight) < 0.5
-                    && waterChoice.FontSize == depthUnit.FontSize && waterChoice.Padding == depthUnit.Padding,
-                    "Water type did not use the same compact height and text spacing as the Depth dropdown.");
                 var panel = (FrameworkElement)window.FindName("AdjustmentsPanel");
                 Check(!FindVisuals<TextBlock>(panel).Any(value => value.IsVisible && value.TextWrapping == TextWrapping.Wrap
                     && value.Foreground is System.Windows.Media.SolidColorBrush brush
@@ -414,7 +407,6 @@ internal static partial class Program
                     "Advanced should group Quick adjustments, Underwater recovery, and RGB channel luminosity in that order, without gain.");
                 Check(window.FindName("DiveConditionsGroup") is null
                     && window.FindName("VideoExportGroup") is null
-                    && FindVisuals<ComboBox>(groups[2]).Contains(waterChoice)
                     && FindVisuals<ComboBox>(groups[2]).Contains(depthUnit)
                     && FindVisuals<AdjustmentControl>(groups[0]).Select(value => value.Label)
                         .SequenceEqual(new[] { "Red (%)", "Green (%)", "Blue (%)" })
@@ -620,8 +612,7 @@ internal static partial class Program
                 window.UpdateLayout();
                 Check(contents[2].IsVisible
                     && FindVisuals<AdjustmentControl>((FrameworkElement)window.FindName("QuickAdjustmentsContent")).Single(control => control.Label == "Warmth").Value == 25
-                    && ((FrameworkElement)window.FindName("DepthRow")).IsVisible
-                    && ((FrameworkElement)window.FindName("WaterTypeRow")).IsVisible,
+                    && ((FrameworkElement)window.FindName("DepthRow")).IsVisible,
                     "A collapsed section lost a correction made while it was hidden.");
                 ((Button)window.FindName("FloatAdjustmentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var floating = window.FloatingAdjustmentsWindow!;

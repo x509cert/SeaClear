@@ -134,6 +134,8 @@ public sealed partial class EditorViewModel
             CancelPreview();
             CancelSeek();
             await playbackTask;
+            // The open video may be the file this undo moves or recycles.
+            await StopScrubStripAsync();
             if (File.Exists(entry.Source))
                 throw new IOException($"{Path.GetFileName(entry.Source)} already exists in its original folder.");
             if (entry.Action == ReviewAction.Delete)
@@ -186,6 +188,9 @@ public sealed partial class EditorViewModel
         {
             IsBusy = false;
             NotifyUndo();
+            // Resume scrub frames for a video that is still open where it was; a restored file is reopened below.
+            if (!disposed && video is not null && ScrubStripFor(video) is null && File.Exists(video.Path))
+                StartScrubStrip();
         }
         ActivityLog.Refresh();
         if (disposed)

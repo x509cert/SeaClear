@@ -1,0 +1,126 @@
+using System.Diagnostics;
+using System.IO;
+using DiveClear.App;
+
+namespace DiveClear.Tests;
+
+internal static partial class Program
+{
+    private static async Task RunScrubStripTests()
+    {
+        // Red encodes the frame number (4 levels per frame), and one keyframe covers the whole clip, so the keyframe
+        // fallback cannot show intermediate frames.
+        string source = Path.Combine(TemporaryDirectory, "scrub strip.mp4");
+        await RunVideoToolAsync("ffmpeg",
+        [
+            "-v", "error", "-f", "lavfi",
+            "-i", "color=c=black:s=160x90:r=20:d=3,format=gbrp,geq=r='N*4':g='128':b='128'",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "12", "-g", "600", source
+        ]);
+        var info = await VideoService.ProbeAsync(source);
+        static int FrameNumber(System.Windows.Media.Imaging.BitmapSource bitmap)
+        {
+            var pixel = new byte[4];
+            bitmap.CopyPixels(new System.Windows.Int32Rect(bitmap.PixelWidth / 2, bitmap.PixelHeight / 2, 1, 1), pixel, 4, 0);
+            return (int)Math.Round(pixel[2] / 4.0);
+        }
+
+        await TestAsync("Scrub strips decode every sampled frame once, match exact frames, and stay within their memory budget", async () =>
+        {
+            var strip = new ScrubStrip(info);
+            await VideoService.BuildScrubStripAsync(info, strip);
+            Check(strip.IsComplete && strip.Count == 60 && strip.Capacity == 60 && Math.Abs(strip.Interval - 0.05) < 1e-9
+                && (strip.Width, strip.Height) == (160, 90),
+                $"A short clip did not keep every frame: {strip.Count} of {strip.Capacity}, every {strip.Interval:0.###} s.");
+            foreach (int frame in new[] { 0, 17, 59 })
+            {
+                var exact = await VideoService.ReadFrameAsync(info, frame / 20.0, true);
+                Check(strip.Find(frame / 20.0 + 0.02) is { Index: var index, Pixels: var pixels }
+                    && index == frame && pixels.AsSpan().SequenceEqual(exact.Pixels),
+                    $"Strip frame {frame} differs from the exact frame at its time.");
+            }
+            Check(strip.Find(10)?.Index == 59, "Positions past the decoded end did not use the last frame.");
+
+            var long4K = new ScrubStrip(info with { Width = 3840, Height = 2160, DurationSeconds = 600, FrameRate = 59.94 });
+            Check((long)long4K.Capacity * long4K.FrameLength <= ScrubStrip.MaximumBytes
+                && (long4K.Width, long4K.Height) == (640, 360)
+                && long4K.Capacity * long4K.Interval >= 600 - long4K.Interval
+                && long4K.Find(10) is null,
+                "A long 4K strip exceeded its memory budget, missed part of the video, or offered undecoded frames.");
+        });
+
+        await TestAsync("Scrubbing shows decoded frames for the moving position and settles on the exact frame", async () =>
+        {
+            using var editor = new EditorViewModel();
+            await editor.LoadAsync(source);
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            await editor.ScrubStripTask;
+            Check(editor.ScrubStrip is { IsComplete: true, Count: 60 }, "Loading the video did not decode its scrub strip.");
+
+            editor.VideoPosition = 1;
+            var timer = Stopwatch.StartNew();
+            bool approximate = false;
+            while (editor.IsSeeking && timer.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                approximate |= editor.IsApproximateFrame;
+                await Task.Delay(5);
+            }
+            Check(!approximate && !editor.IsApproximateFrame && Math.Abs(editor.FramePosition - 1) < 0.001
+                && FrameNumber(editor.OriginalPreview!) == 20,
+                "A single seek showed a scrub frame instead of going straight to the exact frame.");
+
+            var shown = new HashSet<int>();
+            double last = 0;
+            for (int i = 0; i < 24; i++)
+            {
+                last = 0.5 + i * 0.08;
+                editor.VideoPosition = last;
+                await Task.Delay(25);
+                if (editor.IsApproximateFrame)
+                    shown.Add(FrameNumber(editor.OriginalPreview!));
+            }
+            Check(shown.Count >= 3 && shown.All(frame => frame is >= 9 and <= 50),
+                $"Scrubbing did not follow the position with decoded frames: [{string.Join(", ", shown.Order())}].");
+            await WaitForPreview(editor);
+            var exact = await VideoService.ReadFrameAsync(info, last, true);
+            Check(!editor.IsApproximateFrame && Math.Abs(editor.FramePosition - last) < 0.001
+                && ReadPixels(editor.OriginalPreview!).SequenceEqual(exact.Pixels),
+                "The exact frame did not replace the scrub frame once the position rested.");
+        });
+
+        await TestAsync("Undo moves a reopened video back while its scrub strip is still decoding", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "scrub strip undo");
+            Directory.CreateDirectory(folder);
+            string clip = Path.Combine(folder, "clip.mp4");
+            File.Copy(source, clip);
+            var arguments = VideoService.HardwareDecodingArguments;
+            bool hardware = VideoService.UseHardwareDecoding;
+            using var editor = new EditorViewModel();
+            try
+            {
+                await editor.OpenFolderAsync(folder);
+                await editor.ReviewAsync(ReviewAction.KeepAsIs);
+                string kept = Path.Combine(folder, "Unchanged", "clip.mp4");
+                Check(File.Exists(kept) && !File.Exists(clip), "Keep original did not move the video.");
+                // Reading at the native rate keeps the strip's decoder on the reopened file for the clip's 3 seconds.
+                VideoService.UseHardwareDecoding = true;
+                VideoService.HardwareDecodingFailed = false;
+                VideoService.HardwareDecodingArguments = ["-re"];
+                await editor.LoadAsync(kept);
+                // A decoded frame proves FFmpeg has the file open.
+                await WaitUntil(() => editor.ScrubStrip is { Count: > 0 }, "The scrub strip did not start decoding.", 10);
+                Check(editor.ScrubStrip is { IsComplete: false }, "The scrub strip finished before the undo could overlap it.");
+                await editor.UndoReviewAsync();
+                Check(File.Exists(clip) && !File.Exists(kept), $"Undo could not move the open video back: {editor.Status}");
+            }
+            finally
+            {
+                VideoService.HardwareDecodingArguments = arguments;
+                VideoService.UseHardwareDecoding = hardware;
+                VideoService.HardwareDecodingFailed = false;
+            }
+        });
+    }
+}

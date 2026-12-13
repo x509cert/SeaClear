@@ -90,6 +90,8 @@ The **Scene** section at the top of the adjustment pane is always visible. It ho
 
 For a larger preview, choose **Panels > Controls > Hide**. For video, a small playback bar appears centered just above the preview. Drag its left grip to move it. The triangle plays the clip; the square stops it on the current frame. Choose **Show** to restore the full controls, or **Float** to move the timeline and review buttons into a separate window. **Dock** or closing that window returns them below the preview.
 
+Drag across a video, or along its timeline, to scrub. The picture follows the pointer, using small frames that SeaClear decodes in the background after the video opens. When you stop, the exact full-quality frame replaces them.
+
 Click the folder path beneath the filename to open it in File Explorer with the current photo or video selected.
 
 Click the **View** button above the preview to switch views. Each click moves to the next view: **Side by side** (both full images), **Split slider** (a draggable divider across the same photo or video frame), **Original**, **Color corrected**, and then back to **Side by side**. The button shows the current view, and media opens in **Side by side**. In **Split slider**, the pointer changes to a double-bar cursor with arrows and the divider brightens when you can grab it, so dragging it never scrubs the video. The toggle above the scope switches between **RGB parade** and **Histogram**.

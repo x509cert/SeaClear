@@ -70,7 +70,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private int rotationDegrees;
     private ComparisonMode comparison;
     private bool seekPending;
-    // True while the displayed video frame is a nearby keyframe shown during scrubbing, not the frame at the position.
+    // True while the displayed video frame is a scrub-strip frame or nearby keyframe shown during scrubbing, not the frame at the position.
     private bool approximateFrame;
     private bool resumeAfterSeek;
     private bool seeking;
@@ -585,7 +585,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     /// <summary>Depth, water type, distance, and dive light only feed Color recovery and Apply Red Filter.</summary>
     public bool DiveConditionsActive => IsDiveConditionsActive(settings);
     private static bool IsDiveConditionsActive(CorrectionSettings value) => value.Strength > 0 || value.RedReconstruction > 0;
-    // Red source, subject distance, and dive light have no sliders; scene presets set them, and keyframes and the AI prompt carry them.
+    // Water type, red source, subject distance, and dive light have no controls; scene presets set them, and keyframes and the AI prompt carry them.
     public double RedSourceGreen
     {
         get => settings.EffectiveRedSourceGreen * 100;
@@ -1014,6 +1014,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Notify(nameof(Metadata));
             Notify(nameof(PreviouslyEditedBySeaClear));
             video = loaded.Video;
+            StartScrubStrip();
             PlaybackDiagnostics.Reset();
             videoPosition = framePosition = 0;
             rotationDegrees = 0;
@@ -1389,6 +1390,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         try
         {
             await playbackTask;
+            await StopScrubStripAsync();
             // Only this file's thumbnail read could hold it open; the rest of the ribbon keeps loading.
             await HoldThumbnailAsync(source);
             cancellation.Token.ThrowIfCancellationRequested();
@@ -1496,6 +1498,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         {
             // The item stayed in the ribbon, where its thumbnail may still be missing.
             EnsureThumbnailsLoading();
+            // The video stays open, so restore the scrub frames the review stopped.
+            if (!disposed && video is not null && string.Equals(sourcePath, source, StringComparison.OrdinalIgnoreCase)
+                && ScrubStripFor(video) is null)
+                StartScrubStrip();
             return;
         }
         string result = action switch
@@ -1601,13 +1607,14 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         return true;
     }
 
-    // Stops playback and pending seeks so no decoder still reads the file.
-    internal Task StopPlaybackAsync()
+    // Stops playback, pending seeks, and scrub-frame decoding so no decoder still reads the file.
+    internal async Task StopPlaybackAsync()
     {
         PausePlayback();
         CancelPreview();
         CancelSeek();
-        return playbackTask;
+        await playbackTask;
+        await StopScrubStripAsync();
     }
 
     private static string MoveToDirectory(string source, string directory, string fileName)
@@ -1642,6 +1649,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         originalBitmapStale = false;
         originalHistogram = correctedHistogram = null;
         video = null;
+        CancelScrubStrip();
         approximateFrame = false;
         sourcePath = null;
         metadata = "";
@@ -2584,19 +2592,28 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             return;
         seekPending = true;
         if (seekCancellation is not null)
+        {
+            // The loop discards an exact frame for a position already left behind, so stop decoding it.
+            if (exactSeekRead is not null && Math.Abs(exactSeekPosition - videoPosition) > 0.000001)
+                exactSeekRead.Cancel();
             return;
+        }
         var cancellation = new CancellationTokenSource();
         seekCancellation = cancellation;
         var sourceVideo = PreviewVideo(video);
         IsSeeking = true;
-        // While the position keeps moving, the next keyframe is shown instead of the exact frame: it decodes one frame
-        // rather than up to a whole group of pictures, so scrubbing follows the pointer. The exact frame replaces it as
-        // soon as the position rests, and only the exact frame updates the frame position and ends the seek.
-        bool moving = false;
+        // While the position keeps moving, the nearest scrub-strip frame is shown at once; where the strip has not been
+        // decoded yet, the next keyframe is shown instead, because it decodes one frame rather than up to a whole group of
+        // pictures. The exact frame replaces either as soon as the position rests, and only the exact frame updates the
+        // frame position and ends the seek.
+        double? previousPosition = null;
+        bool stripShown = false;
         bool succeeded = false;
         var (width, height) = sourceVideo.PreviewSize;
         byte[] first = FrameBufferCache.Rent(checked(width * height * 4));
         byte[] second = FrameBufferCache.Rent(first.Length);
+        byte[]? stripFirst = null;
+        byte[]? stripSecond = null;
         byte[]? correctedPixels = null;
         try
         {
@@ -2606,41 +2623,91 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 await Task.Delay(50, cancellation.Token);
                 seekPending = false;
                 double position = videoPosition;
-                bool keyframeFirst = moving;
+                bool moving = previousPosition is double previous && Math.Abs(position - previous) > 0.000001;
+                previousPosition = position;
+                var strip = moving ? ScrubStripFor(sourceVideo) : null;
+                byte[]? stripPixels = strip?.Find(position)?.Pixels;
+                if (!moving && stripShown)
+                {
+                    // A pause between pointer moves should not start a decoder that the next move stops at once.
+                    await Task.Delay(100, cancellation.Token);
+                    if (Math.Abs(videoPosition - position) > 0.000001)
+                    {
+                        seekPending = true;
+                        continue;
+                    }
+                }
+                bool keyframeFirst = moving && stripPixels is null;
                 ApplyCorrectionTimeline(position);
                 var snapshot = settings;
-                byte[] pixels = ReferenceEquals(original?.Pixels, first)
-                    ? (second = WritableVideoBuffer(second)) : (first = WritableVideoBuffer(first));
-                byte[] destination = GetWorkingBuffer(ref correctedPixels, first.Length);
+                byte[] pixels;
+                int stripWidth = strip?.Width ?? 0, stripHeight = strip?.Height ?? 0;
+                if (stripPixels is not null)
+                {
+                    // A strip keeps one frame size for its video, and a new video cancels this seek.
+                    stripFirst ??= FrameBufferCache.Rent(stripPixels.Length);
+                    stripSecond ??= FrameBufferCache.Rent(stripPixels.Length);
+                    pixels = ReferenceEquals(original?.Pixels, stripFirst)
+                        ? (stripSecond = WritableVideoBuffer(stripSecond)) : (stripFirst = WritableVideoBuffer(stripFirst));
+                }
+                else
+                {
+                    pixels = ReferenceEquals(original?.Pixels, first)
+                        ? (second = WritableVideoBuffer(second)) : (first = WritableVideoBuffer(first));
+                }
+                byte[] destination = GetWorkingBuffer(ref correctedPixels, pixels.Length);
                 bool needOriginalHistogram = IsHistogramActive && ShowOriginal;
                 bool needCorrectedHistogram = IsHistogramActive && !ShowOriginal;
-                var result = await Task.Run(async () =>
+                using var exactRead = stripPixels is null && !keyframeFirst
+                    ? CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token) : null;
+                var readToken = exactRead?.Token ?? cancellation.Token;
+                exactSeekRead = exactRead;
+                exactSeekPosition = position;
+                (PhotoFrame Source, bool Exact, bool FromStrip, PhotoFrame Corrected, RgbHistogram? OriginalHistogram,
+                    RgbHistogram? CorrectedHistogram, RgbImageChange ImageChange) result;
+                try
                 {
-                    PhotoFrame? source = null;
-                    if (keyframeFirst)
+                    result = await Task.Run(async () =>
                     {
-                        try
+                        PhotoFrame? source = null;
+                        if (stripPixels is not null)
                         {
-                            source = await VideoService.ReadKeyframeIntoAsync(sourceVideo, position, pixels, cancellation.Token);
+                            // Strip frames are shared and never change; display a copy.
+                            stripPixels.CopyTo(pixels, 0);
+                            source = new PhotoFrame(pixels, stripWidth, stripHeight, 96, 96);
                         }
-                        catch (Exception ex) when (!cancellation.IsCancellationRequested && IsPhotoError(ex))
+                        else if (keyframeFirst)
                         {
-                            // No keyframe follows the position, as near the end of a clip; read the exact frame instead.
+                            try
+                            {
+                                source = await VideoService.ReadKeyframeIntoAsync(sourceVideo, position, pixels, cancellation.Token);
+                            }
+                            catch (Exception ex) when (!cancellation.IsCancellationRequested && IsPhotoError(ex))
+                            {
+                                // No keyframe follows the position, as near the end of a clip; read the exact frame instead.
+                            }
                         }
-                    }
-                    bool exact = source is null;
-                    source ??= await VideoService.ReadFrameIntoAsync(sourceVideo, position, pixels, cancellation.Token);
-                    var corrected = PhotoService.CorrectInto(source, destination, snapshot, cancellation.Token);
-                    return (Source: source, Exact: exact, Corrected: corrected,
-                        OriginalHistogram: needOriginalHistogram ? CalculateHistogram(source.Pixels, cancellation.Token) : null,
-                        CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
-                        ImageChange: CalculateImageChange(source.Pixels, corrected.Pixels, cancellation.Token));
-                }, cancellation.Token);
+                        bool exact = source is null;
+                        source ??= await VideoService.ReadFrameIntoAsync(sourceVideo, position, pixels, readToken);
+                        var corrected = PhotoService.CorrectInto(source, destination, snapshot, cancellation.Token);
+                        return (Source: source, Exact: exact, FromStrip: stripPixels is not null, Corrected: corrected,
+                            OriginalHistogram: needOriginalHistogram ? CalculateHistogram(source.Pixels, cancellation.Token) : null,
+                            CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
+                            ImageChange: CalculateImageChange(source.Pixels, corrected.Pixels, cancellation.Token));
+                    }, readToken);
+                }
+                catch (Exception ex) when (exactRead?.IsCancellationRequested == true && !cancellation.IsCancellationRequested
+                    && (ex is OperationCanceledException || IsPhotoError(ex)))
+                {
+                    // The position moved on while the exact frame was decoding.
+                    seekPending = true;
+                    continue;
+                }
+                finally { exactSeekRead = null; }
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
-                moving = Math.Abs(position - videoPosition) > 0.000001;
                 // An exact frame for a position already left behind is not worth showing.
-                if (moving && result.Exact)
+                if (result.Exact && Math.Abs(position - videoPosition) > 0.000001)
                 {
                     seekPending = true;
                     continue;
@@ -2654,6 +2721,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 correctedHistogram = result.CorrectedHistogram;
                 ImageChange = result.ImageChange;
                 approximateFrame = !result.Exact;
+                stripShown = result.FromStrip;
                 if (approximateFrame)
                 {
                     NotifyFrames();
@@ -2685,6 +2753,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 ReturnPreviewBuffer(first);
             if (!ReferenceEquals(original?.Pixels, second))
                 ReturnPreviewBuffer(second);
+            if (stripFirst is not null && !ReferenceEquals(original?.Pixels, stripFirst))
+                ReturnPreviewBuffer(stripFirst);
+            if (stripSecond is not null && !ReferenceEquals(original?.Pixels, stripSecond))
+                ReturnPreviewBuffer(stripSecond);
             if (ReferenceEquals(seekCancellation, cancellation))
             {
                 seekCancellation = null;
@@ -2763,6 +2835,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         PausePlayback();
         CancelPreview();
         CancelSeek();
+        CancelScrubStrip();
         loadCancellation?.Cancel();
         exportCancellation?.Cancel();
         autoRgbCancellation?.Cancel();

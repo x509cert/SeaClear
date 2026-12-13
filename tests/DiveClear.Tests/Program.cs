@@ -62,6 +62,11 @@ internal static partial class Program
                     await RunVideoTrimTests();
                     return;
                 }
+                if (Environment.GetCommandLineArgs().Contains("--scrub-strip-only"))
+                {
+                    await RunScrubStripTests();
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--fullscreen-playback-benchmark"))
                 {
                     await RunFullscreenPlaybackBenchmark();
@@ -265,6 +270,7 @@ internal static partial class Program
                 await RunAttributionTests();
                 await RunVideoTests();
                 await RunVideoTrimTests();
+                await RunScrubStripTests();
                 await RunFullscreenResolutionTests();
                 await RunMediaLayoutTests();
                 await RunFileActivityTests();
@@ -3276,7 +3282,7 @@ internal static partial class Program
             {
                 double strength = editor.Strength, red = editor.RedReconstruction, depth = editor.DepthMeters;
                 var hint = (TextBlock)window.FindName("DiveConditionsHint");
-                var inputs = new[] { "DepthRow", "WaterTypeRow" }
+                var inputs = new[] { "DepthRow" }
                     .Select(name => (FrameworkElement)window.FindName(name)).ToArray();
                 var recovery = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Color recovery (%)");
                 try
@@ -3317,8 +3323,7 @@ internal static partial class Program
                 viewer.ScrollToHome();
                 await Task.Delay(40);
                 window.UpdateLayout();
-                var water = FindVisuals<ComboBox>(window).Single(control =>
-                    System.Windows.Automation.AutomationProperties.GetName(control) == "Water type");
+                var depthRow = (FrameworkElement)window.FindName("DepthRow");
                 var recovery = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Color recovery (%)");
                 var gains = new[] { "Red (%)", "Green (%)", "Blue (%)" }
                     .Select(label => FindVisuals<AdjustmentControl>(window).Single(control => control.Label == label)).ToArray();
@@ -3326,12 +3331,12 @@ internal static partial class Program
                 foreach (var gain in gains)
                 {
                     double top = gain.TranslatePoint(new Point(), window).Y;
-                    Check(top >= previousBottom && top < water.TranslatePoint(new Point(), window).Y,
+                    Check(top >= previousBottom && top < depthRow.TranslatePoint(new Point(), window).Y,
                         "Channel controls are not ordered before Underwater recovery.");
                     previousBottom = top + gain.ActualHeight;
                 }
-                Check(recovery.TranslatePoint(new Point(), window).Y < water.TranslatePoint(new Point(), window).Y,
-                    "Color recovery should precede its dependent water settings.");
+                Check(recovery.TranslatePoint(new Point(), window).Y < depthRow.TranslatePoint(new Point(), window).Y,
+                    "Color recovery should precede the depth it enables.");
                 var rgb = FindVisuals<AdjustmentControl>(window).Where(control =>
                     control.Label is "Red (%)" or "Green (%)" or "Blue (%)"
                     or "Red luminosity (%)" or "Green luminosity (%)" or "Blue luminosity (%)").ToArray();

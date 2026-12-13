@@ -115,6 +115,7 @@ public sealed partial class EditorViewModel
             CancelPreview();
             CancelSeek();
             await playbackTask;
+            await StopScrubStripAsync();
         }
         finally { IsBusy = false; }
         if (disposed)
