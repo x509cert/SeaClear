@@ -261,15 +261,18 @@ internal static class LlmPromptBuilder
     private const double DefaultDepthMeters = 15, DefaultDistanceMeters = 2;
     private static readonly double[] PathMeters = [5, 10, 17, 25, 40, 75];
 
-    /// <summary>SeaClear's adjustments in the order the Adjustments pane shows them.</summary>
+    /// <summary>
+    /// SeaClear's adjustments in the order the Adjustments pane shows them, followed by the values only Scene presets set,
+    /// which have no range because no control edits them.
+    /// </summary>
     public static IReadOnlyList<PromptControl> Controls { get; } =
     [
         new("Correction amount (%)", "correction_amount", "0 to 100", "100",
             "Blends the finished correction with the original pixel in linear light (step 9); 100 is the full correction, 0 the original.", 0, 100, 100),
         new("Depth", "depth_m", "0 to 60 m (a slider labeled in ft and m)", "none; no effect alone",
-            "Shooting depth. With Subject distance and Dive light / strobe it sets the light path that scales Color recovery and Apply Red Filter."),
+            "Shooting depth. With the scene's dive light and subject distance it sets the light path that scales Color recovery and Apply Red Filter."),
         new("Water type", "water_type", "Blue / open ocean (`\"blue\"`) or Green / coastal water (`\"green\"`)", "none; no effect alone",
-            "Selects the blue- or green-water constants of steps 2 and 3 and the default Red source: green (70 in blue water, 30 in green)."),
+            "Selects the blue- or green-water constants of steps 2 and 3 and the Apply Red Filter green share (70 in blue water, 30 in green)."),
         new("Red (%)", "rgb_gain.r", "0 to 200", "100", "Red gain in linear light after grading (step 7).", 0, 200, 100),
         new("Green (%)", "rgb_gain.g", "0 to 200", "100", "Green gain in linear light after grading (step 7).", 0, 200, 100),
         new("Blue (%)", "rgb_gain.b", "0 to 200", "100", "Blue gain in linear light after grading (step 7).", 0, 200, 100),
@@ -283,24 +286,24 @@ internal static class LlmPromptBuilder
             "Blue offset in linear light after gain (step 7).", -100, 100, 0),
         new("Color recovery (%)", "color_recovery", "0 to 100", "0",
             "Depth-based red boost with a blue (or green) cut, scaled by the light path; keeps brightness (step 3).", 0, 100, 0),
-        new("Subject distance (ft or m)", "subject_distance_m", "0 to 15 m; the label shows the display unit", "none; no effect alone",
-            "Water between the camera and the subject; adds to the light path.", 0, 15, 0),
-        new("Dive light / strobe (%)", "dive_light", "0 to 100", "0",
-            "Share of artificial light. Reduces the depth part of the light path and the Apply Red Filter strength.", 0, 100, 0),
         new("Apply Red Filter (%)", "apply_red_filter", "0 to 100", "0",
             "Rebuilds missing red from green and blue (step 2). Only raises red where it is below the estimate; the color is estimated, not recovered.",
             0, 100, 0),
         new("Keep water blue", "keep_water_blue", "a checkbox (`true` or `false`)", "`false`",
             "Fades the Apply Red Filter estimate out where blue exceeds 1.5 times green, completely at 2.5 times, so open water stays blue (step 2). No effect while Apply Red Filter is 0."),
-        new("Red source: green (%)", "red_source_green", "0 to 100, or `null` to follow Water type", "`null`",
-            "Green share of the Apply Red Filter estimate; blue supplies the rest. No effect while Apply Red Filter is 0.", 0, 100),
         new("Warmth", "warmth", "-100 to 100", "0", "Positive is warmer (red up, blue down), negative cooler; keeps brightness (step 3).", -100, 100, 0),
         new("Tint", "tint", "-100 to 100", "0", "Positive is magenta, negative green; keeps brightness (step 3).", -100, 100, 0),
         new("Saturation", "saturation", "-100 to 100", "0", "Color intensity around luma (step 5); -100 is grayscale.", -100, 100, 0),
         new("Exposure (EV)", "exposure_ev", "-3 to 3", "0", "Brightness in stops (step 6).", -3, 3, 0),
         new("Contrast", "contrast", "-100 to 100", "0", "Tonal separation around linear 0.18, mid gray (step 6).", -100, 100, 0),
         new("Haze reduction (%)", "haze_reduction", "0 to 50", "0",
-            "Subtracts a blue-green veil and restretches each channel (step 4). Does not remove backscatter particles.", 0, 50, 0)
+            "Subtracts a blue-green veil and restretches each channel (step 4). Does not remove backscatter particles.", 0, 50, 0),
+        new("Dive light / strobe (Scene preset only)", "dive_light", "80 for Close-up / night, 0 for every other preset", "0",
+            "Share of artificial light. Reduces the depth part of the light path and the Apply Red Filter strength. No control; only a Scene preset changes it."),
+        new("Subject distance (Scene preset only)", "subject_distance_m", "0.5 m for Close-up / night, 2 m for every other preset", "2 m",
+            "Water between the camera and the subject; adds to the light path. No control; only a Scene preset changes it."),
+        new("Red source: green (Scene preset only)", "red_source_green", "`null` (70 in blue water, 30 in green) after any preset; older keyframes may hold 0 to 100", "`null`",
+            "Green share of the Apply Red Filter estimate; blue supplies the rest. No control; Scene presets return it to `null`, which follows Water type.")
     ];
 
     public static PromptDocument Build(LlmPromptInput input, string? templatePath = null, string additionalDetails = "")
@@ -540,9 +543,9 @@ internal static class LlmPromptBuilder
         double path = current.DepthMeters * (1 - light) + current.DistanceMeters;
         items.Add($"Light path at image A: `{Number(current.DepthMeters, 1)} * (1 - {Number(light, 2)}) + {Number(current.DistanceMeters, 1)} = {Number(path, 1)}` m.");
         items.Add(input.Feet
-            ? "Display unit: feet. Depth shows feet with meters beside it, and Subject distance shows feet (1 m = 3.281 ft). Give `depth_m` and "
-                + "`subject_distance_m` in meters, and write `seaclear_steps` in feet with meters in parentheses."
-            : "Display unit: meters. Give `depth_m` and `subject_distance_m` in meters.");
+            ? "Display unit: feet. Depth shows feet with meters beside it (1 m = 3.281 ft). Give `depth_m` in meters, and write "
+                + "`seaclear_steps` in feet with meters in parentheses."
+            : "Display unit: meters. Give `depth_m` in meters.");
         if (input.Video is not null && input.Keyframes.Count == 0)
             items.Add("Correction keyframes: none, so one correction applies to the whole video.");
         blocks.Add(new PromptList(items));

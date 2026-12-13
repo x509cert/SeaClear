@@ -525,7 +525,7 @@ internal static partial class Program
                         changedPanels.Add(Math.Clamp((int)((i / 4 % width - 28) * 3 / (width - 29)), 0, 2));
                 Check(changedPanels.Count == 3 && caption.Text == "CORRECTED" && toggle.IsVisible && toggle.IsChecked == true,
                     $"The original outline was not drawn in every channel panel or its option was not shown checked: {changedPanels.Count}");
-                var selector = (ComboBox)window.FindName("ScopeSelector");
+                var selector = (FrameworkElement)window.FindName("ScopeSelector");
                 Check(selector.TranslatePoint(new Point(selector.ActualWidth, 0), toggle).X <= 0
                     && toggle.TranslatePoint(new Point(toggle.ActualWidth, 0), caption).X <= 0
                     && toggle.ActualWidth + toggle.Margin.Left + toggle.Margin.Right >= toggle.DesiredSize.Width - 0.5,

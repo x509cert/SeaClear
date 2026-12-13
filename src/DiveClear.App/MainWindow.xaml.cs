@@ -1476,7 +1476,6 @@ public partial class MainWindow : Window
             && System.Windows.Data.BindingOperations.GetBinding(control, AdjustmentControl.ValueProperty)?.Path.Path is { } property)
             Editor.ResetRgbChannel(property);
     }
-    private void RedSource_NeutralReset(object? sender, EventArgs e) => Editor.ResetRedSource();
     private void CancelExport_Click(object sender, RoutedEventArgs e) => Editor.CancelExport();
     private void ComparisonSurface_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateSplitSlider();
     private void SplitPosition_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateSplitSlider();

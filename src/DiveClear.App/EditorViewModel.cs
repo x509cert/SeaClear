@@ -279,7 +279,27 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 return;
             scopeIndex = value;
             RefreshShownOriginal();
-            Notify(); Notify(nameof(VisibleHistogram)); Notify(nameof(CanOutlineOriginalParade)); Notify(nameof(ShowsOriginalParadeOutline));
+            Notify(); Notify(nameof(IsParadeScope)); Notify(nameof(IsHistogramScope));
+            Notify(nameof(VisibleHistogram)); Notify(nameof(CanOutlineOriginalParade)); Notify(nameof(ShowsOriginalParadeOutline));
+        }
+    }
+    // Two-way toggle bindings for the scope selector; clearing one only follows the other being chosen.
+    public bool IsParadeScope
+    {
+        get => scopeIndex == 0;
+        set
+        {
+            if (value)
+                ScopeIndex = 0;
+        }
+    }
+    public bool IsHistogramScope
+    {
+        get => scopeIndex == 1;
+        set
+        {
+            if (value)
+                ScopeIndex = 1;
         }
     }
     internal int HistogramCalculations => histogramCalculations;
@@ -544,7 +564,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         {
             feet = value == 0;
             Notify(); Notify(nameof(Depth)); Notify(nameof(DepthLabel));
-            Notify(nameof(DistanceLabel)); Notify(nameof(DistanceValueText)); Notify(nameof(DistanceStep));
         }
     }
     public double Depth { get => feet ? DepthUnits.ToFeet(settings.DepthMeters) : settings.DepthMeters; set => Update(settings with { DepthMeters = Math.Clamp(feet ? DepthUnits.ToMeters(value) : value, 0, 60) }, nameof(Depth)); }
@@ -559,8 +578,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Update(settings with { Water = (WaterType)value });
             if (previous.EffectiveRedSourceGreen != settings.EffectiveRedSourceGreen)
                 Notify(nameof(RedSourceGreen));
-            if (previous.Water != settings.Water)
-                Notify(nameof(RedSourceGreenDefault));
         }
     }
     public double Strength { get => settings.Strength * 100; set => Update(settings with { Strength = value / 100 }); }
@@ -568,6 +585,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     /// <summary>Depth, water type, distance, and dive light only feed Color recovery and Apply Red Filter.</summary>
     public bool DiveConditionsActive => IsDiveConditionsActive(settings);
     private static bool IsDiveConditionsActive(CorrectionSettings value) => value.Strength > 0 || value.RedReconstruction > 0;
+    // Red source, subject distance, and dive light have no sliders; scene presets set them, and keyframes and the AI prompt carry them.
     public double RedSourceGreen
     {
         get => settings.EffectiveRedSourceGreen * 100;
@@ -579,11 +597,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Update(settings with { RedSourceGreen = value / 100 });
         }
     }
-    public double RedSourceGreenDefault => CorrectionSettings.DefaultRedSourceGreen(settings.Water) * 100;
     public double Distance { get => settings.DistanceMeters; set => Update(settings with { DistanceMeters = value }); }
-    public string DistanceLabel => $"Subject distance ({(feet ? "ft" : "m")})";
-    public string DistanceValueText => $"{(feet ? DepthUnits.ToFeet(settings.DistanceMeters) : settings.DistanceMeters):0.#}";
-    public double DistanceStep => feet ? DepthUnits.ToMeters(0.1) : 0.1;
     public double ArtificialLight { get => settings.ArtificialLight * 100; set => Update(settings with { ArtificialLight = value / 100 }); }
     public double Warmth { get => settings.Warmth * 100; set => Update(settings with { Warmth = value / 100 }); }
     public double Tint { get => settings.Tint * 100; set => Update(settings with { Tint = value / 100 }); }
@@ -2281,13 +2295,9 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Notify(nameof(Depth)); Notify(nameof(DepthMeters)); Notify(nameof(DepthLabel));
         }
         if (previous.DistanceMeters != settings.DistanceMeters)
-        {
-            Notify(nameof(Distance)); Notify(nameof(DistanceValueText));
-        }
+            Notify(nameof(Distance));
         if (previous.Water != settings.Water)
-        {
-            Notify(nameof(WaterIndex)); Notify(nameof(RedSourceGreenDefault));
-        }
+            Notify(nameof(WaterIndex));
         if (previous.Strength != settings.Strength) Notify(nameof(Strength));
         if (previous.RedReconstruction != settings.RedReconstruction) Notify(nameof(RedReconstruction));
         if (IsDiveConditionsActive(previous) != DiveConditionsActive) Notify(nameof(DiveConditionsActive));
@@ -2478,14 +2488,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         Update(next, property);
     }
 
-    /// <summary>Returns Apply Red Filter's source mix to the water-type default.</summary>
-    internal void ResetRedSource()
-    {
-        if (!CanEdit || disposed)
-            return;
-        Update(settings with { RedSourceGreen = null }, nameof(RedSourceGreen));
-    }
-
     private void Update(CorrectionSettings next, [CallerMemberName] string name = "")
     {
         next.Validate();
@@ -2503,8 +2505,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Notify(nameof(DepthLabel));
             Notify(name == nameof(Depth) ? nameof(DepthMeters) : nameof(Depth));
         }
-        if (name == nameof(Distance))
-            Notify(nameof(DistanceValueText));
         QueuePreview();
     }
 

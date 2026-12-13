@@ -55,7 +55,7 @@ internal static partial class Program
                     && !((FrameworkElement)window.FindName("ScopeContent")).IsVisible,
                     "Collapsing scopes did not stop hidden work.");
                 var saved = new WorkspaceSettingsStore(path).Load();
-                Check(saved.AdvancedExpanded && !saved.QuickExpanded && saved.RecoveryExpanded && !saved.ScopesExpanded && window.Editor.Warmth == 17,
+                Check(!saved.QuickExpanded && saved.RecoveryExpanded && !saved.ScopesExpanded && window.Editor.Warmth == 17,
                     "Workspace saving changed an edit or did not persist the layout.");
             }
             finally { window.Close(); }
@@ -63,11 +63,11 @@ internal static partial class Program
             try
             {
                 restored.ApplyStartupLayout();
-                Check(restored.RgbGainToggle.IsChecked == true && restored.AdvancedAdjustmentsToggle.IsChecked == true
+                Check(restored.RgbGainToggle.IsChecked == true && restored.AdvancedAdjustmentsToggle.IsChecked == false
                     && ((ToggleButton)restored.FindName("QuickAdjustmentsToggle")).IsChecked == false
                     && ((ToggleButton)restored.FindName("ColorCorrectionToggle")).IsChecked == true
                     && ((ToggleButton)restored.FindName("ScopeVisibilityToggle")).IsChecked == false,
-                    "A new editor did not restore the saved layout.");
+                    "A new editor did not restore the saved layout with Advanced collapsed.");
             }
             finally { restored.Close(); }
         });
@@ -156,11 +156,20 @@ internal static partial class Program
                     if (fraction < 1)
                         Check(ReferenceEquals(surface.InputHitTest(new Point((frame.Right + x) / 2, y)), window.EditedPreviewImage),
                             "The right portion did not show an inspectable edit.");
+                    // Both halves of the handle, at its knob and along the line, grab the divider instead of the image below.
+                    double reach = MainWindow.SplitHandleWidth / 2 - 2;
+                    foreach (var probe in new[] { new Point(x - reach, y), new Point(x + reach, y),
+                        new Point(x - reach, frame.Top + 4), new Point(x + reach, frame.Bottom - 4) })
+                        Check(surface.InputHitTest(probe) is DependencyObject hit
+                            && (ReferenceEquals(hit, track.Thumb) || track.Thumb.IsAncestorOf(hit)),
+                            $"The divider handle at {fraction:0.##} did not own its grab area at {probe}.");
                 }
                 void Drag(double distance) => track.Thumb.RaiseEvent(new DragDeltaEventArgs(distance, 0)
                 { RoutedEvent = Thumb.DragDeltaEvent });
 
                 Check(editor.IsSliderSplit && slider.IsVisible && !editor.CanUndoEdit, "Split slider was not a preview-only choice.");
+                Check(ReferenceEquals(track.Thumb.Cursor, SplitCursor.Instance) && track.Thumb.Cursor != Cursors.SizeWE,
+                    "The divider handle did not use its own cursor, distinct from the scrub cursor.");
                 CheckDivider(0.5);
                 Drag((track.ActualWidth - track.Thumb.ActualWidth) / 4);
                 CheckDivider(0.75);

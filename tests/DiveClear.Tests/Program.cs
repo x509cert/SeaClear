@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
@@ -2550,7 +2550,7 @@ internal static partial class Program
                 Check(editor.Warmth == -30 && FindVisuals<AdjustmentControl>(floating).Contains(warmth),
                     "The floating slider lost its shared correction binding.");
                 await CheckParadeMatchesPreview((RgbParadeControl)window.FindName("ParadeChart"), editor);
-                ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 1;
+                SelectScope(window, 1);
                 await Task.Delay(30);
                 var histogram = (RgbHistogramControl)window.FindName("HistogramChart");
                 var log = FindVisuals<CheckBox>(floating).Single(control => Equals(control.Content, "Log scale"));
@@ -2677,7 +2677,9 @@ internal static partial class Program
                     && !FindVisuals<System.Windows.Shapes.Path>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "VideoFileIcon").IsVisible,
                     "Empty state shows a media type icon.");
-                Check(((ComboBox)window.FindName("ScopeSelector")).SelectedIndex == 0
+                Check(editor.ScopeIndex == 0
+                    && ((RadioButton)window.FindName("ParadeScopeButton")).IsChecked == true
+                    && ((RadioButton)window.FindName("HistogramScopeButton")).IsChecked == false
                     && ((RgbParadeControl)window.FindName("ParadeChart")).IsVisible
                     && !((RgbHistogramControl)window.FindName("HistogramChart")).IsVisible,
                     "The RGB parade is not the default scope.");
@@ -2937,13 +2939,16 @@ internal static partial class Program
                     scopeWindow.Close();
                 }
             });
-            await TestAsync("Scope selector retains histogram and stops hidden parade work", async () =>
+            await TestAsync("Scope toggle retains histogram and stops hidden parade work", async () =>
             {
-                var selector = (ComboBox)window.FindName("ScopeSelector");
+                var paradeButton = (RadioButton)window.FindName("ParadeScopeButton");
+                var histogramButton = (RadioButton)window.FindName("HistogramScopeButton");
                 var parade = (RgbParadeControl)window.FindName("ParadeChart");
                 var histogram = (RgbHistogramControl)window.FindName("HistogramChart");
-                selector.SelectedIndex = 1;
+                SelectScope(window, 1);
                 await Task.Delay(150);
+                Check(editor.ScopeIndex == 1 && histogramButton.IsChecked == true && paradeButton.IsChecked == false,
+                    "Choosing Histogram did not switch the scope toggle.");
                 editor.RedGain = 120;
                 await WaitForPreview(editor);
                 await Task.Delay(150);
@@ -2951,7 +2956,9 @@ internal static partial class Program
                     "Selecting histogram did not release and stop the hidden parade.");
                 Check(ReferenceEquals(histogram.Histogram, editor.Histogram),
                     "The visible histogram did not receive current bins.");
-                selector.SelectedIndex = 0;
+                SelectScope(window, 0);
+                Check(editor.ScopeIndex == 0 && paradeButton.IsChecked == true && histogramButton.IsChecked == false,
+                    "Choosing RGB parade did not switch the scope toggle back.");
                 await CheckParadeMatchesPreview(parade, editor);
                 int calculations = editor.HistogramCalculations;
                 editor.RedGain = 110;
@@ -2962,7 +2969,7 @@ internal static partial class Program
                     + $"histogram {(histogram.Histogram is null ? "null" : "retained")}.");
                 editor.Reset();
                 await WaitForPreview(editor);
-                selector.SelectedIndex = 1;
+                SelectScope(window, 1);
                 await Task.Delay(30);
             });
             await TestAsync("Depth unit switching preserves physical depth in bound UI", async () =>
@@ -2976,46 +2983,6 @@ internal static partial class Program
                 Check(Math.Abs(editor.Depth - DepthUnits.ToFeet(60)) < 1e-10, "Feet label is incorrect.");
                 editor.Depth = 100;
                 Check(Math.Abs(editor.DepthMeters - 30.48) < 1e-10, "Setting feet did not update meters.");
-            });
-            await TestAsync("Subject distance follows depth units without changing correction or clamping its range", async () =>
-            {
-                var distance = FindVisuals<AdjustmentControl>(window).Single(control =>
-                    control.Label.StartsWith("Subject distance (", StringComparison.Ordinal));
-                var slider = FindVisuals<Slider>(distance).Single();
-                var units = FindVisuals<ComboBox>(window).Single(control =>
-                    System.Windows.Automation.AutomationProperties.GetName(control) == "Depth unit");
-                bool Shows(string text) => FindVisuals<TextBlock>(distance).Any(block => block.Text == text);
-
-                units.SelectedIndex = 1;
-                editor.Distance = 15;
-                await WaitForPreview(editor);
-                Check(distance.CompactLabel == "Subject distance (m)" && Shows("15"),
-                    "The subject-distance label or readout did not use meters.");
-                var pixels = ReadPixels(editor.Preview!);
-                units.SelectedIndex = 0;
-                await Task.Delay(30);
-                Check(distance.Label == "Subject distance (ft)" && distance.CompactLabel == distance.Label && Shows("49.2"),
-                    "The subject-distance label or readout did not convert to feet.");
-                Check(editor.Distance == 15 && slider.Value == 15 && slider.Maximum == 15
-                    && ReadPixels(editor.Preview!).SequenceEqual(pixels),
-                    "Switching subject-distance units clamped the distance or changed the correction.");
-                Check(Math.Abs(slider.SmallChange - DepthUnits.ToMeters(0.1)) < 1e-10,
-                    "The subject-distance slider step did not convert to feet.");
-
-                slider.Value = 0;
-                slider.Value += slider.SmallChange;
-                Check(Math.Abs(editor.Distance - 0.03048) < 1e-10 && Shows("0.1"),
-                    "A tenth-foot slider adjustment did not update the physical distance and readout.");
-                slider.Value = DepthUnits.ToMeters(10);
-                Check(Shows("10"), "Editing subject distance did not update the feet readout.");
-                units.SelectedIndex = 1;
-                await Task.Delay(30);
-                Check(Math.Abs(editor.Distance - 3.048) < 1e-10 && Shows("3") && slider.SmallChange == 0.1,
-                    "Returning to meters changed the distance or retained the feet readout or step.");
-                units.SelectedIndex = 0;
-                editor.Reset();
-                await WaitForPreview(editor);
-                Check(editor.Distance == 2 && Shows("6.6"), "Reset did not refresh subject distance in the selected units.");
             });
             await TestAsync("Original comparison and reset work", async () =>
             {
@@ -3195,7 +3162,7 @@ internal static partial class Program
             {
                 listener.Flush();
                 Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
-                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 21,
+                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 18,
                     "Not all interactive adjustment, comparison, and timeline sliders were rendered.");
             });
             Test("RGB chart renders all three channels and handles an empty histogram", () =>
@@ -3309,7 +3276,7 @@ internal static partial class Program
             {
                 double strength = editor.Strength, red = editor.RedReconstruction, depth = editor.DepthMeters;
                 var hint = (TextBlock)window.FindName("DiveConditionsHint");
-                var inputs = new[] { "DepthRow", "WaterTypeRow", "DistanceControl", "DiveLightControl" }
+                var inputs = new[] { "DepthRow", "WaterTypeRow" }
                     .Select(name => (FrameworkElement)window.FindName(name)).ToArray();
                 var recovery = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Color recovery (%)");
                 try
@@ -3370,6 +3337,10 @@ internal static partial class Program
                     or "Red luminosity (%)" or "Green luminosity (%)" or "Blue luminosity (%)").ToArray();
                 Check(rgb.Length == 6 && rgb.All(control => control.IsCompact && control.ActualHeight <= 22),
                     "RGB controls did not use compact single-row layouts.");
+                var quick = FindVisuals<AdjustmentControl>((FrameworkElement)window.FindName("QuickAdjustmentsContent")).ToArray();
+                Check(quick.Length == 6 && quick.All(control => control.IsCompact && control.CompactLabel == control.Label
+                    && control.ActualHeight is > 0 and <= 22),
+                    "Quick adjustments did not show each setting on one row.");
                 foreach (var control in rgb)
                 {
                     var slider = FindVisuals<Slider>(control).Single();
@@ -3454,6 +3425,11 @@ internal static partial class Program
                 yield return nested;
         }
     }
+
+    // Chooses a scope as a click on its toggle segment does, keeping the segment's two-way binding.
+    private static void SelectScope(FrameworkElement window, int index) =>
+        ((RadioButton)window.FindName(index == 0 ? "ParadeScopeButton" : "HistogramScopeButton"))
+            .SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
 
     private static async Task RunPlaybackStallTests()
     {
@@ -5243,11 +5219,11 @@ internal static partial class Program
             await editor.LoadAsync(fast);
             Check(editor.OriginalPreview!.PixelWidth == 1280, "Initial preview lost detail.");
             Check(editor.IsPlaying, "Loaded video did not start playback automatically.");
-            ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 0;
+            SelectScope(window, 0);
             var parade = (RgbParadeControl)window.FindName("ParadeChart");
             await WaitForPlaybackFrame(editor, 0.1);
             Check(editor.OriginalPreview!.PixelWidth == 640, "Live playback did not use bounded frames.");
-            ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 1;
+            SelectScope(window, 1);
             int samples = editor.HistogramCalculations;
             int changes = editor.ImageChangeCalculations;
             long firstVersion = editor.PreviewVersion;
@@ -5262,7 +5238,7 @@ internal static partial class Program
             Check(changed > 0 && changed <= Math.Ceiling(sampling.Elapsed.TotalSeconds * 10) + 2
                 && (displayed < 15 || changed < displayed),
                 "Playback RGB change readouts were not throttled independently of display frames.");
-            ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 0;
+            SelectScope(window, 0);
             editor.PausePlayback();
             double paused = editor.FramePosition;
             await WaitForPreview(editor);
@@ -5271,7 +5247,7 @@ internal static partial class Program
                 && ReadPixels(editor.OriginalPreview).SequenceEqual(expected.Pixels),
                 "Pausing did not restore the same selected frame at normal preview resolution.");
             await CheckParadeMatchesPreview(parade, editor);
-            ((ComboBox)window.FindName("ScopeSelector")).SelectedIndex = 1;
+            SelectScope(window, 1);
             editor.VideoPosition = info.LastFrameSeconds - 0.2;
             await WaitForPreview(editor);
             long previousStamp = 0;

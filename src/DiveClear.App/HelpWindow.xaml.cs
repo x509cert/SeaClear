@@ -25,7 +25,7 @@ public partial class HelpWindow : Window
                 "Each item opens with Auto RGB already applied: SeaClear measures the red, green, and blue channels and balances them. Often that is all a shot needs.",
                 [
                     "Click the View button to switch between Side by side, Split slider, Original, and Color corrected. F12 opens fullscreen.",
-                    "Channel controls comes first and opens expanded by default, with Pick neutral, Auto RGB, and the RGB gains. Quick adjustments has Exposure, Warmth, Tint, Saturation, Contrast, and Haze. Underwater recovery holds the dive-aware tools. Collapse scopes or use Panels to make more room; section choices are remembered.",
+                    "Channel controls comes first, with Pick neutral, Auto RGB, and the RGB gains. Advanced, collapsed when SeaClear starts, holds Quick adjustments (Exposure, Warmth, Tint, Saturation, Contrast, and Haze, one per row) and Underwater recovery, the dive-aware tools. Collapse scopes or use Panels to make more room; section choices other than Advanced are remembered.",
                     "Not enough? The Scene buttons at the top of Adjustments set the underwater controls for a kind of dive, such as Reef or Green water, then rerun Auto RGB. The highlighted button is SeaClear's suggestion for this shot; thumbnails show it too. Lower Correction amount if a result looks overdone.",
                     "Undo edit (Ctrl+Z) reverses one edit, including a complete slider drag; Redo (Ctrl+Y) reapplies it. Restore starting correction returns to the opening correction without changing rotation or trims. Reset all edits asks before clearing everything.",
                     "The restoration outlook estimates how much color a shot can get back before you spend time on it.",
@@ -35,7 +35,7 @@ public partial class HelpWindow : Window
             new(2, "Balance the RGB channels gently",
                 "Water absorbs red light quickly, so most dive photos and videos have less red than green or blue. The RGB parade shows each channel's coverage across the picture, from dark (0) to bright (100); denser color means more pixels at that level. The white/pale outlines mark the pre-edit original channel ranges, so you can see what your correction changed.",
                 [
-                    "The view selector also offers Histogram, but RGB parade is the most useful view for balancing dive imagery because it shows the channels separately across the picture.",
+                    "The toggle above the scope switches between RGB parade and Histogram. RGB parade is the most useful view for balancing dive imagery because it shows the channels separately across the picture.",
                     "Auto RGB measures highlights and shadows in the photo or current video frame, then fits channel gains and luminosity offsets automatically. Click it again for a fresh starting point after other adjustments.",
                     "Pick neutral: click the button, then a spot in either preview that should be white or gray, such as sand or a slate. SeaClear samples that area and adjusts the RGB gains to make it neutral at its current brightness. Esc cancels.",
                     "With Link RGB off, gently raise R or lower G/B to reduce a green-blue cast. Link RGB locks the sliders together: moving one shifts all three by the same amount, keeping their offsets, so you can easily brighten or darken the image. Check the picture; the graphs need not match.",

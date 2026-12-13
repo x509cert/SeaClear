@@ -33,7 +33,14 @@
             <Setter Property="Padding" Value="9,9,9,8"/>
             <Setter Property="Margin" Value="0,0,0,10"/>
         </Style>
-        <!-- Depth, water type, distance and dive light only feed Color recovery and Apply Red Filter; dim them while both are 0
+        <!-- A labeled slider on one row: label, slider, then value. -->
+        <Style x:Key="InlineAdjustment" TargetType="local:AdjustmentControl">
+            <Setter Property="IsCompact" Value="True"/>
+            <Setter Property="CompactLabel" Value="{Binding Label, RelativeSource={RelativeSource Self}}"/>
+            <Setter Property="CompactLabelWidth" Value="100"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <!-- Depth and water type only feed Color recovery and Apply Red Filter; dim them while both are 0
              but keep them editable so conditions can be preset. -->
         <Style x:Key="DiveConditionInput" TargetType="FrameworkElement">
             <Style.Triggers>
@@ -128,6 +135,13 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+        <!-- One half of a two-way segmented toggle; the checked segment fills with the accent color. -->
+        <Style x:Key="ScopeSegment" TargetType="RadioButton" BasedOn="{StaticResource ToolToggle}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#C9D6DD"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Padding" Value="8,3"/>
         </Style>
         <Style x:Key="HeaderGroup" TargetType="Border">
             <Setter Property="Background" Value="#182A35"/>
@@ -550,37 +564,57 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                     </Border>
-                                    <Canvas Visibility="{Binding IsSliderSplit, Converter={StaticResource BoolVisibility}}">
-                                        <Slider x:Name="SplitPosition" Minimum="0" Maximum="1" Value="0.5" SmallChange="0.02"
-                                                ValueChanged="SplitPosition_ValueChanged" AutomationProperties.Name="Original and edited divider"
-                                                ToolTip="Drag to compare, or use the left and right arrow keys.">
-                                            <Slider.Template>
-                                                <ControlTemplate TargetType="Slider">
-                                                    <Track x:Name="PART_Track">
-                                                        <Track.Thumb>
-                                                            <Thumb Width="{x:Static local:MainWindow.SplitHandleWidth}" Cursor="SizeWE" Focusable="False">
-                                                                <Thumb.Template>
-                                                                    <ControlTemplate TargetType="Thumb">
-                                                                        <Grid Background="Transparent">
-                                                                            <Border Width="4" Background="#B014212A"/>
-                                                                            <Border Width="2" Background="#4DDCC3"/>
-                                                                            <Border Height="24" VerticalAlignment="Center" Background="#E614212A"
-                                                                                    BorderBrush="#4DDCC3" BorderThickness="1" CornerRadius="12">
-                                                                                <Path Stroke="White" StrokeThickness="1.5" HorizontalAlignment="Center"
-                                                                                      VerticalAlignment="Center" Data="M 4,0 L 0,4 4,8 M 10,0 L 14,4 10,8"/>
-                                                                            </Border>
-                                                                        </Grid>
-                                                                    </ControlTemplate>
-                                                                </Thumb.Template>
-                                                            </Thumb>
-                                                        </Track.Thumb>
-                                                    </Track>
-                                                </ControlTemplate>
-                                            </Slider.Template>
-                                        </Slider>
-                                    </Canvas>
                                 </Grid>
                             </Border>
+                            <!-- Above both panes so the pane clips never cut the handle; anywhere on it drags the divider, not a scrub. -->
+                            <Canvas Grid.ColumnSpan="2" Visibility="{Binding IsSliderSplit, Converter={StaticResource BoolVisibility}}">
+                                <Slider x:Name="SplitPosition" Minimum="0" Maximum="1" Value="0.5" SmallChange="0.02"
+                                        ValueChanged="SplitPosition_ValueChanged" AutomationProperties.Name="Original and edited divider"
+                                        ToolTip="Drag to compare, or use the left and right arrow keys.">
+                                    <Slider.Template>
+                                        <ControlTemplate TargetType="Slider">
+                                            <Track x:Name="PART_Track">
+                                                <Track.Thumb>
+                                                    <Thumb Width="{x:Static local:MainWindow.SplitHandleWidth}" Cursor="{x:Static local:SplitCursor.Instance}"
+                                                           Focusable="False">
+                                                        <Thumb.Template>
+                                                            <ControlTemplate TargetType="Thumb">
+                                                                <Grid Background="Transparent">
+                                                                    <Border x:Name="Shadow" Width="4" Background="#B014212A"/>
+                                                                    <Border x:Name="Line" Width="2" Background="#4DDCC3"/>
+                                                                    <Border x:Name="Handle" Height="24" VerticalAlignment="Center" Background="#E614212A"
+                                                                            BorderBrush="#4DDCC3" BorderThickness="1" CornerRadius="12">
+                                                                        <Path x:Name="Arrows" Stroke="White" StrokeThickness="1.5" HorizontalAlignment="Center"
+                                                                              VerticalAlignment="Center" Data="M 4,0 L 0,4 4,8 M 10,0 L 14,4 10,8"/>
+                                                                    </Border>
+                                                                </Grid>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="Shadow" Property="Width" Value="8"/>
+                                                                        <Setter TargetName="Line" Property="Width" Value="4"/>
+                                                                        <Setter TargetName="Line" Property="Background" Value="#7FF5E1"/>
+                                                                        <Setter TargetName="Handle" Property="Background" Value="#4DDCC3"/>
+                                                                        <Setter TargetName="Handle" Property="BorderBrush" Value="White"/>
+                                                                        <Setter TargetName="Arrows" Property="Stroke" Value="#10252B"/>
+                                                                    </Trigger>
+                                                                    <Trigger Property="IsDragging" Value="True">
+                                                                        <Setter TargetName="Shadow" Property="Width" Value="8"/>
+                                                                        <Setter TargetName="Line" Property="Width" Value="4"/>
+                                                                        <Setter TargetName="Line" Property="Background" Value="White"/>
+                                                                        <Setter TargetName="Handle" Property="Background" Value="White"/>
+                                                                        <Setter TargetName="Handle" Property="BorderBrush" Value="#4DDCC3"/>
+                                                                        <Setter TargetName="Arrows" Property="Stroke" Value="#10252B"/>
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Thumb.Template>
+                                                    </Thumb>
+                                                </Track.Thumb>
+                                            </Track>
+                                        </ControlTemplate>
+                                    </Slider.Template>
+                                </Slider>
+                            </Canvas>
                         </Grid>
                         <Viewbox x:Name="WelcomeView" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16"
                                  Grid.ColumnSpan="2" StretchDirection="DownOnly" Visibility="{Binding IsWelcomeVisible, Converter={StaticResource BoolVisibility}}">
@@ -1076,17 +1110,23 @@
                                       Visibility="{Binding CanOutlineOriginalParade, Converter={StaticResource BoolVisibility}}"
                                       AutomationProperties.AutomationId="ParadeOutlineToggle"
                                       ToolTip="Outline the original's levels in pastel red, green, and blue over the corrected RGB parade in either comparison view. This changes only the scope, not the image or export."/>
-                            <ComboBox x:Name="ScopeSelector" SelectedIndex="{Binding ScopeIndex}" Width="140" HorizontalAlignment="Left"
-                                      AutomationProperties.Name="RGB scope view" AutomationProperties.AutomationId="ScopeSelector">
-                                <ComboBoxItem Content="RGB parade"/>
-                                <ComboBoxItem Content="Histogram"/>
-                            </ComboBox>
+                            <Border x:Name="ScopeSelector" Background="#263B47" CornerRadius="6" Padding="2" HorizontalAlignment="Left"
+                                    AutomationProperties.Name="RGB scope view" AutomationProperties.AutomationId="ScopeSelector">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="ParadeScopeButton" Content="RGB parade" Style="{StaticResource ScopeSegment}"
+                                                 IsChecked="{Binding IsParadeScope}" AutomationProperties.AutomationId="ParadeScopeButton"
+                                                 ToolTip="Show the RGB parade: red, green, and blue levels across the picture."/>
+                                    <RadioButton x:Name="HistogramScopeButton" Content="Histogram" Style="{StaticResource ScopeSegment}"
+                                                 IsChecked="{Binding IsHistogramScope}" AutomationProperties.AutomationId="HistogramScopeButton"
+                                                 ToolTip="Show the histogram: how many pixels sit at each red, green, and blue level."/>
+                                </StackPanel>
+                            </Border>
                         </DockPanel>
                         <StackPanel>
                             <StackPanel.Style>
                                 <Style TargetType="StackPanel">
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=ScopeSelector}" Value="1">
+                                        <DataTrigger Binding="{Binding ScopeIndex}" Value="1">
                                             <Setter Property="Visibility" Value="Collapsed"/>
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -1116,7 +1156,7 @@
                                 <Style TargetType="StackPanel">
                                     <Setter Property="Visibility" Value="Collapsed"/>
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=ScopeSelector}" Value="1">
+                                        <DataTrigger Binding="{Binding ScopeIndex}" Value="1">
                                             <Setter Property="Visibility" Value="Visible"/>
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -1265,18 +1305,18 @@
                                                           AutomationProperties.AutomationId="QuickAdjustmentsToggle"/>
                                             <StackPanel x:Name="QuickAdjustmentsContent" Margin="0,8,0,0" IsEnabled="{Binding CanEdit}"
                                                         Visibility="{Binding IsChecked, ElementName=QuickAdjustmentsToggle, Converter={StaticResource BoolVisibility}}">
-                                                <local:AdjustmentControl Label="Exposure (EV)" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
+                                                <local:AdjustmentControl Label="Exposure (EV)" Style="{StaticResource InlineAdjustment}" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
                                                     ToolTip="Brighten or darken in exposure stops."/>
-                                                <local:AdjustmentControl Label="Warmth" Value="{Binding Warmth}" Minimum="-100"
+                                                <local:AdjustmentControl Label="Warmth" Style="{StaticResource InlineAdjustment}" Value="{Binding Warmth}" Minimum="-100"
                                                     ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
-                                                <local:AdjustmentControl Label="Tint" Value="{Binding Tint}" Minimum="-100"
+                                                <local:AdjustmentControl Label="Tint" Style="{StaticResource InlineAdjustment}" Value="{Binding Tint}" Minimum="-100"
                                                     ToolTip="Left: green. Right: magenta."/>
-                                                <local:AdjustmentControl Label="Saturation" Value="{Binding Saturation}" Minimum="-100"
+                                                <local:AdjustmentControl Label="Saturation" Style="{StaticResource InlineAdjustment}" Value="{Binding Saturation}" Minimum="-100"
                                                     ToolTip="Overall color intensity. -100 creates a grayscale image."/>
-                                                <local:AdjustmentControl Label="Contrast" Value="{Binding Contrast}" Minimum="-100"
+                                                <local:AdjustmentControl Label="Contrast" Style="{StaticResource InlineAdjustment}" Value="{Binding Contrast}" Minimum="-100"
                                                     ToolTip="Adjust tonal separation around the midtones."/>
-                                                <local:AdjustmentControl Label="Haze reduction (%)" Value="{Binding Dehaze}" Maximum="50"
-                                                    ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
+                                                <local:AdjustmentControl Label="Haze reduction (%)" Style="{StaticResource InlineAdjustment}" Value="{Binding Dehaze}" Maximum="50"
+                                                    Margin="0" ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
@@ -1290,7 +1330,7 @@
                                                 <local:AdjustmentControl Label="Color recovery (%)" Value="{Binding Strength}"
                                                     ToolTip="How strongly to compensate for the underwater color cast."/>
                                                 <local:AdjustmentControl Label="Apply Red Filter (%)" Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
-                                                    ToolTip="Estimate missing red from green/blue detail using depth, water type, subject distance and dive light. Estimated color, not recovered original color."/>
+                                                    ToolTip="Estimate missing red from green/blue detail using depth and water type. The Close-up / night scene also accounts for a dive light or strobe. Estimated color, not recovered original color."/>
                                                 <CheckBox x:Name="KeepWaterBlueCheck" Content="Keep water blue" IsChecked="{Binding KeepWaterBlue}" FontSize="11" Margin="0,0,0,6"
                                                           AutomationProperties.AutomationId="KeepWaterBlue"
                                                           ToolTip="For Apply Red Filter: fades the red estimate out where blue is well above green, as in open water, so the background stays blue instead of turning purple or gray while subjects still get red. No effect while Apply Red Filter is 0%."/>
@@ -1333,14 +1373,6 @@
                                                         <ComboBoxItem Content="Green / coastal water"/>
                                                     </ComboBox>
                                                 </Grid>
-                                                <local:AdjustmentControl x:Name="DistanceControl" Style="{StaticResource DiveConditionInput}" Label="{Binding DistanceLabel}" CompactLabel="{Binding DistanceLabel}" IsCompact="True" CompactLabelWidth="124"
-                                                    Value="{Binding Distance}" ValueText="{Binding DistanceValueText}" Maximum="15" Step="{Binding DistanceStep}"
-                                                    ToolTip="Water between the camera and subject also affects color. Uses the Depth ft / m selection; switching units preserves the same physical distance. Used only by Color recovery and Apply Red Filter."/>
-                                                <local:AdjustmentControl x:Name="DiveLightControl" Style="{StaticResource DiveConditionInput}" Label="Dive light / strobe (%)" CompactLabel="Dive light / strobe (%)" IsCompact="True" CompactLabelWidth="124" Value="{Binding ArtificialLight}"
-                                                    ToolTip="Increase for subjects lit by a strobe or dive light to reduce depth compensation. Used only by Color recovery and Apply Red Filter."/>
-                                                <local:AdjustmentControl Label="Red source: green (%)" CompactLabel="Red source: green (%)" IsCompact="True" CompactLabelWidth="124"
-                                                    Value="{Binding RedSourceGreen}" NeutralValue="{Binding RedSourceGreenDefault}" NeutralReset="RedSource_NeutralReset" AutomationProperties.AutomationId="RedSourceGreen"
-                                                    ToolTip="Which channel Apply Red Filter copies detail from. 100% builds red from green, usually the cleanest channel in GoPro dive footage; 0% uses only blue. The rest comes from blue. Follows Water type (blue 70%, green 30%) until you move it; double-click to return to that default. No effect while Apply Red Filter is 0%."/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>

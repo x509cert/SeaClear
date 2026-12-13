@@ -19,12 +19,13 @@ public partial class MainWindow
     private bool applyingWorkspace;
     internal Func<bool>? ConfirmResetAllEdits { get; set; }
 
+    // Remembered between sessions. Advanced always opens collapsed, though the sections inside it keep their states.
     private ToggleButton[] WorkspaceSections =>
-        [QuickAdjustmentsToggle, ColorCorrectionToggle, RgbGainToggle, RgbLuminosityToggle, ScopeVisibilityToggle, AdvancedAdjustmentsToggle];
+        [QuickAdjustmentsToggle, ColorCorrectionToggle, RgbGainToggle, RgbLuminosityToggle, ScopeVisibilityToggle];
 
     private void InitializeWorkspace()
     {
-        foreach (var section in WorkspaceSections)
+        foreach (var section in WorkspaceSections.Append(AdvancedAdjustmentsToggle))
         {
             section.Checked += Workspace_Changed;
             section.Unchecked += Workspace_Changed;
@@ -46,9 +47,10 @@ public partial class MainWindow
         var saved = persistWorkspace ? WorkspaceStore.Load() : new WorkspaceSettings();
         applyingWorkspace = true;
         var sections = WorkspaceSections;
-        bool[] values = [saved.QuickExpanded, saved.RecoveryExpanded, saved.GainExpanded, saved.LuminosityExpanded, saved.ScopesExpanded, saved.AdvancedExpanded];
+        bool[] values = [saved.QuickExpanded, saved.RecoveryExpanded, saved.GainExpanded, saved.LuminosityExpanded, saved.ScopesExpanded];
         for (int i = 0; i < sections.Length; i++)
             sections[i].IsChecked = values[i];
+        AdvancedAdjustmentsToggle.IsChecked = false;
         applyingWorkspace = false;
         workspaceReady = true;
         UpdateFullscreenCoverage();
@@ -64,8 +66,7 @@ public partial class MainWindow
         try
         {
             WorkspaceStore.Save(new(QuickAdjustmentsToggle.IsChecked == true, ColorCorrectionToggle.IsChecked == true,
-                RgbGainToggle.IsChecked == true, RgbLuminosityToggle.IsChecked == true, ScopeVisibilityToggle.IsChecked == true,
-                AdvancedAdjustmentsToggle.IsChecked == true));
+                RgbGainToggle.IsChecked == true, RgbLuminosityToggle.IsChecked == true, ScopeVisibilityToggle.IsChecked == true));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

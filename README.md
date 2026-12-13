@@ -44,9 +44,9 @@ To get through a large folder faster:
 
 - **Pick neutral white balance.** Click something that should be white or gray, such as sand, a tank, or a slate, to rebalance the RGB gains. It is a quick alternative to adjusting all three channels by eye.
 
-- **Dive-aware recovery controls.** Use depth, blue or green water, subject distance, and dive-light or strobe contribution to guide optional underwater color recovery. Depth can be displayed in meters or feet. This is a useful starting point.
+- **Dive-aware recovery controls.** Use depth and blue or green water to guide optional underwater color recovery; the **Close-up / night** scene accounts for a dive light or strobe. Depth can be displayed in meters or feet. This is a useful starting point.
 
-- **Help for weak or missing red.** Apply Red Filter can estimate missing red from green and blue detail, with a choice of which channel contributes more. It is an adjustable approximation, not recovery of color information the camera never captured. **Keep water blue** fades the estimate out in open water, so the background stays blue instead of turning purple while subjects still gain red.
+- **Help for weak or missing red.** Apply Red Filter can estimate missing red from green and blue detail, weighted by water type. It is an adjustable approximation, not recovery of color information the camera never captured. **Keep water blue** fades the estimate out in open water, so the background stays blue instead of turning purple while subjects still gain red.
 
 - **Everyday color and tone tools.** Adjust warmth, tint, saturation, exposure, contrast, haze reduction, and highlight protection. Rotate photos and videos in 90-degree steps without changing the source pixels.
 
@@ -86,13 +86,13 @@ SeaClear is a **Windows desktop application** (tested on Windows 11). For a port
 
 ### Optional LLM connection setup
 
-The **Scene** section at the top of the adjustment pane is always visible. It holds the six scene presets, the suggested scene for the open item, and **Correction amount (%)**. **Channel controls: gain (%)** and **Advanced** start collapsed in a new workspace. **Pick neutral** and **Auto RGB** remain visible above the hidden gain sliders. Click **Advanced** to show or hide **Quick adjustments**, **Underwater recovery**, and **RGB channel luminosity (%)**. Closing it keeps your edits and remembers which sections were open. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions.
+The **Scene** section at the top of the adjustment pane is always visible. It holds the six scene presets, the suggested scene for the open item, and **Correction amount (%)**. **Channel controls: gain (%)** and **Advanced** start collapsed in a new workspace. **Pick neutral** and **Auto RGB** remain visible above the hidden gain sliders. Click **Advanced** to show or hide **Quick adjustments**, **Underwater recovery**, and **RGB channel luminosity (%)**. Closing it keeps your edits and remembers which sections were open. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions, except **Advanced**, which always starts collapsed.
 
 For a larger preview, choose **Panels > Controls > Hide**. For video, a small playback bar appears centered just above the preview. Drag its left grip to move it. The triangle plays the clip; the square stops it on the current frame. Choose **Show** to restore the full controls, or **Float** to move the timeline and review buttons into a separate window. **Dock** or closing that window returns them below the preview.
 
 Click the folder path beneath the filename to open it in File Explorer with the current photo or video selected.
 
-Click the **View** button above the preview to switch views. Each click moves to the next view: **Side by side** (both full images), **Split slider** (a draggable divider across the same photo or video frame), **Original**, **Color corrected**, and then back to **Side by side**. The button shows the current view, and media opens in **Side by side**.
+Click the **View** button above the preview to switch views. Each click moves to the next view: **Side by side** (both full images), **Split slider** (a draggable divider across the same photo or video frame), **Original**, **Color corrected**, and then back to **Side by side**. The button shows the current view, and media opens in **Side by side**. In **Split slider**, the pointer changes to a double-bar cursor with arrows and the divider brightens when you can grab it, so dragging it never scrubs the video. The toggle above the scope switches between **RGB parade** and **Histogram**.
 
 **Undo edit** (**Ctrl+Z**) and **Redo** (**Ctrl+Y**) recover correction, rotation, trim, and keyframe edits; one adjustment slider drag is one action. Moving the comparison divider does not change an edit or export. **Restore starting correction** reapplies the opening correction without changing rotation or trims. **Reset all edits** asks before clearing everything. **Undo file action** (**Ctrl+Shift+Z**) remains separate.
 

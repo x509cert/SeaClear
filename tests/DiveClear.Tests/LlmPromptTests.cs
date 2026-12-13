@@ -776,9 +776,8 @@ internal static partial class Program
                 for (int i = 0; i < ranged.Length; i++)
                 {
                     var control = ranged[i];
-                    string label = control.Key == "subject_distance_m" ? editor.DistanceLabel : control.Label;
-                    var live = adjustments.Single(adjustment => adjustment.Label == label);
-                    Check(live.Label == label && live.Minimum == control.Minimum && live.Maximum == control.Maximum
+                    var live = adjustments.Single(adjustment => adjustment.Label == control.Label);
+                    Check(live.Minimum == control.Minimum && live.Maximum == control.Maximum
                         && (control.Neutral is null || live.NeutralValue == control.Neutral),
                         $"The prompt describes {control.Label} as {control.Minimum} to {control.Maximum} (no change {control.Neutral}), but the pane has "
                         + $"{live.Label} {live.Minimum} to {live.Maximum} (no change {live.NeutralValue}).");

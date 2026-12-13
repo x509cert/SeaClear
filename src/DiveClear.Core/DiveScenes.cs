@@ -42,9 +42,10 @@ public static class DiveScenes
 
     /// <summary>
     /// Returns <paramref name="current"/> with the scene's grading: water type, Color recovery, Apply Red Filter, Keep water
-    /// blue, dive light, contrast, saturation, and haze reduction. Warmth, tint, and exposure return to 0, the red source
-    /// follows the water type, and the RGB channels return to neutral for Auto RGB to fit. Depth, Correction amount, and
-    /// subject distance (except for Close-up / night) are kept.
+    /// blue, dive light, subject distance, contrast, saturation, and haze reduction. Dive light and subject distance have no
+    /// sliders, so every preset sets them: 80% and 0.5 m for Close-up / night, otherwise 0% and the neutral 2 m. Warmth, tint,
+    /// and exposure return to 0, the red source follows the water type, and the RGB channels return to neutral for Auto RGB
+    /// to fit. Depth and Correction amount are kept.
     /// </summary>
     public static CorrectionSettings Apply(CorrectionSettings current, DiveScene scene)
     {
@@ -53,6 +54,7 @@ public static class DiveScenes
         {
             RedSourceGreen = null,
             ArtificialLight = 0,
+            DistanceMeters = CorrectionSettings.Neutral.DistanceMeters,
             Warmth = 0,
             Tint = 0,
             Exposure = 0,

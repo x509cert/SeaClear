@@ -225,6 +225,12 @@ internal static partial class Program
                 && DiveScenes.Apply(current, DiveScene.Reef).Water == WaterType.Blue
                 && DiveScenes.Apply(current, DiveScene.CloseUp).Water == WaterType.Green,
                 "Presets did not set or keep the water type.");
+            // Dive light and subject distance have no sliders, so a Close-up must not leave them behind in the next preset.
+            var closeUp = DiveScenes.Apply(current, DiveScene.CloseUp);
+            var afterCloseUp = DiveScenes.Apply(closeUp, DiveScene.Reef);
+            Check(closeUp.ArtificialLight == 0.8 && closeUp.DistanceMeters == 0.5
+                && afterCloseUp.ArtificialLight == 0 && afterCloseUp.DistanceMeters == CorrectionSettings.Neutral.DistanceMeters,
+                "Presets did not set the dive light and subject distance they have no sliders for.");
 
             byte[] Fill(int width, int height, Func<int, int, (int R, int G, int B)> color)
             {
@@ -415,8 +421,7 @@ internal static partial class Program
                     && FindVisuals<AdjustmentControl>(groups[1]).Select(value => value.Label)
                         .SequenceEqual(new[] { "Red luminosity (%)", "Green luminosity (%)", "Blue luminosity (%)" })
                     && FindVisuals<AdjustmentControl>(groups[2]).Select(value => value.Label)
-                        .SequenceEqual(new[] { "Color recovery (%)", "Apply Red Filter (%)", editor.DistanceLabel,
-                            "Dive light / strobe (%)", "Red source: green (%)" })
+                        .SequenceEqual(new[] { "Color recovery (%)", "Apply Red Filter (%)" })
                     && FindVisuals<AdjustmentControl>((Border)window.FindName("QuickAdjustmentsGroup")).Select(value => value.Label)
                         .SequenceEqual(new[] { "Exposure (EV)", "Warmth", "Tint", "Saturation", "Contrast", "Haze reduction (%)" }),
                     "The adjustment groups separated related settings or included unrelated controls.");
@@ -433,24 +438,20 @@ internal static partial class Program
                 Check(editor.RedReconstruction == 70
                     && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings)),
                     "The reconstruction slider did not update the bound photo preview.");
-                var sourceControl = FindVisuals<AdjustmentControl>(window).Single(value => value.Label == "Red source: green (%)");
-                Check(editor.RedSourceGreen == 70 && sourceControl.Value == 70 && sourceControl.NeutralValue == 70,
-                    "Red source did not start at the blue-water default.");
+                Check(editor.RedSourceGreen == 70, "Red source did not start at the blue-water default.");
                 editor.WaterIndex = (int)WaterType.Green;
                 await WaitForPreview(editor);
-                Check(editor.RedSourceGreen == 30 && sourceControl.Value == 30 && sourceControl.NeutralValue == 30,
-                    "The default red source did not follow the water type.");
-                FindVisuals<Slider>(sourceControl).Single().SetCurrentValue(Slider.ValueProperty, 90d);
+                Check(editor.RedSourceGreen == 30, "The default red source did not follow the water type.");
+                editor.RedSourceGreen = 90;
                 editor.WaterIndex = (int)WaterType.Blue;
                 await WaitForPreview(editor);
-                Check(editor.RedSourceGreen == 90 && sourceControl.NeutralValue == 70 && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(
+                Check(editor.RedSourceGreen == 90 && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(
                         frame.Pixels, frame.Width, frame.Height, settings with { RedSourceGreen = 0.9 })),
-                    "A chosen red source did not reach the preview, changing the water type replaced it, or its default stopped following the water type.");
-                sourceControl.ResetToNeutral();
+                    "A chosen red source did not reach the preview, or changing the water type replaced it.");
+                editor.RedSourceGreen = 70;
                 await WaitForPreview(editor);
-                Check(editor.RedSourceGreen == 70 && sourceControl.Value == 70
-                    && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings)),
-                    "Resetting the red source did not return it to the water-type default.");
+                Check(ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings)),
+                    "Returning the red source to the water-type default did not restore the preview.");
                 string output = Path.Combine(TemporaryDirectory, "red-reconstruction-photo-export.png");
                 await editor.ExportAsync(output);
                 Check(PhotoService.Load(output, false).Pixels.SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings)),
