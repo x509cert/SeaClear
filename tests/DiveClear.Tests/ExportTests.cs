@@ -417,7 +417,9 @@ internal static partial class Program
                         RedLuminosity = random.NextDouble() * 2 - 1,
                         GreenLuminosity = random.NextDouble() * 2 - 1,
                         BlueLuminosity = random.NextDouble() * 2 - 1,
-                        ProtectHighlights = i % 2 == 0
+                        ProtectHighlights = i % 2 == 0,
+                        KeepWaterBlue = i % 3 != 0,
+                        Amount = i % 4 == 1 ? random.NextDouble() : 1
                     };
                     using var gpu = new DirectXColorProcessor(count, 1, settings);
                     gpu.ProcessInto(source, actual, default);
@@ -425,6 +427,22 @@ internal static partial class Program
                 }
                 Check(source.SequenceEqual(saved), "GPU correction modified the source.");
             }
+            // Channels corrected to exactly 0 blend to fractions of the source that land on sRGB rounding thresholds in the linear segment.
+            byte[] levels = new byte[256 * 4], blended = new byte[levels.Length];
+            for (int i = 0; i < 256; i++)
+                (levels[i * 4], levels[i * 4 + 1], levels[i * 4 + 2], levels[i * 4 + 3]) = ((byte)i, (byte)i, (byte)i, 255);
+            foreach (double amount in new[] { 0.1, 0.25, 0.5, 0.75, 0.9 })
+                foreach (var crushed in new[]
+                {
+                    CorrectionSettings.Neutral with { RedGain = 0, GreenGain = 0, BlueGain = 0, Amount = amount },
+                    new CorrectionSettings { Dehaze = 0.5, Contrast = 1, Exposure = -3, Amount = amount }
+                })
+                {
+                    using var gpu = new DirectXColorProcessor(256, 1, crushed);
+                    gpu.ProcessInto(levels, blended, default);
+                    Check(blended.SequenceEqual(ColorProcessor.Process(levels, 256, 1, crushed)),
+                        $"The GPU blended crushed channels differently at Correction amount {amount}: {crushed}.");
+                }
             byte[] black = new byte[255 * 4], boundary = new byte[black.Length];
             for (int i = 3; i < black.Length; i += 4) black[i] = (byte)(i / 4);
             int[] indices = Environment.GetCommandLineArgs().Contains("--export-exhaustive-gpu")
@@ -450,14 +468,18 @@ internal static partial class Program
             CorrectionSettings[] frames =
             [
                 first, new CorrectionSettings(), first with { Exposure = -1.5, Warmth = 0.4 },
-                CorrectionSettings.Neutral with { Contrast = 0.5, Water = WaterType.Green }, first, new CorrectionSettings { Dehaze = 0.3 }
+                CorrectionSettings.Neutral with { Contrast = 0.5, Water = WaterType.Green }, first with { KeepWaterBlue = true, Amount = 0.4 },
+                first, new CorrectionSettings { Dehaze = 0.3, Amount = 0.75 }
             ];
             using var gpu = new DirectXColorProcessor(count, 1, first);
             foreach (var settings in frames)
             {
                 gpu.ProcessInto(source, actual, settings, default);
-                Check(actual.SequenceEqual(ColorProcessor.Process(source, count, 1, settings)),
-                    "A per-frame settings change was not uploaded exactly to the GPU.");
+                byte[] expected = ColorProcessor.Process(source, count, 1, settings);
+                int mismatch = actual.AsSpan().CommonPrefixLength(expected);
+                Check(mismatch == expected.Length,
+                    $"A per-frame settings change was not uploaded exactly to the GPU: byte {mismatch} was "
+                    + $"{(mismatch < expected.Length ? actual[mismatch] : 0)}, not {(mismatch < expected.Length ? expected[mismatch] : 0)}, for {settings}.");
             }
             gpu.ProcessInto(source, actual, default);
             Check(actual.SequenceEqual(ColorProcessor.Process(source, count, 1, first)),

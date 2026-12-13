@@ -25,6 +25,13 @@ public sealed record CorrectionSettings
     public double GreenLuminosity { get; init; }
     public double BlueLuminosity { get; init; }
     public bool ProtectHighlights { get; init; }
+    /// <summary>
+    /// Fades the Apply Red Filter estimate out where blue far exceeds green, as in open water, so the background stays blue
+    /// while subjects still receive red.
+    /// </summary>
+    public bool KeepWaterBlue { get; init; }
+    /// <summary>Blends the finished correction with the source in linear light: 1 shows the full correction, 0 the source.</summary>
+    public double Amount { get; init; } = 1;
 
     public static CorrectionSettings Neutral { get; } = new()
     {
@@ -60,6 +67,7 @@ public sealed record CorrectionSettings
         Check(RedLuminosity, -1, 1, nameof(RedLuminosity));
         Check(GreenLuminosity, -1, 1, nameof(GreenLuminosity));
         Check(BlueLuminosity, -1, 1, nameof(BlueLuminosity));
+        Check(Amount, 0, 1, nameof(Amount));
         if (!Enum.IsDefined(Water))
             throw new ArgumentOutOfRangeException(nameof(Water));
     }

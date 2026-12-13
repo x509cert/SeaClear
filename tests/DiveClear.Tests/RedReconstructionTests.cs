@@ -57,14 +57,14 @@ internal static partial class Program
                 var explicitSource = legacy with { RedSourceGreen = CorrectionSettings.DefaultRedSourceGreen(water) };
                 Check(legacy.RedSourceGreen is null && legacy.EffectiveRedSourceGreen == (water == WaterType.Green ? 0.3 : 0.7)
                     && ColorProcessor.Process(pixels, 2, 1, explicitSource).SequenceEqual(ColorProcessor.Process(pixels, 2, 1, legacy))
-                    && ColorProcessor.CreateExportConstants(legacy)[^1] == legacy.EffectiveRedSourceGreen,
+                    && ColorProcessor.CreateExportConstants(legacy)[535] == legacy.EffectiveRedSourceGreen,
                     $"The default red source changed the existing {water} water reconstruction.");
             }
             byte[] green = ColorProcessor.Process(pixels, 2, 1, settings with { RedSourceGreen = 1 });
             byte[] blue = ColorProcessor.Process(pixels, 2, 1, settings with { RedSourceGreen = 0 });
             Check(green[2] < blue[2] && green[6] > blue[6] && green[0] == blue[0] && green[1] == blue[1],
                 "Red source did not take the reconstructed red from the selected channel only.");
-            Check(ColorProcessor.CreateExportConstants(settings with { RedSourceGreen = 0.25 })[^1] == 0.25,
+            Check(ColorProcessor.CreateExportConstants(settings with { RedSourceGreen = 0.25 })[535] == 0.25,
                 "The GPU constants did not carry the red source.");
             var random = new Random(4417);
             byte[] noise = new byte[33 * 3 * 4];
@@ -101,9 +101,19 @@ internal static partial class Program
                     {
                         var settings = new CorrectionSettings
                         {
-                            DepthMeters = 35, DistanceMeters = 4, Water = water, RedReconstruction = strength,
-                            Strength = 0.25, Exposure = 0.5, Tint = -0.1, ArtificialLight = 0.15,
-                            RedGain = 1.2, BlueLuminosity = -0.01, ProtectHighlights = true
+                            DepthMeters = 35,
+                            DistanceMeters = 4,
+                            Water = water,
+                            RedReconstruction = strength,
+                            Strength = 0.25,
+                            Exposure = 0.5,
+                            Tint = -0.1,
+                            ArtificialLight = 0.15,
+                            RedGain = 1.2,
+                            BlueLuminosity = -0.01,
+                            ProtectHighlights = true,
+                            KeepWaterBlue = strength == 0.35 || width % 2 == 1,
+                            Amount = strength == 1 ? 0.65 : 1
                         };
                         byte[] expected = ScalarColorProcessor.Process(source, width, height, settings);
                         byte[] actual = ColorProcessor.Process(source, width, height, settings);
@@ -113,9 +123,139 @@ internal static partial class Program
                             && source.SequenceEqual(original), $"Reconstruction changed the scalar contract at {width}x{height}.");
                         var fitted = ColorProcessor.AutoFitRgb(source, width, height, settings);
                         Check(fitted.RedReconstruction == strength && fitted.DepthMeters == settings.DepthMeters
-                            && fitted.Water == water, "Auto RGB overwrote the reconstruction controls.");
+                            && fitted.Water == water && fitted.KeepWaterBlue == settings.KeepWaterBlue && fitted.Amount == settings.Amount,
+                            "Auto RGB overwrote the reconstruction controls.");
                     }
             }
+        });
+        Test("Keep water blue fades Apply Red Filter only where blue far exceeds green", () =>
+        {
+            // Deep open water, bright open water, a gray subject, and a cyan subject.
+            byte[] pixels = [157, 88, 30, 255, 210, 150, 60, 255, 120, 120, 30, 255, 140, 160, 25, 128];
+            var filter = CorrectionSettings.Neutral with { RedReconstruction = 1, DepthMeters = 30, DistanceMeters = 2 };
+            byte[] plain = ColorProcessor.Process(pixels, 4, 1, filter);
+            byte[] kept = ColorProcessor.Process(pixels, 4, 1, filter with { KeepWaterBlue = true });
+            Check(kept[2] == pixels[2] && plain[2] > pixels[2] + 20,
+                $"Deep water (blue {pixels[0]} > 2.5 x green {pixels[1]} in linear light) still gained red: {plain[2]} -> {kept[2]}.");
+            Check(kept[6] > pixels[6] && kept[6] < plain[6],
+                $"Bright water between 1.5x and 2.5x green did not get a partial lift: {pixels[6]} -> {kept[6]} (plain {plain[6]}).");
+            Check(kept[10] == plain[10] && kept[14] == plain[14] && kept[10] > pixels[10],
+                "Subjects where blue does not exceed 1.5 x green lost their reconstructed red.");
+            for (int i = 0; i < pixels.Length; i += 4)
+                Check(kept[i] == pixels[i] && kept[i + 1] == pixels[i + 1] && kept[i + 3] == pixels[i + 3],
+                    "Keep water blue changed blue, green, or alpha.");
+            Check(ColorProcessor.Process(pixels, 4, 1, CorrectionSettings.Neutral with { KeepWaterBlue = true }).SequenceEqual(pixels)
+                && ColorProcessor.Process(pixels, 4, 1, filter with { KeepWaterBlue = true, RedReconstruction = 0, Strength = 0.5 })
+                    .SequenceEqual(ColorProcessor.Process(pixels, 4, 1, filter with { RedReconstruction = 0, Strength = 0.5 })),
+                "Keep water blue changed pixels without Apply Red Filter.");
+            var constants = ColorProcessor.CreateExportConstants(filter with { KeepWaterBlue = true });
+            Check(constants[537] == 1 && constants[538] == 1.5 && ColorProcessor.CreateExportConstants(filter)[537] == 0,
+                "The GPU constants did not carry Keep water blue.");
+            var timeline = new CorrectionTimeline([new(0, filter with { KeepWaterBlue = true }), new(2, filter)]);
+            Check(timeline.Evaluate(1.99, filter).KeepWaterBlue && !timeline.Evaluate(2, filter).KeepWaterBlue,
+                "Keep water blue did not hold the left keyframe's value until the next keyframe.");
+        });
+        Test("Correction amount blends the finished correction with the source in linear light", () =>
+        {
+            var random = new Random(2203);
+            byte[] source = new byte[67 * 5 * 4];
+            random.NextBytes(source);
+            var full = new CorrectionSettings
+            {
+                DepthMeters = 20,
+                Strength = 0.8,
+                RedReconstruction = 0.5,
+                KeepWaterBlue = true,
+                Contrast = 0.2,
+                Saturation = 0.15,
+                Dehaze = 0.1,
+                RedGain = 1.3,
+                GreenLuminosity = 0.01,
+                ProtectHighlights = true
+            };
+            byte[] none = ColorProcessor.Process(source, 67, 5, full with { Amount = 0 });
+            Check(none.SequenceEqual(source) && ColorProcessor.IsNeutral(full with { Amount = 0 }),
+                "Correction amount 0 did not return the source pixels exactly.");
+            byte[] corrected = ColorProcessor.Process(source, 67, 5, full);
+            byte[] half = ColorProcessor.Process(source, 67, 5, full with { Amount = 0.5 });
+            Check(half.SequenceEqual(ScalarColorProcessor.Process(source, 67, 5, full with { Amount = 0.5 })),
+                "Correction amount broke the scalar contract.");
+            int between = 0, changed = 0;
+            for (int i = 0; i < source.Length; i++)
+            {
+                if ((i & 3) == 3)
+                {
+                    Check(half[i] == source[i], "Correction amount changed alpha.");
+                    continue;
+                }
+                if (corrected[i] == source[i])
+                    continue;
+                changed++;
+                if (half[i] >= Math.Min(source[i], corrected[i]) && half[i] <= Math.Max(source[i], corrected[i]))
+                    between++;
+            }
+            Check(changed > 0 && between == changed, $"Only {between} of {changed} half-amount channels fell between the source and full correction.");
+            Throws<ArgumentOutOfRangeException>(() => (full with { Amount = -0.01 }).Validate());
+            Throws<ArgumentOutOfRangeException>(() => (full with { Amount = 1.01 }).Validate());
+            Throws<ArgumentOutOfRangeException>(() => (full with { Amount = double.NaN }).Validate());
+            var timeline = new CorrectionTimeline([new(0, full with { Amount = 0.2 }), new(4, full with { Amount = 1 })]);
+            Check(Math.Abs(timeline.Evaluate(1, full).Amount - 0.4) < 1e-12, "Keyframes did not blend Correction amount.");
+        });
+        Test("Scene presets validate, keep depth and amount, and the detector suggests plausible scenes", () =>
+        {
+            var current = CorrectionSettings.Neutral with
+            {
+                DepthMeters = 27,
+                Amount = 0.7,
+                Warmth = 0.3,
+                RedSourceGreen = 0.2,
+                BlueLuminosity = 0.02,
+                Water = WaterType.Green
+            };
+            foreach (var scene in DiveScenes.All)
+            {
+                var preset = DiveScenes.Apply(current, scene);
+                preset.Validate();
+                Check(preset.DepthMeters == 27 && preset.Amount == 0.7 && preset.Warmth == 0 && preset.RedSourceGreen is null
+                    && preset.BlueLuminosity == 0 && preset.ProtectHighlights && (preset.Strength > 0 || preset.RedReconstruction > 0)
+                    && !string.IsNullOrWhiteSpace(DiveScenes.Name(scene)) && !string.IsNullOrWhiteSpace(DiveScenes.Description(scene)),
+                    $"{scene} preset did not keep depth and amount or reset the creative controls.");
+            }
+            Check(DiveScenes.Apply(current, DiveScene.GreenWater).Water == WaterType.Green
+                && DiveScenes.Apply(current, DiveScene.Reef).Water == WaterType.Blue
+                && DiveScenes.Apply(current, DiveScene.CloseUp).Water == WaterType.Green,
+                "Presets did not set or keep the water type.");
+
+            byte[] Fill(int width, int height, Func<int, int, (int R, int G, int B)> color)
+            {
+                byte[] pixels = new byte[width * height * 4];
+                for (int y = 0; y < height; y++)
+                    for (int x = 0; x < width; x++)
+                    {
+                        var (r, g, b) = color(x, y);
+                        int i = (y * width + x) * 4;
+                        pixels[i] = (byte)Math.Clamp(b, 0, 255);
+                        pixels[i + 1] = (byte)Math.Clamp(g, 0, 255);
+                        pixels[i + 2] = (byte)Math.Clamp(r, 0, 255);
+                        pixels[i + 3] = 255;
+                    }
+                return pixels;
+            }
+            DiveScene? Suggest(byte[] pixels) => DiveScenes.Suggest(pixels, 64, 48)?.Scene;
+            var deep = Fill(64, 48, (x, y) => (8 + x % 6, 70 + y / 6, 150 + y / 4));
+            var green = Fill(64, 48, (x, y) => (30 + x, 140 + y, 90 + x / 2));
+            var night = Fill(64, 48, (x, y) => x < 24 && y < 20 ? (x * 4, 20 + y, 25 + y) : (0, 4, 6));
+            var strobe = Fill(64, 48, (x, y) => x < 20 ? (220, 90, 60) : (10 + x, 100 + y, 170 + y));
+            var natural = Fill(64, 48, (x, y) => (x * 4, y * 5, (x + y) * 2));
+            var hazy = Fill(64, 48, (x, y) => (150 + x / 4, 160 + y / 3, 158 + x / 5));
+            var reef = Fill(64, 48, (x, y) => (10 + x / 3, 90 + y * 2 + x, 140 + y * 2));
+            Check(Suggest(deep) == DiveScene.DeepBlue && Suggest(green) == DiveScene.GreenWater && Suggest(night) == DiveScene.CloseUp
+                && Suggest(strobe) == DiveScene.CloseUp && Suggest(natural) is null && Suggest(hazy) == DiveScene.Hazy
+                && Suggest(reef) is DiveScene.Reef or DiveScene.BlueWater,
+                $"Suggestions were deep {Suggest(deep)}, green {Suggest(green)}, night {Suggest(night)}, strobe {Suggest(strobe)}, "
+                + $"natural {Suggest(natural)}, hazy {Suggest(hazy)}, reef {Suggest(reef)}.");
+            Check(DiveScenes.Suggest(new byte[64 * 48 * 4], 64, 48) is null, "A fully transparent frame produced a suggestion.");
+            Throws<ArgumentException>(() => DiveScenes.Suggest(new byte[10], 64, 48));
         });
     }
 
@@ -326,6 +466,112 @@ internal static partial class Program
                 await editor.LoadAsync(CreateFixture("red-reconstruction-next.png", 32, 24));
                 await WaitForPreview(editor);
                 Check(editor.RedReconstruction == 0, "Apply Red Filter carried to the next asset.");
+            }
+            finally { window.Close(); }
+        });
+        await TestAsync("Scene presets show the suggestion, apply with Auto RGB as one undoable edit, and keep Correction amount", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "scene-presets");
+            Directory.CreateDirectory(folder);
+            string Save(string name, Func<int, int, (int R, int G, int B)> color)
+            {
+                const int width = 64, height = 48;
+                byte[] pixels = new byte[width * height * 4];
+                for (int y = 0; y < height; y++)
+                    for (int x = 0; x < width; x++)
+                    {
+                        var (r, g, b) = color(x, y);
+                        int i = (y * width + x) * 4;
+                        (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]) = ((byte)b, (byte)g, (byte)r, 255);
+                    }
+                string path = Path.Combine(folder, name + ".png");
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(new PhotoFrame(pixels, width, height, 96, 96).ToBitmap()));
+                using var output = File.Create(path);
+                encoder.Save(output);
+                return path;
+            }
+            string deep = Save("a-deep", (x, y) => (8 + x % 6, 70 + y / 6, 150 + y / 4));
+            Save("b-green", (x, y) => (30 + x, 140 + y, 90 + x / 2));
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                await editor.OpenFolderAsync(folder);
+                await WaitForPreview(editor);
+                await editor.ThumbnailsLoaded;
+                window.UpdateLayout();
+                var suggestion = (TextBlock)window.FindName("SceneSuggestionText");
+                Button[] Presets() => FindVisuals<Button>((FrameworkElement)window.FindName("ScenePresets")).ToArray();
+                static string Name(Button button) => System.Windows.Automation.AutomationProperties.GetName(button);
+                var presets = Presets();
+                Check(editor.SceneSuggestion?.Scene == DiveScene.DeepBlue && suggestion.IsVisible
+                    && suggestion.Text.StartsWith("Suggested: Deep blue (", StringComparison.Ordinal)
+                    && editor.Strength == 0 && editor.RedReconstruction == 0 && !editor.KeepWaterBlue && editor.Amount == 100,
+                    $"Opening did not show the deep-blue suggestion or applied a preset by itself: {suggestion.Text}.");
+                Check(presets.Select(button => (string)button.Content).SequenceEqual(DiveScenes.All.Select(DiveScenes.ShortName))
+                    && presets.Select(Name).SequenceEqual(DiveScenes.All.Select(scene => DiveScenes.Name(scene) + " scene"
+                        + (scene == DiveScene.DeepBlue ? " (suggested)" : "")))
+                    && presets[0].Background is System.Windows.Media.SolidColorBrush { Color: var highlight }
+                    && highlight == System.Windows.Media.Color.FromRgb(0x4D, 0xDC, 0xC3)
+                    && presets.Skip(1).All(button => button.Background != presets[0].Background),
+                    "The scene buttons did not list every preset or highlight only the suggested one.");
+                var badges = FindVisuals<TextBlock>(window).Where(text =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(text) == "ThumbnailScene" && text.IsVisible).Select(text => text.Text).ToArray();
+                Check(editor.MediaItems.Select(item => item.SceneLabel).SequenceEqual(new[] { "Deep blue", "Green water" })
+                    && badges.Contains("Deep blue") && badges.Contains("Green water"),
+                    $"The ribbon did not badge each thumbnail with its scene: {string.Join(", ", badges)}.");
+
+                var frame = PhotoService.Load(deep, true);
+                editor.Warmth = 30;
+                editor.Amount = 80;
+                await WaitForPreview(editor);
+                byte[] before = ReadPixels(editor.EditedPreview!);
+                var expected = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height, DiveScenes.Apply(EditorSettings(editor), DiveScene.Reef));
+                presets[(int)DiveScene.Reef].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var timer = Stopwatch.StartNew();
+                while (editor.IsBusy && timer.Elapsed < TimeSpan.FromSeconds(10))
+                    await Task.Delay(20);
+                await WaitForPreview(editor);
+                Check(editor.Strength == 75 && editor.RedReconstruction == 50 && editor.KeepWaterBlue && editor.Warmth == 0 && editor.Amount == 80
+                    && ((CheckBox)window.FindName("KeepWaterBlueCheck")).IsChecked == true
+                    && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, expected))
+                    && editor.Status.StartsWith("Reef scene applied", StringComparison.Ordinal),
+                    $"The Reef scene did not apply its preset, Auto RGB, and the kept Correction amount: {editor.Status}");
+                editor.UndoEdit();
+                await WaitForPreview(editor);
+                Check(editor.Warmth == 30 && editor.Amount == 80 && editor.Strength == 0 && !editor.KeepWaterBlue
+                    && ReadPixels(editor.EditedPreview!).SequenceEqual(before),
+                    "One undo did not revert the whole scene preset and its Auto RGB fit.");
+                editor.RedoEdit();
+                await WaitForPreview(editor);
+                var amount = FindVisuals<AdjustmentControl>(window).Single(control => control.Label == "Correction amount (%)");
+                Check(editor.Strength == 75 && amount.Value == 80 && amount.NeutralValue == 100 && amount.Maximum == 100 && amount.Minimum == 0,
+                    "Redo did not restore the scene or the Correction amount control had the wrong range.");
+                FindVisuals<Slider>(amount).Single().SetCurrentValue(Slider.ValueProperty, 0d);
+                await WaitForPreview(editor);
+                Check(editor.Amount == 0 && ReadPixels(editor.EditedPreview!).SequenceEqual(frame.Pixels),
+                    "Correction amount 0 did not show the original pixels.");
+                amount.ResetToNeutral();
+                editor.KeepWaterBlue = false;
+                await WaitForPreview(editor);
+                Check(editor.Amount == 100 && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(
+                        frame.Pixels, frame.Width, frame.Height, expected with { Amount = 1, KeepWaterBlue = false })),
+                    "Resetting Correction amount or clearing Keep water blue did not reach the preview.");
+                editor.Amount = 40;
+                editor.KeepWaterBlue = true;
+                editor.Reset();
+                await WaitForPreview(editor);
+                Check(editor.Amount == 100 && !editor.KeepWaterBlue, "Reset kept Correction amount or Keep water blue.");
+                editor.Amount = 55;
+                await editor.SelectMediaAsync(1);
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                Check(editor.SceneSuggestion?.Scene == DiveScene.GreenWater && editor.Amount == 100
+                    && Presets().Count(button => Name(button).EndsWith("(suggested)", StringComparison.Ordinal)) == 1
+                    && Name(Presets()[(int)DiveScene.GreenWater]) == "Green water scene (suggested)",
+                    "The next item kept the previous Correction amount or suggestion.");
             }
             finally { window.Close(); }
         });

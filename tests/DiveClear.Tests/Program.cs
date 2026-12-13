@@ -1346,7 +1346,11 @@ internal static partial class Program
                 CorrectionSettings.Neutral with { RedGain = 0, GreenGain = 2, BlueGain = 0.5 },
                 CorrectionSettings.Neutral with { RedLuminosity = 1, GreenLuminosity = -1, BlueLuminosity = 0.02 },
                 CorrectionSettings.Neutral with { ProtectHighlights = true },
-                new() { ProtectHighlights = true, Exposure = 3, RedGain = 2, GreenLuminosity = 0.8, BlueLuminosity = -0.5 }
+                new() { ProtectHighlights = true, Exposure = 3, RedGain = 2, GreenLuminosity = 0.8, BlueLuminosity = -0.5 },
+                new() { RedReconstruction = 1, DepthMeters = 40, KeepWaterBlue = true, Amount = 0.5, Saturation = 0.3 },
+                new() { Water = WaterType.Green, RedReconstruction = 0.6, KeepWaterBlue = true, ArtificialLight = 0.3 },
+                CorrectionSettings.Neutral with { Amount = 0 },
+                new() { Amount = 0.001, Contrast = 0.5, RedLuminosity = -0.2 }
             };
             for (int i = 0; i < 6; i++)
                 settings.Add(new()
@@ -1368,7 +1372,9 @@ internal static partial class Program
                     BlueGain = random.NextDouble() * 2,
                     RedLuminosity = random.NextDouble() * 0.4 - 0.2,
                     GreenLuminosity = random.NextDouble() * 0.4 - 0.2,
-                    BlueLuminosity = random.NextDouble() * 0.4 - 0.2
+                    BlueLuminosity = random.NextDouble() * 0.4 - 0.2,
+                    KeepWaterBlue = i % 3 != 0,
+                    Amount = i % 2 == 0 ? 1 : random.NextDouble()
                 });
             foreach (int width in new[] { 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 4095, 4096, 4097 })
                 foreach (int height in new[] { 1, 3 })
@@ -1411,7 +1417,9 @@ internal static partial class Program
                 neutral with { RedGain = 1.8, GreenGain = 1.1, BlueGain = 0.9, ProtectHighlights = true },
                 neutral with { RedGain = 1.5, GreenGain = 1.25, BlueGain = 0.5 },
                 neutral with { Exposure = 3, Contrast = 1, RedGain = 2, GreenLuminosity = -1, BlueLuminosity = 1 },
-                neutral with { Exposure = -3, Contrast = -1, ProtectHighlights = true }
+                neutral with { Exposure = -3, Contrast = -1, ProtectHighlights = true },
+                neutral with { RedGain = 1.4, Contrast = 0.3, Amount = 0.35, ProtectHighlights = true },
+                neutral with { Exposure = 1, BlueLuminosity = -0.1, Amount = 0.999 }
             };
             for (int i = 0; i < 40; i++)
                 corrections.Add(neutral with
@@ -1424,7 +1432,8 @@ internal static partial class Program
                     BlueLuminosity = random.NextDouble() * 0.4 - 0.2,
                     Exposure = i % 2 == 0 ? 0 : random.NextDouble() * 6 - 3,
                     Contrast = i % 3 == 0 ? 0 : random.NextDouble() * 2 - 1,
-                    ProtectHighlights = i % 4 < 2
+                    ProtectHighlights = i % 4 < 2,
+                    Amount = i % 5 == 4 ? random.NextDouble() : 1
                 });
             foreach (var correction in corrections)
             {
@@ -1435,7 +1444,9 @@ internal static partial class Program
             Check(!ColorProcessor.UsesChannelTables(neutral) && !ColorProcessor.UsesChannelTables(neutral with { Saturation = 0.1 })
                 && !ColorProcessor.UsesChannelTables(neutral with { Warmth = 0.1 }) && !ColorProcessor.UsesChannelTables(neutral with { Tint = 0.1 })
                 && !ColorProcessor.UsesChannelTables(neutral with { Dehaze = 0.1 }) && !ColorProcessor.UsesChannelTables(neutral with { Strength = 0.5 })
-                && !ColorProcessor.UsesChannelTables(neutral with { RedReconstruction = 0.5 }),
+                && !ColorProcessor.UsesChannelTables(neutral with { RedReconstruction = 0.5 })
+                && !ColorProcessor.UsesChannelTables(neutral with { Amount = 0 })
+                && !ColorProcessor.UsesChannelTables(neutral with { RedReconstruction = 0.5, KeepWaterBlue = true, Amount = 0.5 }),
                 "Neutral settings or a stage that mixes channels used channel tables.");
         });
         Test("Fast sRGB encoding preserves exact rounding at byte transitions and lookup boundaries", () =>
@@ -3184,7 +3195,7 @@ internal static partial class Program
             {
                 listener.Flush();
                 Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
-                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 20,
+                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 21,
                     "Not all interactive adjustment, comparison, and timeline sliders were rendered.");
             });
             Test("RGB chart renders all three channels and handles an empty histogram", () =>

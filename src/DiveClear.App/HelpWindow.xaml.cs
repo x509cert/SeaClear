@@ -26,6 +26,7 @@ public partial class HelpWindow : Window
                 [
                     "Click the View button to switch between Side by side, Split slider, Original, and Color corrected. F12 opens fullscreen.",
                     "Channel controls comes first and opens expanded by default, with Pick neutral, Auto RGB, and the RGB gains. Quick adjustments has Exposure, Warmth, Tint, Saturation, Contrast, and Haze. Underwater recovery holds the dive-aware tools. Collapse scopes or use Panels to make more room; section choices are remembered.",
+                    "Not enough? The Scene buttons at the top of Adjustments set the underwater controls for a kind of dive, such as Reef or Green water, then rerun Auto RGB. The highlighted button is SeaClear's suggestion for this shot; thumbnails show it too. Lower Correction amount if a result looks overdone.",
                     "Undo edit (Ctrl+Z) reverses one edit, including a complete slider drag; Redo (Ctrl+Y) reapplies it. Restore starting correction returns to the opening correction without changing rotation or trims. Reset all edits asks before clearing everything.",
                     "The restoration outlook estimates how much color a shot can get back before you spend time on it.",
                 ],
@@ -48,6 +49,7 @@ public partial class HelpWindow : Window
                 "You will rarely need these extra settings. Auto RGB and small RGB gain adjustments are usually enough. Leave depth, water, strobe, and Apply Red Filter alone unless a difficult shot still needs help.",
                 [
                     "Try one small change at a time and compare with the original. If it does not help, put it back; more correction is not always better.",
+                    "If Apply Red Filter turns open water purple or gray, turn on Keep water blue: subjects keep their extra red while the background stays blue.",
                 ],
                 Load("03-fine-tune", "Step 3", 292, StepSize,
                     "The Adjustments pane with RGB gain expanded beside part of the preview, ideally mid-adjustment.")),

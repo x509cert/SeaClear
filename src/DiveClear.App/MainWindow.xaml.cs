@@ -1455,6 +1455,11 @@ public partial class MainWindow : Window
                 }
     }
     private async void AutoRgb_Click(object sender, RoutedEventArgs e) => await Editor.AutoFitRgbAsync();
+    private async void ScenePreset_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is SceneChoice choice)
+            await Editor.ApplySceneAsync(choice.Scene);
+    }
     private void Editor_AutoRgbApplied(object? sender, EventArgs e)
     {
         var glow = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))

@@ -60,7 +60,8 @@ public sealed class CorrectionTimeline
                 BlueGain = Blend(a.BlueGain, b.BlueGain),
                 RedLuminosity = Blend(a.RedLuminosity, b.RedLuminosity),
                 GreenLuminosity = Blend(a.GreenLuminosity, b.GreenLuminosity),
-                BlueLuminosity = Blend(a.BlueLuminosity, b.BlueLuminosity)
+                BlueLuminosity = Blend(a.BlueLuminosity, b.BlueLuminosity),
+                Amount = Blend(a.Amount, b.Amount)
             };
         }
         return frames[^1].Settings;

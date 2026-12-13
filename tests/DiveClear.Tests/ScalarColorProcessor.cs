@@ -40,10 +40,17 @@ internal static class ScalarColorProcessor
                 double r = Linear[source[i + 2]];
                 double g = Linear[source[i + 1]];
                 double b = Linear[source[i]];
+                double sourceRed = r, sourceGreen = g, sourceBlue = b;
                 if (reconstruction > 0)
                 {
                     double estimate = g * greenWeight + b * (1 - greenWeight);
-                    r += Math.Max(0, estimate - r) * reconstruction;
+                    double lift = Math.Max(0, estimate - r) * reconstruction;
+                    if (settings.KeepWaterBlue)
+                    {
+                        double excess = Math.Max(0, b - g * 1.5);
+                        lift *= 1 - (excess >= g ? 1 : excess / g);
+                    }
+                    r += lift;
                 }
                 double originalLuma = Luma(r, g, b);
                 r *= redGain;
@@ -61,13 +68,15 @@ internal static class ScalarColorProcessor
                 r = luma + (r - luma) * saturation;
                 g = luma + (g - luma) * saturation;
                 b = luma + (b - luma) * saturation;
-                result[i + 2] = Encode(Protect(Math.Max(0, (r * exposure - 0.18) * contrast + 0.18) * settings.RedGain + settings.RedLuminosity));
-                result[i + 1] = Encode(Protect(Math.Max(0, (g * exposure - 0.18) * contrast + 0.18) * settings.GreenGain + settings.GreenLuminosity));
-                result[i] = Encode(Protect(Math.Max(0, (b * exposure - 0.18) * contrast + 0.18) * settings.BlueGain + settings.BlueLuminosity));
+                result[i + 2] = Encode(Mix(Protect(Math.Max(0, (r * exposure - 0.18) * contrast + 0.18) * settings.RedGain + settings.RedLuminosity), sourceRed));
+                result[i + 1] = Encode(Mix(Protect(Math.Max(0, (g * exposure - 0.18) * contrast + 0.18) * settings.GreenGain + settings.GreenLuminosity), sourceGreen));
+                result[i] = Encode(Mix(Protect(Math.Max(0, (b * exposure - 0.18) * contrast + 0.18) * settings.BlueGain + settings.BlueLuminosity), sourceBlue));
                 result[i + 3] = source[i + 3];
             }
         });
         return result;
+
+        double Mix(double value, double original) => settings.Amount == 1 ? value : original * (1 - settings.Amount) + value * settings.Amount;
 
         double Protect(double value)
         {

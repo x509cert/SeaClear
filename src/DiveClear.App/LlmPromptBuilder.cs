@@ -264,6 +264,8 @@ internal static class LlmPromptBuilder
     /// <summary>SeaClear's adjustments in the order the Adjustments pane shows them.</summary>
     public static IReadOnlyList<PromptControl> Controls { get; } =
     [
+        new("Correction amount (%)", "correction_amount", "0 to 100", "100",
+            "Blends the finished correction with the original pixel in linear light (step 9); 100 is the full correction, 0 the original.", 0, 100, 100),
         new("Depth", "depth_m", "0 to 60 m (a slider labeled in ft and m)", "none; no effect alone",
             "Shooting depth. With Subject distance and Dive light / strobe it sets the light path that scales Color recovery and Apply Red Filter."),
         new("Water type", "water_type", "Blue / open ocean (`\"blue\"`) or Green / coastal water (`\"green\"`)", "none; no effect alone",
@@ -288,6 +290,8 @@ internal static class LlmPromptBuilder
         new("Apply Red Filter (%)", "apply_red_filter", "0 to 100", "0",
             "Rebuilds missing red from green and blue (step 2). Only raises red where it is below the estimate; the color is estimated, not recovered.",
             0, 100, 0),
+        new("Keep water blue", "keep_water_blue", "a checkbox (`true` or `false`)", "`false`",
+            "Fades the Apply Red Filter estimate out where blue exceeds 1.5 times green, completely at 2.5 times, so open water stays blue (step 2). No effect while Apply Red Filter is 0."),
         new("Red source: green (%)", "red_source_green", "0 to 100, or `null` to follow Water type", "`null`",
             "Green share of the Apply Red Filter estimate; blue supplies the rest. No effect while Apply Red Filter is 0.", 0, 100),
         new("Warmth", "warmth", "-100 to 100", "0", "Positive is warmer (red up, blue down), negative cooler; keeps brightness (step 3).", -100, 100, 0),
@@ -368,6 +372,7 @@ internal static class LlmPromptBuilder
             $"\"color_recovery\": {Number(settings.Strength * 100, 1)}",
             $"\"dive_light\": {Number(settings.ArtificialLight * 100, 1)}",
             $"\"apply_red_filter\": {Number(settings.RedReconstruction * 100, 1)}",
+            $"\"keep_water_blue\": {(settings.KeepWaterBlue ? "true" : "false")}",
             $"\"red_source_green\": {(settings.RedSourceGreen is { } green ? Number(green * 100, 1) : "null")}",
             $"\"warmth\": {Number(settings.Warmth * 100, 1)}",
             $"\"tint\": {Number(settings.Tint * 100, 1)}",
@@ -377,7 +382,8 @@ internal static class LlmPromptBuilder
             $"\"haze_reduction\": {Number(settings.Dehaze * 100, 1)}",
             $"\"rgb_gain\": {{\"r\": {Number(settings.RedGain * 100, 2)}, \"g\": {Number(settings.GreenGain * 100, 2)}, \"b\": {Number(settings.BlueGain * 100, 2)}}}",
             $"\"rgb_luminosity\": {{\"r\": {Number(settings.RedLuminosity * 100, 3)}, \"g\": {Number(settings.GreenLuminosity * 100, 3)}, \"b\": {Number(settings.BlueLuminosity * 100, 3)}}}",
-            $"\"protect_highlights\": {(settings.ProtectHighlights ? "true" : "false")}") + "}";
+            $"\"protect_highlights\": {(settings.ProtectHighlights ? "true" : "false")}",
+            $"\"correction_amount\": {Number(settings.Amount * 100, 1)}") + "}";
     }
 
     private static void Validate(LlmPromptInput input)

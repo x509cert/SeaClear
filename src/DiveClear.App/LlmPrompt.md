@@ -72,20 +72,21 @@ Keyframes change the correction over time.
 For each pixel, in linear light and in this order:
 
 1. Decode sRGB to linear light. Every step below works on linear R, G, and B.
-2. **Apply Red Filter** (skipped at 0): `estimate = s * G + (1 - s) * B` with `s` = Red source: green / 100; then `R = R + max(0, estimate - R) * k`, where `k = filter * (1 - exp(-path / L)) * (1 - light)`, `filter` = Apply Red Filter / 100, `light` = Dive light / strobe / 100, `L` = 18 m in blue water or 12 m in green water, and `path = depth_m * (1 - light) + subject_distance_m`. Red only rises where it is below the estimate.
+2. **Apply Red Filter** (skipped at 0): `estimate = s * G + (1 - s) * B` with `s` = Red source: green / 100; then `R = R + max(0, estimate - R) * k`, where `k = filter * (1 - exp(-path / L)) * (1 - light)`, `filter` = Apply Red Filter / 100, `light` = Dive light / strobe / 100, `L` = 18 m in blue water or 12 m in green water, and `path = depth_m * (1 - light) + subject_distance_m`. Red only rises where it is below the estimate. With **Keep water blue** on, the added red is multiplied by `1 - min(1, max(0, B - 1.5G) / G)`, so it fades out where blue exceeds 1.5 times green and is gone at 2.5 times; open water stays blue while subjects still gain red.
 3. **Color recovery, Warmth, and Tint**: `a = recovery * (1 - exp(-path / 18))` with `recovery` = Color recovery / 100, `w` = Warmth / 100, and `t` = Tint / 100. Blue water: `R *= exp(1.45a + 0.35w + 0.12t)`, `G *= exp(0.16a - 0.24t)`, `B *= exp(-0.13a - 0.35w)`. Green water: `R *= exp(1.45a + 0.35w + 0.12t)`, `G *= exp(-0.16a - 0.24t)`, `B *= exp(-0.02a - 0.35w)`. Then all three channels are scaled so the pixel's Rec. 709 luma equals its luma before this step, so this step shifts color, not brightness.
 4. **Haze reduction**: `R = max(0, (R - 0.07h) / (1 - h))`, `G = max(0, (G - 0.18h) / (1 - h))`, and `B = max(0, (B - 0.22h) / (1 - h))` with `h` = Haze reduction / 100, at most 0.5.
 5. **Saturation**: `C = Y + (C - Y) * (1 + sat)` for each channel `C`, with `Y` the Rec. 709 luma and `sat` = Saturation / 100.
 6. **Exposure and Contrast**: `C = max(0, (C * 2^EV - 0.18) * 2^c + 0.18)` with `EV` = Exposure (EV) and `c` = Contrast / 100, pivoting at linear 0.18 (mid gray).
 7. **RGB channel gain and luminosity**: `C = C * gain + offset` with `gain` = Red/Green/Blue (%) / 100 and `offset` = Red/Green/Blue luminosity (%) / 100. Offsets are strong in the shadows: on black, +0.1% gives about level {{gain_level_001}}, +0.5% about level {{gain_level_005}}, and +1% about level {{gain_level_01}}.
 8. **Protect highlights** (when on): values above linear {{highlight_start}} (level 230) roll off smoothly toward linear {{highlight_limit}} (level 250) instead of clipping.
-9. Encode to sRGB and clip each channel to 0-255.
+9. **Correction amount** (skipped at 100): `C = C0 * (1 - amount) + C * amount` with `C0` the pixel's linear value from step 1 and `amount` = Correction amount (%) / 100, so 0 shows the original and 100 the full correction.
+10. Encode to sRGB and clip each channel to 0-255.
 
 How the light path sets the strength of Color recovery (channel multipliers at Color recovery 100, Warmth 0, and Tint 0, before the luma rescale) and of Apply Red Filter (`k` at 100 with no dive light):
 
 {{light_path_table}}
 
-The Adjustments pane has collapsible sections. Channel controls: gain (%) comes first and opens expanded by default, with Pick neutral, Auto RGB, the three gain percentages, Link RGB, and Protect highlights. Quick adjustments follows with Exposure, Warmth, Tint, Saturation, Contrast, and Haze reduction. Underwater recovery has Color recovery (%), Apply Red Filter (%), Depth (with an ft / m unit list), Water type, Subject distance, Dive light / strobe, and Red source: green (%). Color recovery (%) or Apply Red Filter (%) must be above 0% for the dive conditions to work. RGB channel luminosity has three luminosities and Link RGB. Gain readouts always show editable percentages, not measured image averages. Measured changes (0-255) is available only in Diagnostics (Alt+D), separate from the adjustment controls.
+The Adjustments pane starts with the Scene section: six built-in presets (Deep blue, Blue water, Reef, Close-up / night, Green water, Shallow / hazy), a suggested preset measured from the opening frame, and Correction amount (%). A preset sets Color recovery, Apply Red Filter, Keep water blue, Contrast, Saturation, Haze reduction, and sometimes Water type, Subject distance, and Dive light / strobe; it resets Warmth, Tint, Exposure, Red source, and luminosity, keeps Depth and Correction amount, and then runs Auto RGB. Below it are collapsible sections. Channel controls: gain (%) comes first and opens expanded by default, with Pick neutral, Auto RGB, the three gain percentages, Link RGB, and Protect highlights. Quick adjustments follows with Exposure, Warmth, Tint, Saturation, Contrast, and Haze reduction. Underwater recovery has Color recovery (%), Apply Red Filter (%), Keep water blue, Depth (with an ft / m unit list), Water type, Subject distance, Dive light / strobe, and Red source: green (%). Color recovery (%) or Apply Red Filter (%) must be above 0% for the dive conditions to work. RGB channel luminosity has three luminosities and Link RGB. Gain readouts always show editable percentages, not measured image averages. Measured changes (0-255) is available only in Diagnostics (Alt+D), separate from the adjustment controls.
 
 Controls, in the order the Adjustments pane shows them (the JSON keys are those of Response format):
 
@@ -99,7 +100,7 @@ Tools:
 - **Pick neutral** (toggle, then click the preview) averages a 5 x 5 pixel area of the preview after steps 1-6 and sets Red, Green, and Blue (%) so it renders neutral gray at its current brightness, each within 0-200. Luminosity and all other settings are kept. Use it on sand, a tank, a slate, or white fins; Esc cancels.
 - **Link RGB** (checkboxes) moves all three gains, or all three luminosities, by the same amount; the group stops at the first channel to reach its limit.
 {{#video}}
-- **Set keyframe** and **Remove keyframe** store or remove the current settings at the displayed frame. Between keyframes, numeric settings blend linearly; Water type and Protect highlights keep the earlier keyframe's value until the next keyframe. Before the first and after the last keyframe, the nearest keyframe holds. Without keyframes, one correction applies to the whole video.
+- **Set keyframe** and **Remove keyframe** store or remove the current settings at the displayed frame. Between keyframes, numeric settings blend linearly; Water type, Protect highlights, and Keep water blue keep the earlier keyframe's value until the next keyframe. Before the first and after the last keyframe, the nearest keyframe holds. Without keyframes, one correction applies to the whole video.
 {{/video}}
 - Also: rotate in 90-degree steps, Set start/end to trim a video, collapsible RGB parade and histogram scopes, Original / Split / Edited views, and a pixel inspector. Ctrl+Z undoes one edit; Ctrl+Y redoes it. Restore starting correction reapplies the opening correction and clears keyframes without changing rotation or trims. Reset all edits sets every control to its No change value (Depth 15 m, Subject distance 2 m, Blue water) and clears rotation, keyframes, and trims after confirmation.
 - Export (Save edited): photos as JPEG (quality 95) or PNG at full resolution; videos as H.264 (CRF 18, or NVIDIA NVENC CQ 18), HEVC (CRF 20 or CQ 20), or lossless RGB, at the original size or fitted within 4K, 1080p, or 720p without enlarging. The source file's pixels are never modified.
@@ -150,6 +151,7 @@ Third, under that include a JSON object, with a title of "Technical detail" in t
         "subject_distance_m": 0-15,
         "dive_light": 0-100,
         "apply_red_filter": 0-100,
+        "keep_water_blue": true | false,
         "red_source_green": 0-100 | null,
         "warmth": -100 to 100,
         "tint": -100 to 100,
@@ -159,7 +161,8 @@ Third, under that include a JSON object, with a title of "Technical detail" in t
         "haze_reduction": 0-50,
         "rgb_gain": { "r": 0-200, "g": 0-200, "b": 0-200 },
         "rgb_luminosity": { "r": -100 to 100, "g": -100 to 100, "b": -100 to 100 },
-        "protect_highlights": true | false
+        "protect_highlights": true | false,
+        "correction_amount": 0-100
       },
       "click_auto_rgb_last": true | false,
       "pick_neutral_target": "what to click, such as the sand at lower left" | null,

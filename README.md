@@ -36,7 +36,7 @@ To get through a large folder faster:
 
 - **One folder, photos and videos together.** Browse a dive's supported images and clips in a thumbnail ribbon, with keyboard navigation and drag-and-drop opening. Hover over another item of the same type (a photo while editing a photo, or a video while editing a video) for a larger preview without disturbing your current edit. This is great for seeing which image is the best out of, say, 4 similar shots of the same shark!
 
-- **Automatic baseline correction.** Auto RGB analyzes the asset and fits each channel's gain and luminosity when it opens, giving you a useful starting point without automatically applying extra underwater effects. Run it again after changing other controls, or on a different video frame.
+- **Automatic baseline correction.** Auto RGB analyzes the asset and fits each channel's gain and luminosity when it opens, giving you a useful starting point without automatically applying extra underwater effects. Run it again after changing other controls, or on a different video frame. For a stronger start, click a **Scene** preset (Deep blue, Blue water, Reef, Close-up / night, Green water, or Shallow / hazy): it sets the underwater controls for that kind of dive and then runs Auto RGB, as one edit that **Ctrl+Z** reverts. SeaClear highlights the preset its color measurements suggest and labels ribbon thumbnails with it, but never applies one by itself. If a result looks overdone, lower **Correction amount (%)** to blend the whole correction back toward the original.
 
 - **Direct red, green, and blue control.** Fine-tune channel gains and luminosities independently when the automatic result needs adjustment. Use sliders, exact numeric entry, or Shift for smaller changes.
 
@@ -46,7 +46,7 @@ To get through a large folder faster:
 
 - **Dive-aware recovery controls.** Use depth, blue or green water, subject distance, and dive-light or strobe contribution to guide optional underwater color recovery. Depth can be displayed in meters or feet. This is a useful starting point.
 
-- **Help for weak or missing red.** Apply Red Filter can estimate missing red from green and blue detail, with a choice of which channel contributes more. It is an adjustable approximation, not recovery of color information the camera never captured.
+- **Help for weak or missing red.** Apply Red Filter can estimate missing red from green and blue detail, with a choice of which channel contributes more. It is an adjustable approximation, not recovery of color information the camera never captured. **Keep water blue** fades the estimate out in open water, so the background stays blue instead of turning purple while subjects still gain red.
 
 - **Everyday color and tone tools.** Adjust warmth, tint, saturation, exposure, contrast, haze reduction, and highlight protection. Rotate photos and videos in 90-degree steps without changing the source pixels.
 
@@ -86,7 +86,7 @@ SeaClear is a **Windows desktop application** (tested on Windows 11). For a port
 
 ### Optional LLM connection setup
 
-**Channel controls: gain (%)** and **Advanced** start collapsed in a new workspace. **Pick neutral** and **Auto RGB** remain visible above the hidden gain sliders. Click **Advanced** to show or hide **Quick adjustments**, **Underwater recovery**, and **RGB channel luminosity (%)**. Closing it keeps your edits and remembers which sections were open. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions.
+The **Scene** section at the top of the adjustment pane is always visible. It holds the six scene presets, the suggested scene for the open item, and **Correction amount (%)**. **Channel controls: gain (%)** and **Advanced** start collapsed in a new workspace. **Pick neutral** and **Auto RGB** remain visible above the hidden gain sliders. Click **Advanced** to show or hide **Quick adjustments**, **Underwater recovery**, and **RGB channel luminosity (%)**. Closing it keeps your edits and remembers which sections were open. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions.
 
 For a larger preview, choose **Panels > Controls > Hide**. For video, a small playback bar appears centered just above the preview. Drag its left grip to move it. The triangle plays the clip; the square stops it on the current frame. Choose **Show** to restore the full controls, or **Float** to move the timeline and review buttons into a separate window. **Dock** or closing that window returns them below the preview.
 

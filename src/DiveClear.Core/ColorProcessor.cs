@@ -24,6 +24,9 @@ public static partial class ColorProcessor
     // and gain. A table entry this far from every 8-bit rounding threshold therefore encodes identically. Round gains
     // such as 110% put dark levels exactly on a threshold, so such entries do occur.
     private const double TableMargin = 1e-10;
+    // Keep water blue starts fading the red estimate where linear blue exceeds this multiple of green, and removes it
+    // completely one more multiple of green above that, so open water keeps its blue while cyan or gray subjects get red.
+    private const double WaterProtectionStart = 1.5;
 
     public static byte[] Process(byte[] source, int width, int height, CorrectionSettings settings,
         CancellationToken cancellationToken = default)
@@ -390,7 +393,8 @@ public static partial class ColorProcessor
     }
 
     internal static bool IsNeutral(CorrectionSettings settings)
-        => settings.Strength == 0 && settings.Warmth == 0 && settings.Tint == 0 && settings.Exposure == 0
+        => settings.Amount == 0
+            || settings.Strength == 0 && settings.Warmth == 0 && settings.Tint == 0 && settings.Exposure == 0
             && settings.RedReconstruction == 0
             && settings.Contrast == 0 && settings.Saturation == 0 && settings.Dehaze == 0
             && settings.RedGain == 1 && settings.GreenGain == 1 && settings.BlueGain == 1
@@ -506,7 +510,10 @@ public static partial class ColorProcessor
         private readonly double redChannel, greenChannel, blueChannel;
         private readonly double redLuminosity, greenLuminosity, blueLuminosity;
         private readonly double redReconstruction, reconstructionGreenWeight;
-        private readonly bool protectHighlights;
+        private readonly bool protectHighlights, keepWaterBlue;
+        // The share of the correction kept by the final blend with the source, and the source's share; mix is false at the full correction.
+        private readonly double blendAmount, blendSource;
+        private readonly bool mix;
         // False when every dive gain is exactly 1: luma normalization then multiplies each channel by exactly 1.
         private readonly bool rebalance;
 
@@ -532,11 +539,16 @@ public static partial class ColorProcessor
             greenLuminosity = settings.GreenLuminosity;
             blueLuminosity = settings.BlueLuminosity;
             protectHighlights = settings.ProtectHighlights;
+            keepWaterBlue = settings.KeepWaterBlue;
+            blendAmount = settings.Amount;
+            blendSource = 1 - blendAmount;
+            mix = blendAmount != 1;
             rebalance = redGain != 1 || greenGain != 1 || blueGain != 1;
         }
 
-        // Matches the shader's C[534] > 0 and C[533] != 0 tests.
-        internal int Branches => (redReconstruction > 0 ? 1 : 0) | (protectHighlights ? 2 : 0);
+        // Matches the shader's C[534] > 0, C[533] != 0, C[536] != 1, and C[537] != 0 tests.
+        internal int Branches => (redReconstruction > 0 ? 1 : 0) | (protectHighlights ? 2 : 0) | (mix ? 4 : 0)
+            | (redReconstruction > 0 && keepWaterBlue ? 8 : 0);
 
         // The layout is shared with Shaders\ColorCorrection.hlsl in the app.
         internal double[] ExportConstants() =>
@@ -546,7 +558,8 @@ public static partial class ColorProcessor
             redChannel, greenChannel, blueChannel, redLuminosity, greenLuminosity, blueLuminosity,
             HighlightKnee, HighlightLimit - HighlightKnee, 0.2126, 0.7152, 0.0722, 0.18,
             0.07, 0.18, 0.22, protectHighlights ? 1 : 0,
-            redReconstruction, reconstructionGreenWeight
+            redReconstruction, reconstructionGreenWeight,
+            blendAmount, keepWaterBlue ? 1 : 0, WaterProtectionStart, blendSource
         ];
 
         internal void ProcessRow(ReadOnlySpan<byte> source, Span<byte> result, CancellationToken token)
@@ -618,6 +631,9 @@ public static partial class ColorProcessor
             var luminosityBlue = Vector256.Create(blueLuminosity);
             var knee = Vector256.Create(HighlightKnee);
             var range = Vector256.Create(HighlightLimit - HighlightKnee);
+            var waterStart = Vector256.Create(WaterProtectionStart);
+            var amountVector = Vector256.Create(blendAmount);
+            var sourceShare = Vector256.Create(blendSource);
             bool reconstruct = redReconstruction > 0, dehaze = haze != 0;
             // The last block overlaps finished pixels so a row of any length still fills whole vectors.
             int last = source.Length - step;
@@ -630,10 +646,20 @@ public static partial class ColorProcessor
                 var r = Vector256.Create(linear[input[2]], linear[input[6]], linear[input[10]], linear[input[14]]);
                 var g = Vector256.Create(linear[input[1]], linear[input[5]], linear[input[9]], linear[input[13]]);
                 var b = Vector256.Create(linear[input[0]], linear[input[4]], linear[input[8]], linear[input[12]]);
+                var sourceRed = r;
+                var sourceGreen = g;
+                var sourceBlue = b;
                 if (reconstruct)
                 {
                     var estimate = g * greenWeight + b * blueWeight;
-                    r += Vector256.Max(zero, estimate - r) * reconstruction;
+                    var lift = Vector256.Max(zero, estimate - r) * reconstruction;
+                    if (keepWaterBlue)
+                    {
+                        var excess = Vector256.Max(zero, b - g * waterStart);
+                        lift *= Vector256<double>.One - Vector256.ConditionalSelect(Vector256.GreaterThanOrEqual(excess, g),
+                            Vector256<double>.One, excess / g);
+                    }
+                    r += lift;
                 }
                 if (rebalance)
                 {
@@ -671,6 +697,12 @@ public static partial class ColorProcessor
                     b = Vector256.ConditionalSelect(Vector256.GreaterThan(b, knee),
                         knee + range * (Vector256.Max(zero, b - knee) / (range + Vector256.Max(zero, b - knee))), b);
                 }
+                if (mix)
+                {
+                    r = sourceRed * sourceShare + r * amountVector;
+                    g = sourceGreen * sourceShare + g * amountVector;
+                    b = sourceBlue * sourceShare + b * amountVector;
+                }
                 for (int lane = 0; lane < 4; lane++)
                 {
                     int pixel = lane * 4;
@@ -697,11 +729,15 @@ public static partial class ColorProcessor
         private void ProcessPixel(ReadOnlySpan<byte> source, Span<byte> result, ReadOnlySpan<double> linear)
         {
             GetGradedPixel(source, linear, out double r, out double g, out double b);
-            result[2] = SrgbEncoding.Encode(Finish(r * redChannel + redLuminosity));
-            result[1] = SrgbEncoding.Encode(Finish(g * greenChannel + greenLuminosity));
-            result[0] = SrgbEncoding.Encode(Finish(b * blueChannel + blueLuminosity));
+            result[2] = SrgbEncoding.Encode(Mix(Finish(r * redChannel + redLuminosity), linear[source[2]]));
+            result[1] = SrgbEncoding.Encode(Mix(Finish(g * greenChannel + greenLuminosity), linear[source[1]]));
+            result[0] = SrgbEncoding.Encode(Mix(Finish(b * blueChannel + blueLuminosity), linear[source[0]]));
             result[3] = source[3];
         }
+
+        // A weighted sum rather than original + (value - original) * amount: a channel corrected to exactly 0 then blends to one
+        // rounded product, which a GPU that fuses multiply-add computes identically. Skipped at the full correction.
+        private double Mix(double value, double original) => mix ? original * blendSource + value * blendAmount : value;
 
         internal void GetGradedPixel(ReadOnlySpan<byte> source, out double r, out double g, out double b)
             => GetGradedPixel(source, Linear, out r, out g, out b);
@@ -714,7 +750,13 @@ public static partial class ColorProcessor
             if (redReconstruction > 0)
             {
                 double estimate = g * reconstructionGreenWeight + b * (1 - reconstructionGreenWeight);
-                r += Math.Max(0, estimate - r) * redReconstruction;
+                double lift = Math.Max(0, estimate - r) * redReconstruction;
+                if (keepWaterBlue)
+                {
+                    double excess = Math.Max(0, b - g * WaterProtectionStart);
+                    lift *= 1 - (excess >= g ? 1 : excess / g);
+                }
+                r += lift;
             }
             // Skipped stages return their nonnegative input bit-for-bit: x * 1, luma / luma, and (x - 0) / 1 are exact.
             if (rebalance)
@@ -754,7 +796,14 @@ public static partial class ColorProcessor
             {
                 var estimate = g * Vector128.Create(reconstructionGreenWeight)
                     + b * Vector128.Create(1 - reconstructionGreenWeight);
-                r += Vector128.Max(Vector128<double>.Zero, estimate - r) * Vector128.Create(redReconstruction);
+                var lift = Vector128.Max(Vector128<double>.Zero, estimate - r) * Vector128.Create(redReconstruction);
+                if (keepWaterBlue)
+                {
+                    var excess = Vector128.Max(Vector128<double>.Zero, b - g * Vector128.Create(WaterProtectionStart));
+                    lift *= Vector128<double>.One - Vector128.ConditionalSelect(Vector128.GreaterThanOrEqual(excess, g),
+                        Vector128<double>.One, excess / g);
+                }
+                r += lift;
             }
             if (rebalance)
             {
@@ -794,6 +843,17 @@ public static partial class ColorProcessor
                 r = ProtectVector(r);
                 g = ProtectVector(g);
                 b = ProtectVector(b);
+            }
+            if (mix)
+            {
+                var amountVector = Vector128.Create(blendAmount);
+                var sourceShare = Vector128.Create(blendSource);
+                var sourceRed = Vector128.Create(linear[source[2]], linear[source[6]]);
+                var sourceGreen = Vector128.Create(linear[source[1]], linear[source[5]]);
+                var sourceBlue = Vector128.Create(linear[source[0]], linear[source[4]]);
+                r = sourceRed * sourceShare + r * amountVector;
+                g = sourceGreen * sourceShare + g * amountVector;
+                b = sourceBlue * sourceShare + b * amountVector;
             }
             result[2] = SrgbEncoding.Encode(r.GetElement(0));
             result[1] = SrgbEncoding.Encode(g.GetElement(0));
@@ -854,7 +914,7 @@ public static partial class ColorProcessor
             ReadOnlySpan<double> linear = Linear;
             for (int level = 0; level < 256; level++)
             {
-                double value = Finish(Grade(linear[level], exposure, contrast) * gain + luminosity);
+                double value = Mix(Finish(Grade(linear[level], exposure, contrast) * gain + luminosity), linear[level]);
                 bool exact = SrgbEncoding.TryEncodeAwayFromThresholds(value, TableMargin, out tables[channel + level]);
                 tables[ChannelTables.Flags + channel + level] = exact ? (byte)0 : (byte)1;
             }

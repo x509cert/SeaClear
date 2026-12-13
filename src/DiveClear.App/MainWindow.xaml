@@ -1150,6 +1150,44 @@
                     </StackPanel>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12,0,12,16">
                         <StackPanel>
+                            <Border x:Name="SceneGroup" Style="{StaticResource AdjustmentGroup}"
+                                    AutomationProperties.Name="Scene" AutomationProperties.AutomationId="SceneGroup">
+                                <StackPanel>
+                                    <TextBlock Text="SCENE" Foreground="#4DDCC3" FontSize="11" FontWeight="Bold"/>
+                                    <ItemsControl x:Name="ScenePresets" ItemsSource="{Binding SceneChoices}" Margin="0,6,-4,0" Focusable="False"
+                                                  IsEnabled="{Binding CanAutoFitRgb}" AutomationProperties.AutomationId="ScenePresets">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <UniformGrid Columns="3"/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Content="{Binding ShortName}" Click="ScenePreset_Click" FontSize="10" Padding="4,3" Margin="0,0,4,4"
+                                                        ToolTip="{Binding ToolTip}" AutomationProperties.Name="{Binding AutomationName}">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsSuggested}" Value="True">
+                                                                    <Setter Property="Background" Value="#4DDCC3"/>
+                                                                    <Setter Property="Foreground" Value="#10252B"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock x:Name="SceneSuggestionText" Text="{Binding SceneSuggestionText}" FontSize="11" Foreground="#4DDCC3"
+                                               TextWrapping="Wrap" Margin="0,0,0,4" AutomationProperties.AutomationId="SceneSuggestion"
+                                               Visibility="{Binding HasSceneSuggestion, Converter={StaticResource BoolVisibility}}"
+                                               ToolTip="Measured from the first frame's color cast, red channel, contrast, and brightness. A starting point only; SeaClear never applies it automatically."/>
+                                    <local:AdjustmentControl Label="Correction amount (%)" Value="{Binding Amount}" NeutralValue="100" IsEnabled="{Binding CanEdit}"
+                                        AutomationProperties.AutomationId="CorrectionAmount"
+                                        ToolTip="Blends the whole correction with the original in linear light. 100% shows the full correction; lower it (for example to 60-80%) when a shot looks over-corrected or to keep some of the water's blue. Applies to previews, keyframes, and exports. Double-click returns to 100%."/>
+                                </StackPanel>
+                            </Border>
                             <Border x:Name="RgbGainGroup" Style="{StaticResource AdjustmentGroup}"
                                     AutomationProperties.Name="RGB channel gain" AutomationProperties.AutomationId="RgbGainGroup">
                                 <StackPanel>
@@ -1253,6 +1291,9 @@
                                                     ToolTip="How strongly to compensate for the underwater color cast."/>
                                                 <local:AdjustmentControl Label="Apply Red Filter (%)" Value="{Binding RedReconstruction}" AutomationProperties.AutomationId="RedReconstruction"
                                                     ToolTip="Estimate missing red from green/blue detail using depth, water type, subject distance and dive light. Estimated color, not recovered original color."/>
+                                                <CheckBox x:Name="KeepWaterBlueCheck" Content="Keep water blue" IsChecked="{Binding KeepWaterBlue}" FontSize="11" Margin="0,0,0,6"
+                                                          AutomationProperties.AutomationId="KeepWaterBlue"
+                                                          ToolTip="For Apply Red Filter: fades the red estimate out where blue is well above green, as in open water, so the background stays blue instead of turning purple or gray while subjects still get red. No effect while Apply Red Filter is 0%."/>
                                                 <TextBlock x:Name="DiveConditionsHint" Style="{StaticResource DiveConditionsHint}"
                                                            Text="Set Color recovery or Apply Red Filter above 0% to use these."
                                                            FontSize="11" Foreground="#4DDCC3" TextWrapping="Wrap" Margin="0,0,0,6"
@@ -1471,7 +1512,12 @@
                                                 Visibility="{Binding HasAiVersions, Converter={StaticResource BoolVisibility}}"
                                                 ToolTip="Open a saved AI version of this photo" AutomationProperties.Name="Open saved AI versions"/>
                                         <Border Background="#DD14212A" HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="4,2">
-                                            <TextBlock Text="{Binding Kind}" FontSize="9" Foreground="#4DDCC3"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding SceneLabel}" FontSize="9" Foreground="#E8F0F4" Margin="0,0,5,0"
+                                                           ToolTip="{Binding SceneToolTip}" AutomationProperties.AutomationId="ThumbnailScene"
+                                                           Visibility="{Binding HasScene, Converter={StaticResource BoolVisibility}}"/>
+                                                <TextBlock Text="{Binding Kind}" FontSize="9" Foreground="#4DDCC3"/>
+                                            </StackPanel>
                                         </Border>
                                         <Border HorizontalAlignment="Left" VerticalAlignment="Top" Padding="4,1" CornerRadius="2"
                                                 Visibility="{Binding IsBurst, Converter={StaticResource BoolVisibility}}">

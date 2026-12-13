@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Windows.Media.Imaging;
+using DiveClear.Core;
 
 namespace DiveClear.App;
 
@@ -10,6 +11,7 @@ public sealed class MediaItem(string path) : INotifyPropertyChanged
     private int burstIndex;
     private int burstCount;
     private int burstGroup = -1;
+    private bool sceneFromPreview;
     public string Path { get; } = System.IO.Path.GetFullPath(path);
     public string FileName => System.IO.Path.GetFileName(Path);
     public bool IsVideo => VideoService.IsVideo(Path);
@@ -25,6 +27,23 @@ public sealed class MediaItem(string path) : INotifyPropertyChanged
     }
     internal CaptureTime? CaptureTime { get; set; }
     internal bool CaptureTimeRead { get; set; }
+    /// <summary>The scene its statistics suggest: from the thumbnail until the item opens, then from its full preview.</summary>
+    internal DiveScene? Scene { get; private set; }
+    public bool HasScene => Scene is not null;
+    public string SceneLabel => Scene is { } scene ? DiveScenes.ShortName(scene) : "";
+    public string SceneToolTip => Scene is { } scene ? $"Suggested scene: {DiveScenes.Name(scene)}" : "";
+
+    internal void SetScene(DiveScene? scene, bool fromPreview)
+    {
+        if (sceneFromPreview && !fromPreview)
+            return;
+        sceneFromPreview |= fromPreview;
+        if (Scene == scene)
+            return;
+        Scene = scene;
+        foreach (string name in new[] { nameof(HasScene), nameof(SceneLabel), nameof(SceneToolTip) })
+            PropertyChanged?.Invoke(this, new(name));
+    }
     /// <summary>1-based position within a burst of photos taken seconds apart; 0 when not in a burst.</summary>
     public int BurstIndex => burstIndex;
     public int BurstCount => burstCount;

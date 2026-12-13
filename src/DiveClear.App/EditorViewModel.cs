@@ -600,6 +600,9 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public double GreenLuminosity { get => settings.GreenLuminosity * 100; set => UpdateRgbChannel(1, value, luminosity: true); }
     public double BlueLuminosity { get => settings.BlueLuminosity * 100; set => UpdateRgbChannel(2, value, luminosity: true); }
     public bool ProtectHighlights { get => settings.ProtectHighlights; set => Update(settings with { ProtectHighlights = value }); }
+    public bool KeepWaterBlue { get => settings.KeepWaterBlue; set => Update(settings with { KeepWaterBlue = value }); }
+    /// <summary>The share of the finished correction shown, as a percentage; the rest is the original.</summary>
+    public double Amount { get => settings.Amount * 100; set => Update(settings with { Amount = value / 100 }); }
 
     public async Task LoadAsync(string path)
     {
@@ -804,13 +807,13 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                         if (!item.IsVideo)
                         {
                             var (photo, captured) = PhotoService.LoadThumbnail(item.Path, 160);
-                            return (photo.ToBitmap(), captured);
+                            return (photo.ToBitmap(), captured, TrySuggestScene(photo, cancellation.Token)?.Scene);
                         }
                         await videoSlots.WaitAsync(cancellation.Token);
                         try
                         {
                             var frame = await VideoService.ReadThumbnailAsync(item.Path, cancellation.Token);
-                            return (frame.ToBitmap(), (CaptureTime?)null);
+                            return (frame.ToBitmap(), (CaptureTime?)null, TrySuggestScene(frame, cancellation.Token)?.Scene);
                         }
                         finally
                         {
@@ -820,11 +823,12 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                     // A canceled loader may still be reading the same file, so a hold waits for both reads.
                     thumbnailReads[item.Path] = read = thumbnailReads.TryGetValue(item.Path, out var earlier) && !earlier.IsCompleted
                         ? Task.WhenAll(earlier, decoding) : decoding;
-                    var (bitmap, taken) = await decoding;
+                    var (bitmap, taken, scene) = await decoding;
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     if (disposed || cancellation.IsCancellationRequested)
                         return;
                     item.Thumbnail = bitmap;
+                    item.SetScene(scene, fromPreview: false);
                     if (!item.IsVideo && !item.CaptureTimeRead)
                     {
                         item.CaptureTime = taken;
@@ -970,7 +974,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 return (Frame: frame, Histogram: needOriginalHistogram ? CalculateHistogram(frame.Pixels, cancellation.Token) : null, source.Video,
                     Corrected: corrected, CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
                     ImageChange: CalculateImageChange(frame.Pixels, corrected.Pixels, cancellation.Token), Settings: fitted, source.Metadata,
-                    source.SourceWidth, source.SourceHeight, source.PreviouslyEditedBySeaClear);
+                    source.SourceWidth, source.SourceHeight, source.PreviouslyEditedBySeaClear, Scene: TrySuggestScene(frame, cancellation.Token));
             }, cancellation.Token);
             if (disposed)
                 return false;
@@ -991,6 +995,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             ImageChange = loaded.ImageChange;
             metadata = loaded.Metadata;
             PreviouslyEditedBySeaClear = loaded.PreviouslyEditedBySeaClear;
+            SetSceneSuggestion(loaded.Scene);
+            FindFolderItem(path)?.SetScene(loaded.Scene?.Scene, fromPreview: true);
             Notify(nameof(Metadata));
             Notify(nameof(PreviouslyEditedBySeaClear));
             video = loaded.Video;
@@ -1626,6 +1632,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         sourcePath = null;
         metadata = "";
         PreviouslyEditedBySeaClear = false;
+        SetSceneSuggestion(null);
         videoPosition = framePosition = 0;
         rotationDegrees = 0;
         Notify(string.Empty);
@@ -2299,6 +2306,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         if (previous.GreenLuminosity != settings.GreenLuminosity) Notify(nameof(GreenLuminosity));
         if (previous.BlueLuminosity != settings.BlueLuminosity) Notify(nameof(BlueLuminosity));
         if (previous.ProtectHighlights != settings.ProtectHighlights) Notify(nameof(ProtectHighlights));
+        if (previous.KeepWaterBlue != settings.KeepWaterBlue) Notify(nameof(KeepWaterBlue));
+        if (previous.Amount != settings.Amount) Notify(nameof(Amount));
     }
 
     private void NotifyKeyframeControls()

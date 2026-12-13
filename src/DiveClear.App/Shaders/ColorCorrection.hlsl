@@ -41,13 +41,24 @@ void main(uint3 id : SV_DispatchThreadID)
     uint index = id.x + id.y * 65535u * 512u;
     if (index >= count) return;
     uint pixel = Input[index];
-    precise double r = C[(pixel >> 16) & 255];
-    precise double g = C[(pixel >> 8) & 255];
-    precise double b = C[pixel & 255];
+    precise double sourceRed = C[(pixel >> 16) & 255];
+    precise double sourceGreen = C[(pixel >> 8) & 255];
+    precise double sourceBlue = C[pixel & 255];
+    precise double r = sourceRed;
+    precise double g = sourceGreen;
+    precise double b = sourceBlue;
     if (C[534] > double(0))
     {
         precise double estimate = g * C[535] + b * (double(1) - C[535]);
-        r += max(double(0), estimate - r) * C[534];
+        precise double lift = max(double(0), estimate - r) * C[534];
+        if (C[537] != double(0))
+        {
+            // Keep water blue: fade the estimate out where blue exceeds C[538] times green, fully one green-multiple later.
+            precise double excess = max(double(0), b - g * C[538]);
+            precise double protection = excess >= g ? double(1) : excess / g;
+            lift *= double(1) - protection;
+        }
+        r += lift;
     }
     precise double original = Luma(r, g, b);
     r *= C[511];
@@ -72,5 +83,12 @@ void main(uint3 id : SV_DispatchThreadID)
     r = Protect(r);
     g = Protect(g);
     b = Protect(b);
+    if (C[536] != double(1))
+    {
+        // A weighted sum, so a channel corrected to exactly 0 blends to one rounded product whether or not the device fuses multiply-add.
+        r = sourceRed * C[539] + r * C[536];
+        g = sourceGreen * C[539] + g * C[536];
+        b = sourceBlue * C[539] + b * C[536];
+    }
     Output[index] = (pixel & 0xff000000) | (Encode(r) << 16) | (Encode(g) << 8) | Encode(b);
 }

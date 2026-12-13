@@ -87,7 +87,9 @@ internal static partial class Program
         RedLuminosity = editor.RedLuminosity / 100,
         GreenLuminosity = editor.GreenLuminosity / 100,
         BlueLuminosity = editor.BlueLuminosity / 100,
-        ProtectHighlights = editor.ProtectHighlights
+        ProtectHighlights = editor.ProtectHighlights,
+        KeepWaterBlue = editor.KeepWaterBlue,
+        Amount = editor.Amount / 100
     };
 
     private static CorrectionSettings AutoRgbSettings(PhotoFrame frame)
