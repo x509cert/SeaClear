@@ -5,10 +5,10 @@
         WindowState="Maximized" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="#14232D" Foreground="#E8F0F5" FontFamily="Segoe UI" FontSize="13"
         PreviewKeyDown="Window_PreviewKeyDown">
-    <Grid Margin="20">
+    <Grid Margin="20" SizeChanged="DialogLayout_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition x:Name="OptionsRow" Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
@@ -16,15 +16,18 @@
             <TextBlock x:Name="IdentifyTitle" Text="Identify Marine Life" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="StillDescription" Foreground="#B8CAD5" Margin="0,6,0,0" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="IdentifyStillDescription"/>
-            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" AutomationProperties.AutomationId="IdentifyCopyStatus">
-                <Run x:Name="CopyStatusErrorPrefix" FontWeight="Bold" Foreground="#FF4040"/><Run x:Name="CopyStatus" Foreground="#9EB2BE"/>
-            </TextBlock>
+            <ScrollViewer MaxHeight="54" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <TextBlock TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="IdentifyCopyStatus">
+                    <Run x:Name="CopyStatusErrorPrefix" FontWeight="Bold" Foreground="#FF4040"/><Run x:Name="CopyStatus" Foreground="#CFDDE5"/>
+                </TextBlock>
+            </ScrollViewer>
             <ProgressBar x:Name="WaitingProgress" Height="4" Margin="0,8,0,0" Visibility="Collapsed"
                          Foreground="#4DDCC3" Background="#293C48" IsIndeterminate="False"
                          AutomationProperties.Name="Waiting for Marine Life identification"
                          AutomationProperties.AutomationId="IdentifyWaiting"/>
         </StackPanel>
-        <Border Grid.Row="1" Background="#102029" BorderBrush="#293C48" BorderThickness="1" CornerRadius="4" Padding="12,10" Margin="0,0,0,12">
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,12"
+                      Background="#102029" BorderBrush="#293C48" BorderThickness="1" Padding="12,10">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -69,7 +72,7 @@
                              Content="Copy/paste details instead (no LLM call)" Foreground="#E8F0F5" Checked="UseLlm_Changed"
                              AutomationProperties.AutomationId="IdentifyClipboardMode"/>
             </Grid>
-        </Border>
+        </ScrollViewer>
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="2*" MinWidth="200"/>
@@ -103,40 +106,43 @@
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
-            <Grid Grid.Column="1">
+            <Grid x:Name="ResultsLayout" Grid.Column="1" SizeChanged="ResultsLayout_SizeChanged">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
                     <RowDefinition x:Name="PromptRow" Height="*"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition x:Name="ResponseRow" Height="0"/>
                 </Grid.RowDefinitions>
-                <StackPanel Margin="0,0,0,6">
-                    <TextBlock x:Name="PromptTextLabel" Text="Marine Life prompt" FontSize="14" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="PromptAdvice" Margin="0,4,0,0" TextWrapping="Wrap"
-                               Text="Use your configured LLM, or copy the prompt and image into an AI chat. Edit MarineLifePrompt.md beside SeaClear.exe to change the wording."
-                               AutomationProperties.AutomationId="IdentifyAdvice"/>
-                </StackPanel>
-                <Expander x:Name="PromptDetails" Grid.Row="1" Header="View prompt" Foreground="#E8F0F4" IsExpanded="True">
-                    <TextBox x:Name="PromptText" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
-                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Background="#14212A" Foreground="#E8F0F4"
-                         BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                         AutomationProperties.LabeledBy="{Binding ElementName=PromptTextLabel}"
-                         AutomationProperties.Name="Marine Life prompt text" AutomationProperties.AutomationId="IdentifyPromptText"/>
-                </Expander>
-                <DockPanel x:Name="ResponseLabel" Grid.Row="2" Margin="0,10,0,6" Visibility="Collapsed">
+                <ScrollViewer x:Name="PromptScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <TextBlock x:Name="PromptTextLabel" Text="Marine Life prompt" FontSize="14" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="PromptAdvice" Margin="0,4,0,0" TextWrapping="Wrap"
+                                       Text="Use your configured LLM, or copy the prompt and image into an AI chat. Edit MarineLifePrompt.md beside SeaClear.exe to change the wording."
+                                       AutomationProperties.AutomationId="IdentifyAdvice"/>
+                        </StackPanel>
+                        <Expander x:Name="PromptDetails" Header="View prompt" Foreground="#E8F0F4" IsExpanded="True">
+                            <TextBox x:Name="PromptText" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
+                                     TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Background="#14212A" Foreground="#E8F0F4"
+                                     BorderBrush="#293C48" Padding="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                     AutomationProperties.LabeledBy="{Binding ElementName=PromptTextLabel}"
+                                     AutomationProperties.Name="Marine Life prompt text" AutomationProperties.AutomationId="IdentifyPromptText"/>
+                        </Expander>
+                    </DockPanel>
+                </ScrollViewer>
+                <DockPanel x:Name="ResponseLabel" Grid.Row="1" Margin="0,6,0,4" Visibility="Collapsed">
                     <CheckBox x:Name="RawResponseChoice" DockPanel.Dock="Right" Content="Raw response" IsEnabled="False"
                               Checked="RawResponse_Changed" Unchecked="RawResponse_Changed" Margin="12,0,0,0"
                               ToolTip="Show the original, unformatted reply from the LLM"
                               AutomationProperties.AutomationId="IdentifyRawResponse"/>
                     <TextBlock Text="Marine Life identification" FontSize="14" FontWeight="SemiBold"/>
                 </DockPanel>
-                <Grid x:Name="ResponsePanel" Grid.Row="3" Visibility="Collapsed">
+                <Grid x:Name="ResponsePanel" Grid.Row="2" Visibility="Collapsed">
                     <RichTextBox x:Name="ResponseView" IsReadOnly="True" IsUndoEnabled="False" IsDocumentEnabled="True"
-                                 Background="#14212A" Foreground="#E8F0F4" BorderBrush="#293C48" Padding="12"
+                                 Background="#14212A" Foreground="#E8F0F4" BorderBrush="#293C48" Padding="12,6"
                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                  AutomationProperties.Name="Readable Marine Life identification" AutomationProperties.AutomationId="IdentifyReadableResponse"/>
                     <TextBox x:Name="ResponseText" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
-                         TextWrapping="Wrap" Background="#14212A" Foreground="#E8F0F4" BorderBrush="#293C48" Padding="12"
+                         TextWrapping="Wrap" Background="#14212A" Foreground="#E8F0F4" BorderBrush="#293C48" Padding="12,6"
                          FontFamily="Consolas" FontSize="12"
                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"
                          AutomationProperties.Name="Marine Life identification response" AutomationProperties.AutomationId="IdentifyResponse"/>

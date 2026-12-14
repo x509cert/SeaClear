@@ -547,7 +547,7 @@ internal static partial class Program
                 await dialog.IdentificationTask;
                 Check(dialog.CopyStatus.Text.Contains("no text response", StringComparison.Ordinal)
                     && dialog.CopyStatus.Text.Contains("max_output_tokens", StringComparison.Ordinal)
-                    && dialog.CopyStatusErrorPrefix.Text == ""
+                    && dialog.CopyStatusErrorPrefix.Text == "ERROR " && !dialog.RawResponseChoice.IsEnabled
                     && !dialog.WaitingProgress.IsIndeterminate && dialog.BuildButton.IsEnabled,
                     "An empty/incomplete LLM response escaped Marine Life's error handling.");
                 dialog.ClipboardChoice.IsChecked = true;
@@ -617,7 +617,8 @@ internal static partial class Program
                 Check(request.RequestUri == new Uri(settings.Profile(provider).Uri)
                     && body.RootElement.GetProperty("model").GetString() == settings.Profile(provider).Model,
                     "The chosen provider did not receive its own endpoint and model.");
-                const string reply = "## Shark\n\nBounding box (%): [10, 10, 40, 40]\n\n## Ray\n\nBounding box (%): [50, 50, 90, 90]\n\n## Turtle\n\nBounding box (%): [20, 30, 60, 70]";
+                string reply = provider == LlmProvider.OpenAI ? "---" :
+                    "## Shark\n\nBounding box (%): [10, 10, 40, 40]\n\n## Ray\n\nBounding box (%): [50, 50, 90, 90]\n\n## Turtle\n\nBounding box (%): [20, 30, 60, 70]";
                 return LlmReply(JsonSerializer.Serialize(new
                 {
                     content = new[] { new { type = "text", text = reply } },
@@ -645,6 +646,20 @@ internal static partial class Program
                 dialog.Width = dialog.MinWidth;
                 dialog.Height = dialog.MinHeight;
                 dialog.UpdateLayout();
+                foreach (bool expanded in new[] { false, true })
+                {
+                    dialog.PromptDetails.IsExpanded = expanded;
+                    foreach (bool raw in new[] { false, true })
+                    {
+                        dialog.RawResponseChoice.IsChecked = raw;
+                        dialog.UpdateLayout();
+                        Control viewer = raw ? dialog.ResponseText : dialog.ResponseView;
+                        var viewport = (ScrollViewer)viewer.Template.FindName("PART_ContentHost", viewer);
+                        Check(viewport.ViewportHeight >= 1 && viewer.ActualHeight >= 44,
+                            $"The {(raw ? "raw" : "readable")} reply has no usable viewport at minimum size "
+                            + $"(prompt expanded: {expanded}, height: {viewer.ActualHeight}, viewport: {viewport.ViewportHeight}).");
+                    }
+                }
                 Check(dialog.StillPreview.ActualHeight > 0 && dialog.IdentifiedItems.Items.Count == 3
                     && !dialog.CopyAllButton.IsVisible && !dialog.CopyTextButton.IsVisible && !dialog.CopyImageButton.IsVisible,
                     "The provider controls and organism list crowded out the image or left copy controls visible in LLM mode.");
@@ -665,6 +680,8 @@ internal static partial class Program
                 await dialog.IdentificationTask;
                 Check(called.SequenceEqual(new[] { LlmProvider.Claude, LlmProvider.OpenAI }),
                     "Switching back to LLM mode did not use the new provider.");
+                Check(dialog.ResponseText.IsVisible && dialog.ResponseText.Text == "---" && dialog.CopyStatusErrorPrefix.Text == "ERROR ",
+                    "A reply without readable Markdown blocks was hidden instead of showing the original text.");
                 settings = settings with { SelectedProvider = LlmProvider.xAI };
                 store.Save(settings);
                 dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -674,6 +691,11 @@ internal static partial class Program
                     && dialog.CopyStatus.Text.Contains("xAI (grok-4-fast)", StringComparison.Ordinal),
                     "Marine Life did not route to the newly selected xAI default or report its model.");
                 store.Save(settings with { XAI = settings.XAI with { AccessKey = "" } });
+                dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.IdentificationTask;
+                Check(called.Count == 3 && copies.Count == 1 && dialog.CopyStatusErrorPrefix.Text == "ERROR "
+                    && dialog.CopyStatus.Text.Contains("Nothing was sent or copied", StringComparison.Ordinal),
+                    "A missing connection silently changed an identification click into a clipboard action.");
                 dialog.ShowStill(still);
                 Check(!dialog.UseLlmChoice.IsEnabled && dialog.ClipboardChoice.IsChecked == true && called.Count == 3,
                     "An unconfigured default silently substituted another provider, or refresh sent a request.");

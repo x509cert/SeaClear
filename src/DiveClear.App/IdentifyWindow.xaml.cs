@@ -120,10 +120,10 @@ public partial class IdentifyWindow : Window
         {
             connectionWarning = "Saved LLM settings could not be loaded. Check the LLM dialog. ";
         }
-        loadingConnection = false;
         UseLlmChoice.IsEnabled = connection is not null;
         UseLlmChoice.IsChecked = connection is not null && use;
         ClipboardChoice.IsChecked = !UseLlmChoice.IsChecked.Value;
+        loadingConnection = false;
         UpdateMode();
     }
 
@@ -142,6 +142,8 @@ public partial class IdentifyWindow : Window
         CopyAllButton.Visibility = CopyTextButton.Visibility = CopyImageButton.Visibility = copyVisibility;
         ResponseRow.Height = use ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         PromptRow.Height = use ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        PromptScroll.VerticalScrollBarVisibility = use ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        UpdatePromptLimit();
         PromptDetails.IsExpanded = !use;
         PromptText.Height = use ? 130 : double.NaN;
         UpdateHighlight();
@@ -156,9 +158,16 @@ public partial class IdentifyWindow : Window
             : "Clipboard mode. Enter the location, then click Build prompt. No API request is made."));
     }
 
-    private void SetStatus(string message, bool isHttpError = false)
+    private void DialogLayout_SizeChanged(object sender, SizeChangedEventArgs e) => OptionsRow.MaxHeight = e.NewSize.Height * 0.3;
+
+    private void ResultsLayout_SizeChanged(object sender, SizeChangedEventArgs e) => UpdatePromptLimit();
+
+    private void UpdatePromptLimit() =>
+        PromptRow.MaxHeight = UseLlmChoice.IsChecked == true ? ResultsLayout.ActualHeight / 3 : double.PositiveInfinity;
+
+    private void SetStatus(string message, bool isError = false)
     {
-        CopyStatusErrorPrefix.Text = isHttpError ? "ERROR " : "";
+        CopyStatusErrorPrefix.Text = isError ? "ERROR " : "";
         CopyStatus.Text = message;
     }
 
@@ -176,7 +185,7 @@ public partial class IdentifyWindow : Window
             Prompt = null;
             PromptText.Text = "";
             SetCopyEnabled(false);
-            SetStatus($"Could not build the prompt: {ex.Message}");
+            SetStatus($"Could not build the prompt: {ex.Message}", isError: true);
             PromptFailed?.Invoke(ex.Message);
             return false;
         }
@@ -190,8 +199,16 @@ public partial class IdentifyWindow : Window
     {
         if (identifying is not null)
             return;
+        bool requestedIdentification = UseLlmChoice.IsChecked == true;
         LoadConnection(resetChoice: false);
         ClearResponse();
+        if (requestedIdentification && connection is null)
+        {
+            const string message = "No configured LLM is available. Nothing was sent or copied. Check Configure > LLM.";
+            SetStatus(message, isError: true);
+            IdentificationStatus?.Invoke(message);
+            return;
+        }
         if (!BuildPrompt())
             return;
         if (UseLlmChoice.IsChecked != true || connection is null)
@@ -219,16 +236,19 @@ public partial class IdentifyWindow : Window
                 return;
             cancellation.Token.ThrowIfCancellationRequested();
             ResponseText.Text = response;
+            ResponseText.ScrollToHome();
             IdentifiedItems.ItemsSource = MarineLifeResponse.ParseItems(response);
             ResponseView.Document = MarineLifeResponse.CreateDocument(response, item =>
                 IdentifiedItems.SelectedItem = IdentifiedItems.Items.Cast<MarineLifeItem>()
                     .FirstOrDefault(candidate => candidate.HeadingLine == item.HeadingLine));
             UpdateHighlight();
-            RawResponseChoice.IsEnabled = true;
-            UpdateResponseView();
+            RawResponseChoice.IsEnabled = ResponseView.Document.Blocks.Count != 0;
+            RawResponseChoice.IsChecked = !RawResponseChoice.IsEnabled;
             ResponseView.ScrollToHome();
-            ResponseText.ScrollToHome();
-            SetStatus($"Marine Life identification received from {model}. Positions are approximate; check them against the image. Analysis time: {elapsed.TotalSeconds:F1} s.");
+            if (RawResponseChoice.IsChecked == true)
+                SetStatus($"{model} returned no identification text. Showing the raw response.", isError: true);
+            else
+                SetStatus($"Marine Life identification received from {model}. Positions are approximate; check them against the image. Analysis time: {elapsed.TotalSeconds:F1} s.");
             IdentificationStatus?.Invoke(CopyStatus.Text);
         }
         catch (OperationCanceledException)
@@ -247,7 +267,12 @@ public partial class IdentifyWindow : Window
                 string message = ex is HttpRequestException ? "Could not reach the API. Check the URI, network, and TLS certificate."
                     : ex is JsonException ? "The API returned invalid JSON. Check the endpoint."
                     : ex.Message;
-                SetStatus(message, ex is InvalidOperationException && message.StartsWith("HTTP ", StringComparison.Ordinal));
+                if (ResponseText.Text.Length != 0)
+                {
+                    RawResponseChoice.IsChecked = true;
+                    message = $"Could not display the formatted identification. Showing the raw response. {message}";
+                }
+                SetStatus(message, isError: true);
                 IdentificationStatus?.Invoke($"Marine Life identification failed: {message}");
             }
         }
