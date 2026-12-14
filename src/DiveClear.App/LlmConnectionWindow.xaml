@@ -378,7 +378,7 @@
                         <TextBlock TextWrapping="Wrap" Foreground="#9EB2BE" Margin="0,3,0,0"
                                    Text="Software usually takes longer but can preserve more detail in compressed video. Neither choice changes the preview."/>
                         <CheckBox x:Name="WarnOnUnsavedEditsChoice" Margin="0,16,0,0" Foreground="#E8F0F4"
-                                  Content="Warn before exiting with unsaved photo or video edits"
+                                  Content="Warn before leaving a photo or video with unsaved edits"
                                   AutomationProperties.AutomationId="WarnOnUnsavedEdits"/>
                         <CheckBox x:Name="ShowPixelInspectorChoice" Margin="0,16,0,0" Foreground="#E8F0F4"
                                   Content="Show pixel inspector on hover" AutomationProperties.AutomationId="ShowPixelInspector"/>

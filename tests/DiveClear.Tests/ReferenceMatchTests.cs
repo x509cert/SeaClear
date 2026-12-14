@@ -114,6 +114,8 @@ internal static partial class Program
                 Check(dialog.IsVisible && !dialog.MatchClipButton.IsEnabled, "Matching was enabled before choosing a reference.");
                 Check(dialog.ReferenceFramePlaceholder.IsVisible, "The empty reference thumbnail had no placeholder.");
                 dialog.CaptureReferenceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.MatchProgressBar.IsIndeterminate && dialog.MatchProgressLabel.Text == "",
+                    "Reference capture displayed a clip-matching percentage.");
                 await dialog.Operation;
                 dialog.UpdateLayout();
                 Check(editor.ColorReferencePreview is not null && editor.ColorReferenceLabel.Contains("00:00:06.000")
@@ -126,7 +128,15 @@ internal static partial class Program
                 byte[] referencePreview = ReadPixels(editor.EditedPreview!);
                 var changes = new List<NotifyCollectionChangedAction>();
                 ((INotifyCollectionChanged)editor.CorrectionKeyframes).CollectionChanged += (_, e) => changes.Add(e.Action);
+                var percentages = new List<int>();
+                editor.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(editor.ReferenceMatchProgressPercent) && editor.ReferenceMatchProgressPercent is int percent)
+                        percentages.Add(percent);
+                };
                 dialog.MatchClipButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(dialog.MatchProgressBar.IsVisible && !dialog.MatchProgressBar.IsIndeterminate
+                    && dialog.MatchProgressLabel.Text == "0%", "Match clip did not start with a visible percentage.");
                 await dialog.Operation;
                 await WaitForPreview(editor);
                 var keys = editor.CorrectionKeyframes.ToArray();
@@ -135,6 +145,10 @@ internal static partial class Program
                 dialog.UpdateLayout();
                 Check(editor.IsColorMatchComplete && dialog.MatchCompleteBanner.IsVisible && !editor.IsMatchingColor,
                     "Successful matching did not show its completion banner.");
+                Check(percentages.First() == 0 && percentages.Last() == 100 && percentages.SequenceEqual(percentages.Order())
+                    && percentages.Any(p => p is > 0 and < 50) && percentages.Any(p => p is > 50 and < 100)
+                    && dialog.MatchProgressBar.Value == 100 && dialog.MatchProgressLabel.Text == "100%",
+                    $"Match progress did not advance through sampling and refinement: {string.Join(", ", percentages)}.");
                 Check(dialog.ActualHeight < dialog.Height - 1 || dialog.ReferenceMatchContent.ScrollableHeight < 1,
                     "The completed reference-match dialog required scrolling at its default size.");
                 Check(keys.Length >= 3 && keys.Any(key => key.Seconds == 6 && key.Settings == CorrectionSettings.Neutral)
@@ -253,7 +267,7 @@ internal static partial class Program
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 window.RaiseEvent(escape);
                 await match;
-                Check(escape.Handled && !editor.IsBusy && editor.CorrectionKeyframes.SequenceEqual(before)
+                Check(escape.Handled && !editor.IsBusy && editor.ReferenceMatchProgressPercent is null && editor.CorrectionKeyframes.SequenceEqual(before)
                     && editor.ReferenceMatchStatus.Contains("cancelled"), "Cancel published partial reference-match edits.");
                 await editor.MatchColorReferenceAsync();
                 Check(editor.CorrectionKeyframes[0] == before[0] && editor.CorrectionKeyframes[^1] == before[^1]

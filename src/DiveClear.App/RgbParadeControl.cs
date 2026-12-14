@@ -38,6 +38,10 @@ public sealed class RgbParadeControl : FrameworkElement
     private const double GhostTrimFraction = 0.005;
     private static readonly Typeface LabelFont = new("Segoe UI");
     private static readonly Typeface WarningFont = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static readonly Brush ClippedBrush = Freeze(new SolidColorBrush(Color.FromRgb(255, 131, 125)));
+    private static readonly Brush HighBrush = Freeze(new SolidColorBrush(Color.FromRgb(246, 199, 97)));
+    private static readonly string[] ClippedLabels = ["R CLIP", "G CLIP", "B CLIP"];
+    private static readonly string[] HighLabels = ["R HIGH", "G HIGH", "B HIGH"];
     private static readonly DependencyProperty[] ClippingOpacityProperties = new[] { "Red", "Green", "Blue" }
         .Select(channel => DependencyProperty.Register(channel + "ClippingOpacity", typeof(double), typeof(RgbParadeControl),
             new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender))).ToArray();
@@ -51,6 +55,7 @@ public sealed class RgbParadeControl : FrameworkElement
     private readonly DispatcherTimer clippingTimer;
     private readonly long[] clippingSince = new long[3];
     private readonly bool[] clippingLatched = new bool[3];
+    private readonly bool[] hardClipped = new bool[3];
     private WriteableBitmap? trace;
     private byte[] pixels = [];
     private byte[] raster = [];
@@ -73,7 +78,6 @@ public sealed class RgbParadeControl : FrameworkElement
     private RectangleGeometry? cachedClip;
     private readonly Dictionary<string, FormattedText> labels = new();
     private double labelDpi;
-    private Rect warningInkBounds;
     private bool pending;
     private bool updating;
     private bool suspended;
@@ -439,12 +443,16 @@ public sealed class RgbParadeControl : FrameworkElement
         int ceiling = ProtectHighlights ? ProtectedClippingLevel : 255;
         for (int channel = 0; channel < 3; channel++)
         {
-            long clipped = 0;
+            long atCeiling = 0, aboveProtectedWhite = 0;
             for (int column = 0; column < RgbParade.Columns; column++)
-                for (int level = ceiling; level < 256; level++)
-                    clipped += parade[channel, column, level];
-            if (parade.SampleCount > 0 && clipped * 100 >= parade.SampleCount)
             {
+                atCeiling += parade[channel, column, 255];
+                for (int level = ceiling; level < 255; level++)
+                    aboveProtectedWhite += parade[channel, column, level];
+            }
+            if (parade.SampleCount > 0 && (atCeiling + aboveProtectedWhite) * 100 >= parade.SampleCount)
+            {
+                hardClipped[channel] = atCeiling * 100 >= parade.SampleCount;
                 if (!clippingLatched[channel] && clippingSince[channel] == 0)
                     clippingSince[channel] = now;
             }
@@ -499,10 +507,10 @@ public sealed class RgbParadeControl : FrameworkElement
     protected override void OnRender(DrawingContext context)
     {
         base.OnRender(context);
-        if (ActualWidth <= 30 || ActualHeight <= 30)
+        if (ActualWidth <= 30 || ActualHeight <= 42)
             return;
         context.DrawRectangle(Brushes.Black, null, new Rect(RenderSize));
-        var plot = new Rect(28, 8, ActualWidth - 29, ActualHeight - 28);
+        var plot = new Rect(28, 22, ActualWidth - 29, ActualHeight - 42);
         if (trace is not null)
             context.DrawImage(trace, plot);
         if (GhostDrawn && displayedGhostEnvelope is { } envelope)
@@ -535,7 +543,11 @@ public sealed class RgbParadeControl : FrameworkElement
             if (warningOpacity > 0)
             {
                 context.PushOpacity(warningOpacity);
-                Text(context, "!", x + plot.Width / 6, plot.Top, warning: true);
+                var band = new Rect(x + 1, 2, Math.Max(0, plot.Width / 3 - 2), 16);
+                context.DrawRoundedRectangle(hardClipped[channel] ? ClippedBrush : HighBrush, null, band, 3, 3);
+                var label = GetLabel(hardClipped[channel] ? ClippedLabels[channel] : HighLabels[channel], warning: true);
+                if (label.Width <= band.Width)
+                    context.DrawText(label, new Point(band.Left + (band.Width - label.Width) / 2, band.Top + (band.Height - label.Height) / 2));
                 context.Pop();
             }
         }
@@ -543,7 +555,9 @@ public sealed class RgbParadeControl : FrameworkElement
             Text(context, "Scope unavailable", plot.Left + 8, plot.Top + 8);
     }
 
-    private void Text(DrawingContext context, string value, double x, double y, bool warning = false)
+    private void Text(DrawingContext context, string value, double x, double y) => context.DrawText(GetLabel(value), new Point(x, y));
+
+    private FormattedText GetLabel(string value, bool warning = false)
     {
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (labelDpi != dpi)
@@ -554,17 +568,10 @@ public sealed class RgbParadeControl : FrameworkElement
         if (!labels.TryGetValue(value, out var text))
         {
             text = new FormattedText(value, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                warning ? WarningFont : LabelFont, warning ? 22 : 10, warning ? Brushes.White : LabelBrush, dpi);
+                warning ? WarningFont : LabelFont, 10, warning ? Brushes.Black : LabelBrush, dpi);
             labels.Add(value, text);
-            if (warning)
-                warningInkBounds = text.BuildGeometry(new Point()).Bounds;
         }
-        if (warning)
-        {
-            x -= warningInkBounds.Left + warningInkBounds.Width / 2;
-            y -= warningInkBounds.Top + warningInkBounds.Height / 2;
-        }
-        context.DrawText(text, new Point(x, y));
+        return text;
     }
 
     private static T Freeze<T>(T value) where T : Freezable

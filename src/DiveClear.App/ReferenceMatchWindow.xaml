@@ -9,12 +9,28 @@
         PreviewKeyDown="Window_PreviewKeyDown" Closed="Window_Closed">
     <DockPanel Margin="24">
         <StackPanel DockPanel.Dock="Bottom">
-            <ProgressBar Height="4" IsIndeterminate="True" Margin="0,12,0,8"
-                         Visibility="{Binding IsMatchingColor, Converter={StaticResource BoolVisibility}}"/>
+            <DockPanel Margin="0,12,0,8" Visibility="{Binding IsMatchingColor, Converter={StaticResource BoolVisibility}}">
+                <TextBlock x:Name="MatchProgressLabel" DockPanel.Dock="Right" Margin="8,0,0,0"
+                           Text="{Binding ReferenceMatchProgressPercent, StringFormat={}{0}%, TargetNullValue=''}"/>
+                <ProgressBar x:Name="MatchProgressBar" Height="4" VerticalAlignment="Center"
+                             Value="{Binding ReferenceMatchProgressPercent, Mode=OneWay, TargetNullValue=0}"
+                             AutomationProperties.Name="Color match progress"
+                             ToolTip="Estimated progress through frame sampling and color refinement.">
+                    <ProgressBar.Style>
+                        <Style TargetType="ProgressBar">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ReferenceMatchProgressPercent}" Value="{x:Null}">
+                                    <Setter Property="IsIndeterminate" Value="True"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ProgressBar.Style>
+                </ProgressBar>
+            </DockPanel>
             <Border x:Name="MatchCompleteBanner" Background="#102F2D" BorderBrush="{StaticResource AccentBrush}"
                     BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,12,0,0"
                     Visibility="{Binding IsColorMatchComplete, Converter={StaticResource BoolVisibility}}">
-                <TextBlock Text="Matching complete" FontSize="18" FontWeight="Bold"
+                <TextBlock Text="Matching complete (100%)" FontSize="18" FontWeight="Bold"
                            Foreground="{StaticResource AccentBrush}" AutomationProperties.LiveSetting="Polite"/>
             </Border>
             <TextBlock Text="{Binding ReferenceMatchStatus}" TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,12,0,0"

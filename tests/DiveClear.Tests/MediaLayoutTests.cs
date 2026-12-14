@@ -498,7 +498,7 @@ internal static partial class Program
                 await WaitForGhost(false);
                 await CheckParadeMatchesPreview(chart, editor);
                 window.UpdateLayout();
-                Check(chart.GhostRange(0, 0) is null && caption.Text == "CORRECTED" && !toggle.IsVisible,
+                Check(chart.GhostRange(0, 0) is null && !caption.IsVisible && !toggle.IsVisible,
                     "A single view outlined another parade or offered the outline option.");
                 byte[] plain = Render();
                 editor.Comparison = ComparisonMode.Vertical;
@@ -523,11 +523,10 @@ internal static partial class Program
                 for (int i = 0; i < plain.Length; i += 4)
                     if (Math.Abs(plain[i] - outlined[i]) + Math.Abs(plain[i + 1] - outlined[i + 1]) + Math.Abs(plain[i + 2] - outlined[i + 2]) > 60)
                         changedPanels.Add(Math.Clamp((int)((i / 4 % width - 28) * 3 / (width - 29)), 0, 2));
-                Check(changedPanels.Count == 3 && caption.Text == "CORRECTED" && toggle.IsVisible && toggle.IsChecked == true,
+                Check(changedPanels.Count == 3 && !caption.IsVisible && toggle.IsVisible && toggle.IsChecked == true,
                     $"The original outline was not drawn in every channel panel or its option was not shown checked: {changedPanels.Count}");
                 var selector = (FrameworkElement)window.FindName("ScopeSelector");
                 Check(selector.TranslatePoint(new Point(selector.ActualWidth, 0), toggle).X <= 0
-                    && toggle.TranslatePoint(new Point(toggle.ActualWidth, 0), caption).X <= 0
                     && toggle.ActualWidth + toggle.Margin.Left + toggle.Margin.Right >= toggle.DesiredSize.Width - 0.5,
                     "The Original outline option overlaps the scope header or is clipped.");
 
@@ -547,11 +546,16 @@ internal static partial class Program
 
                 editor.ScopeIndex = 1;
                 window.UpdateLayout();
-                Check(chart.GhostSource is null && !toggle.IsVisible, "The histogram view kept the parade outline or its option.");
-                editor.ScopeIndex = 0;
+                Check(chart.GhostSource is null && !toggle.IsVisible && !caption.IsVisible,
+                    "The corrected histogram kept a source caption or a parade outline option.");
                 editor.Comparison = ComparisonMode.Single;
+                editor.ShowOriginal = true;
+                window.UpdateLayout();
+                Check(caption.IsVisible && caption.Text == "ORIGINAL", "The original histogram lost its source caption.");
+                editor.ShowOriginal = false;
+                editor.ScopeIndex = 0;
                 await WaitForGhost(false);
-                Check(chart.GhostSource is null && chart.GhostRange(0, 0) is null && caption.Text == "CORRECTED",
+                Check(chart.GhostSource is null && chart.GhostRange(0, 0) is null && !caption.IsVisible,
                     "Leaving side-by-side comparison kept the original outline.");
 
                 await editor.LoadAsync(video);
@@ -986,6 +990,37 @@ internal static partial class Program
 
     private static async Task RunParadeClippingTests()
     {
+        static void CheckWarningBands(RgbParadeControl chart, string?[] expected)
+        {
+            chart.UpdateLayout();
+            var visual = new DrawingVisual();
+            using (var context = visual.RenderOpen())
+                context.DrawRectangle(new VisualBrush(chart), null, new Rect(chart.RenderSize));
+            var raster = new RenderTargetBitmap((int)Math.Ceiling(chart.ActualWidth), (int)Math.Ceiling(chart.ActualHeight),
+                96, 96, PixelFormats.Pbgra32);
+            raster.Render(visual);
+            var pixels = ReadPixels(raster);
+            double panel = (chart.ActualWidth - 29) / 3;
+            for (int channel = 0; channel < 3; channel++)
+            {
+                int salmon = 0, amber = 0;
+                for (int y = 4; y < 16; y++)
+                    for (int x = (int)(28 + panel * channel) + 2; x < (int)(28 + panel * (channel + 1)) - 2; x++)
+                    {
+                        int i = (y * raster.PixelWidth + x) * 4;
+                        if (pixels[i + 2] > 235 && pixels[i + 1] is > 185 and < 215 && pixels[i] is > 80 and < 110)
+                            amber++;
+                        else if (pixels[i + 2] > 235 && pixels[i + 1] is > 115 and < 145 && pixels[i] is > 110 and < 140)
+                            salmon++;
+                    }
+                Check(expected[channel] switch
+                {
+                    "CLIP" => salmon > panel * 6 && amber == 0,
+                    "HIGH" => amber > panel * 6 && salmon == 0,
+                    _ => salmon == 0 && amber == 0
+                }, $"Expected {expected[channel] ?? "empty"} band above channel {channel}, found {salmon} coral and {amber} amber pixels.");
+            }
+        }
         await TestAsync("Raised exposure still warns when Protect highlights keeps corrected channels below 255", async () =>
         {
             var window = new MainWindow();
@@ -1009,6 +1044,7 @@ internal static partial class Program
                 await WaitForParadeCondition(() => chart.ClippingWarningOpacity(1) > 0 && chart.ClippingWarningOpacity(2) > 0,
                     "Protect highlights hid the exposure warning despite green and blue exceeding unprotected white.");
                 Check(chart.ClippingWarningOpacity(0) == 0, "The red channel warned despite staying below white.");
+                CheckWarningBands(chart, [null, "HIGH", "HIGH"]);
                 editor.Comparison = ComparisonMode.Single;
                 editor.ShowOriginal = true;
                 await CheckParadeMatchesPreview(chart, editor);
@@ -1019,7 +1055,7 @@ internal static partial class Program
             finally { window.Close(); }
         });
 
-        await TestAsync("Sustained RGB clipping keeps a white top-center warning visible per channel and fades half a second after clearing", async () =>
+        await TestAsync("Sustained RGB clipping marks the affected channel above its trace and fades half a second after clearing", async () =>
         {
             var chart = new RgbParadeControl();
             var window = new Window { Content = chart, Width = 390, Height = 230, ShowInTaskbar = false };
@@ -1046,29 +1082,9 @@ internal static partial class Program
                     Check(Enumerable.Range(0, 3).Where(other => other != channel).All(other => chart.ClippingWarningOpacity(other) == 0),
                         "A clipped channel warned in another channel's panel.");
 
-                    var raster = new RenderTargetBitmap((int)Math.Ceiling(chart.ActualWidth), (int)Math.Ceiling(chart.ActualHeight),
-                        96, 96, PixelFormats.Pbgra32);
-                    raster.Render(chart);
-                    byte[] rendered = ReadPixels(raster);
-                    double center = 28 + (channel + 0.5) * (chart.ActualWidth - 29) / 3;
-                    bool whiteAbove = false, whiteBelow = false;
-                    int top = int.MaxValue, bottom = -1;
-                    for (int y = 0; y < 32; y++)
-                        for (int x = (int)center - 10; x <= (int)center + 10; x++)
-                        {
-                            int offset = (y * raster.PixelWidth + x) * 4;
-                            int low = Math.Min(rendered[offset], Math.Min(rendered[offset + 1], rendered[offset + 2]));
-                            int high = Math.Max(rendered[offset], Math.Max(rendered[offset + 1], rendered[offset + 2]));
-                            if (low > 30 && high - low <= 2)
-                            {
-                                whiteAbove |= y < 8;
-                                whiteBelow |= y > 8;
-                                top = Math.Min(top, y);
-                                bottom = Math.Max(bottom, y);
-                            }
-                        }
-                    Check(whiteAbove && whiteBelow && bottom - top >= 13,
-                        "The enlarged white warning did not straddle the channel's top edge.");
+                    var expected = new string?[3];
+                    expected[channel] = "CLIP";
+                    CheckWarningBands(chart, expected);
                     await Task.Delay(600);
                     Check(chart.ClippingWarningOpacity(channel) == 1, "The warning disappeared while clipping continued.");
                     frame.UpdateBitmap(live);

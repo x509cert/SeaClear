@@ -1,4 +1,6 @@
 using System.IO;
+using System.Windows;
+using System.Windows.Controls;
 using DiveClear.App;
 
 namespace DiveClear.Tests;
@@ -13,7 +15,13 @@ internal static partial class Program
             var editor = new EditorViewModel();
             var window = new MainWindow(editor) { ConnectionStore = store };
             int warnings = 0;
-            window.ConfirmDiscardMediaEdits = () => { warnings++; return false; };
+            window.ConfirmDiscardMediaEdits = (exiting, changes) =>
+            {
+                warnings++;
+                Check(exiting && changes.SequenceEqual([new UnsavedEditChange("Exposure", "0 EV", "1 EV")]),
+                    "Exit did not describe the unsaved exposure change.");
+                return false;
+            };
             try
             {
                 window.Show();
@@ -35,7 +43,8 @@ internal static partial class Program
                 await editor.ExportAsync(copy);
                 Check(File.Exists(copy) && !editor.HasUnsavedMediaEdits, "Publishing the edited photo did not clear the warning.");
                 editor.RotateRight();
-                Check(editor.HasUnsavedMediaEdits, "Editing after export did not restore the warning.");
+                Check(editor.GetUnsavedMediaChanges().SequenceEqual([new UnsavedEditChange("Rotation", "0°", "90°")]),
+                    "The warning repeated edits already included in the exported photo.");
                 editor.UndoEdit();
                 Check(!editor.HasUnsavedMediaEdits, "Undo did not return to the exported edit.");
                 editor.RedoEdit();
@@ -50,6 +59,52 @@ internal static partial class Program
                 if (window.IsVisible)
                     window.Close();
             }
+        });
+
+        await TestAsync("Switching files shows net edits and keeps the file, folder, and selection until discard is confirmed", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "discard-edits");
+            string other = Path.Combine(folder, "other");
+            Directory.CreateDirectory(other);
+            string first = WriteWorkflowPhoto(Path.Combine(folder, "01.png"), 120, 100, 80);
+            WriteWorkflowPhoto(Path.Combine(folder, "02.png"), 120, 90, 60);
+            string next = WriteWorkflowPhoto(Path.Combine(other, "03.png"), 140, 90, 60);
+            var window = new MainWindow();
+            var editor = window.Editor;
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                await editor.OpenFolderAsync(folder);
+                editor.Exposure = 0.5;
+                editor.Exposure = 1;
+                editor.ShowOriginal = true;
+                bool discard = false;
+                int prompts = 0;
+                window.ConfirmDiscardMediaEdits = (exiting, changes) =>
+                {
+                    prompts++;
+                    var dialog = new UnsavedEditsWindow(editor.FileName, changes, exiting) { Owner = window };
+                    Check(!exiting && dialog.KeepEditingButton.IsDefault && dialog.KeepEditingButton.IsCancel
+                        && dialog.MediaName.Text == "01.png"
+                        && dialog.ChangesList.Items.Cast<UnsavedEditChange>().SequenceEqual([new("Exposure", "0 EV", "1 EV")]),
+                        "The leave dialog did not show the file and net change with a safe default.");
+                    dialog.ContentRendered += (_, _) => (discard ? dialog.DiscardButton : dialog.KeepEditingButton)
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    return dialog.ShowDialog() == true;
+                };
+                window.MediaRibbon.SetCurrentValue(ListBox.SelectedIndexProperty, 1);
+                await editor.OpenFolderAsync(other);
+                Check(prompts == 2 && editor.SourcePath == first && editor.FolderPath == folder && editor.CanUndoEdit
+                    && editor.SelectedMediaIndex == 0 && window.MediaRibbon.SelectedIndex == 0 && editor.Exposure == 1,
+                    "Declining navigation changed the ribbon, folder, or edited file.");
+                discard = true;
+                await editor.OpenFolderAsync(other);
+                Check(prompts == 3 && editor.SourcePath == next && !editor.HasUnsavedMediaEdits,
+                    "Confirmed folder navigation asked twice or retained the previous edits.");
+                await editor.LoadAsync(first);
+                Check(prompts == 3, "Switching away from an unedited photo prompted.");
+            }
+            finally { window.ConfirmDiscardMediaEdits = null; window.Close(); }
         });
 
         await TestAsync("Edit history groups slider gestures, restores linked channels, and branches only on real edits", async () =>
@@ -166,6 +221,10 @@ internal static partial class Program
             Check(editor.CorrectionKeyframes.Count == 1, "Seeking introduced a history action ahead of Remove keyframe.");
             editor.CutVideoAt(0.5, cutLeft: true);
             await WaitForPreview(editor);
+            var changes = editor.GetUnsavedMediaChanges();
+            Check(changes.Any(change => change == new UnsavedEditChange("Trim start", "00:00:00.000", "00:00:00.500"))
+                && changes.Any(change => change.Label == "Keyframe 00:00:01.000" && change.After == "Removed"),
+                "The change list omitted the video trim or removed correction keyframe.");
             Check(editor.VideoMinimum == 0.5, "The video trim was not applied.");
             Check(editor.VideoTrimLabel.Contains("Start 00:00:00.500") && editor.VideoTrimLabel.Contains("Keeping 00:00:01.500"),
                 "The trim label did not report the retained duration.");

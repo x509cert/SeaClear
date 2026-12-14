@@ -663,6 +663,9 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         finally { IsBusy = false; }
         if (disposed)
             return false;
+        if (!openAsSaved && items.Any(item => !IsBackgroundExportPending(item.Path) && (item.IsVideo ? showVideos : showPhotos))
+            && ConfirmMediaSwitch?.Invoke() == false)
+            return false;
         if (openAsSaved)
         {
             // Only replace the current review list if the exact published copy can be opened.
@@ -696,7 +699,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         else
         {
             int selectIndex = selectPath is null ? -1 : IndexOfMedia(Path.GetFullPath(selectPath));
-            await SelectMediaAsync(Math.Max(selectIndex, 0));
+            await SelectMediaAsync(Math.Max(selectIndex, 0), confirmSwitch: false);
         }
         if (!disposed)
         {
@@ -749,11 +752,13 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         NotifyFolder();
     }
 
-    public async Task SelectMediaAsync(int index)
+    public Task SelectMediaAsync(int index) => SelectMediaAsync(index, confirmSwitch: true);
+
+    private async Task SelectMediaAsync(int index, bool confirmSwitch)
     {
         if (!CanOpen || disposed || index < 0 || index >= MediaItems.Count || index == selectedMediaIndex)
             return;
-        if (await LoadMediaAsync(MediaItems[index].Path))
+        if (await LoadMediaAsync(MediaItems[index].Path, confirmSwitch: confirmSwitch))
         {
             selectedMediaIndex = index;
             StartPreload(index + 1);
@@ -935,7 +940,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         Notify(nameof(FolderCompleteYouTubeLabel));
     }
 
-    private async Task<bool> LoadMediaAsync(string path, bool openAsSaved = false)
+    private async Task<bool> LoadMediaAsync(string path, bool openAsSaved = false, bool confirmSwitch = true)
     {
         if (IsBusy || disposed)
             return false;
@@ -944,6 +949,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Status = $"{Path.GetFileName(path)} is still exporting in the background. It reopens here if that export fails or is canceled.";
             return false;
         }
+        if (confirmSwitch && ConfirmMediaSwitch?.Invoke() == false)
+            return false;
         openAsSaved |= path.EndsWith(AiPhotoCorrection.CopySuffix, StringComparison.OrdinalIgnoreCase)
             && AiPhotoCorrection.IsOutputFolder(Path.GetDirectoryName(Path.GetFullPath(path))!);
         PausePlayback();
@@ -1356,6 +1363,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             throw new ArgumentOutOfRangeException(nameof(action));
         if (!CanReview || sourcePath is null || disposed)
             return;
+        if (action is ReviewAction.KeepAsIs or ReviewAction.Delete && ConfirmMediaSwitch?.Invoke() == false)
+            return;
         string source = sourcePath;
         var editToExport = action == ReviewAction.KeepCorrected && existingExport is null ? CaptureEditState() : null;
         var snapshot = settings;
@@ -1526,14 +1535,18 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         ArgumentNullException.ThrowIfNull(entry);
         if (!CanOpen || disposed)
             return false;
+        bool restoredForOpen = false;
         if (entry.State == FileActivityState.Recycled && entry.RecycledItem is { } recycledItem)
         {
+            if (ConfirmMediaSwitch?.Invoke() == false)
+                return false;
             IsBusy = true;
             Status = $"Restoring {entry.FileName} from the Recycle Bin...";
             try
             {
                 string restored = await RecycleBinService.RestoreAsync(entry.Path, recycledItem);
                 ActivityLog.MarkRestored(recycledItem, restored);
+                restoredForOpen = true;
             }
             catch (Exception ex) when (IsPhotoError(ex))
             {
@@ -1555,10 +1568,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         int index = MediaItems.ToList().FindIndex(item => string.Equals(item.Path, entry.Path, StringComparison.OrdinalIgnoreCase));
         if (index >= 0)
         {
-            await SelectMediaAsync(index);
+            await SelectMediaAsync(index, confirmSwitch: !restoredForOpen);
             return selectedMediaIndex == index;
         }
-        if (!await LoadMediaAsync(entry.Path))
+        if (!await LoadMediaAsync(entry.Path, confirmSwitch: !restoredForOpen))
             return false;
         selectedMediaIndex = -1;
         NotifyFolder();

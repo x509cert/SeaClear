@@ -14,12 +14,24 @@ public sealed partial class EditorViewModel
     private CancellationTokenSource? referenceMatchCancellation;
     private bool applyingReferenceMatch;
     private double referenceMatchStrength = 100;
+    private int? referenceMatchProgressPercent;
     private BitmapSource? referenceMatchPreview;
     private string referenceMatchStatus = "Choose a frame whose color you like, then use it as the reference.";
 
     public bool CanCaptureColorReference => CanSetCorrectionKeyframe;
     public bool CanMatchColorReference => CanAnalyzeClip && colorReference is not null;
     public bool IsMatchingColor => referenceMatchCancellation is not null;
+    public int? ReferenceMatchProgressPercent
+    {
+        get => referenceMatchProgressPercent;
+        private set
+        {
+            if (referenceMatchProgressPercent == value)
+                return;
+            referenceMatchProgressPercent = value;
+            Notify();
+        }
+    }
     private bool isColorMatchComplete;
     public bool IsColorMatchComplete
     {
@@ -65,6 +77,7 @@ public sealed partial class EditorViewModel
         using var cancellation = new CancellationTokenSource();
         referenceMatchCancellation = cancellation;
         IsColorMatchComplete = false;
+        ReferenceMatchProgressPercent = null;
         IsBusy = true;
         NotifyReferenceMatch();
         try
@@ -123,6 +136,7 @@ public sealed partial class EditorViewModel
         using var cancellation = new CancellationTokenSource();
         referenceMatchCancellation = cancellation;
         IsColorMatchComplete = false;
+        ReferenceMatchProgressPercent = 0;
         IsBusy = true;
         NotifyReferenceMatch();
         try
@@ -142,13 +156,17 @@ public sealed partial class EditorViewModel
                 }
                 finally { FrameBufferCache.Return(pixels); }
             }
-            string ProgressText(int done) => $"Matching color: {done} of {samples.Length} frames. Cancel or press Esc to stop.";
-            ReferenceMatchStatus = Status = ProgressText(0);
-            IProgress<int> progress = new Progress<int>(done =>
+            int planned = samples.Length, lastReported = -1;
+            void ReportSampling(int done)
             {
-                if (!disposed && ReferenceEquals(referenceMatchCancellation, cancellation) && !cancellation.IsCancellationRequested)
-                    ReferenceMatchStatus = Status = ProgressText(done);
-            });
+                if (done <= lastReported || disposed || !ReferenceEquals(referenceMatchCancellation, cancellation) || cancellation.IsCancellationRequested)
+                    return;
+                lastReported = done;
+                ReferenceMatchProgressPercent = (int)(50d * done / planned);
+                ReferenceMatchStatus = Status = $"Matching color: {done} of {planned} frames. Cancel or press Esc to stop.";
+            }
+            ReportSampling(0);
+            IProgress<int> progress = new Progress<int>(ReportSampling);
             await Parallel.ForEachAsync(Enumerable.Range(0, samples.Length), new ParallelOptions
             {
                 CancellationToken = cancellation.Token,
@@ -161,10 +179,12 @@ public sealed partial class EditorViewModel
                     Interlocked.Increment(ref limited);
                 progress.Report(Interlocked.Increment(ref completed));
             });
+            ReportSampling(planned);
             var analyzed = samples.Select((sample, i) => (Sample: sample, Before: bases[i], Matched: fits[i]))
                 .ToDictionary(item => item.Sample.Seconds);
             var intervals = new Queue<(double Left, double Right)>(samples.Zip(samples.Skip(1),
                 (left, right) => (left.Seconds, right.Seconds)));
+            double refinedSeconds = 0;
             while (intervals.TryDequeue(out var interval) && analyzed.Count < ClipAnalysis.MaximumSamples * 4)
             {
                 cancellation.Token.ThrowIfCancellationRequested();
@@ -172,24 +192,29 @@ public sealed partial class EditorViewModel
                 var right = analyzed[interval.Right];
                 static double Difference(CorrectionSettings a, CorrectionSettings b) => Math.Max(Math.Abs(a.RedGain - b.RedGain),
                     Math.Max(Math.Abs(a.GreenGain - b.GreenGain), Math.Abs(a.BlueGain - b.BlueGain)));
-                if (interval.Right - interval.Left <= 1.01 / source.FrameRate || Difference(left.Matched, right.Matched) < 0.06)
-                    continue;
+                double span = interval.Right - interval.Left;
                 double middle = Math.Round((interval.Left + interval.Right) / 2 * source.FrameRate) / source.FrameRate;
-                if (middle <= interval.Left || middle >= interval.Right || analyzed.ContainsKey(middle))
-                    continue;
-                var basis = timeline?.Evaluate(middle, previousSettings) ?? previousSettings;
-                var fit = await FitAt(middle, basis, cancellation.Token);
-                if (fit.IsLimited)
-                    limited++;
-                analyzed.Add(middle, (new(middle, false), basis, fit.Settings));
-                ReferenceMatchStatus = Status = $"Refining color changes: {analyzed.Count} frames sampled. Cancel or press Esc to stop.";
-                var expected = new CorrectionTimeline([new(interval.Left, left.Matched), new(interval.Right, right.Matched)])
-                    .Evaluate(middle, basis);
-                if (Difference(expected, fit.Settings) > 0.025)
+                if (span > 1.01 / source.FrameRate && Difference(left.Matched, right.Matched) >= 0.06
+                    && middle > interval.Left && middle < interval.Right && !analyzed.ContainsKey(middle))
                 {
-                    intervals.Enqueue((interval.Left, middle));
-                    intervals.Enqueue((middle, interval.Right));
+                    ReferenceMatchStatus = Status = $"Refining color changes: {analyzed.Count} frames sampled. Cancel or press Esc to stop.";
+                    var basis = timeline?.Evaluate(middle, previousSettings) ?? previousSettings;
+                    var fit = await FitAt(middle, basis, cancellation.Token);
+                    if (fit.IsLimited)
+                        limited++;
+                    analyzed.Add(middle, (new(middle, false), basis, fit.Settings));
+                    var expected = new CorrectionTimeline([new(interval.Left, left.Matched), new(interval.Right, right.Matched)])
+                        .Evaluate(middle, basis);
+                    if (Difference(expected, fit.Settings) > 0.025)
+                    {
+                        intervals.Enqueue((interval.Left, middle));
+                        intervals.Enqueue((middle, interval.Right));
+                        continue;
+                    }
                 }
+                // Only settled spans count: a subdivided span is credited when its children finish.
+                refinedSeconds += span;
+                ReferenceMatchProgressPercent = Math.Min(99, 50 + (int)(50 * refinedSeconds / (last - first)));
             }
             var ordered = analyzed.Values.OrderBy(item => item.Sample.Seconds).ToArray();
             samples = ordered.Select(item => item.Sample).ToArray();
@@ -201,6 +226,7 @@ public sealed partial class EditorViewModel
                 return;
             referenceMatch = new(samples, bases, fits, previousKeys, previousSettings, limited);
             ApplyReferenceMatchStrength();
+            ReferenceMatchProgressPercent = 100;
             IsColorMatchComplete = true;
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
@@ -216,6 +242,8 @@ public sealed partial class EditorViewModel
         finally
         {
             referenceMatchCancellation = null;
+            if (!IsColorMatchComplete)
+                ReferenceMatchProgressPercent = null;
             IsBusy = false;
             NotifyReferenceMatch();
         }
@@ -273,6 +301,7 @@ public sealed partial class EditorViewModel
                 ReferenceMatchStatus = "Edits changed. Match clip again to enable live strength adjustment.";
             referenceMatch = null;
             IsColorMatchComplete = false;
+            ReferenceMatchProgressPercent = null;
         }
     }
 

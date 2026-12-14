@@ -52,7 +52,7 @@ To get through a large folder faster:
 
 - **Live original-versus-edited comparison.** Check the untouched source beside the correction, or switch between original and edited full-frame views. Video comparisons stay on the same frame so you judge the correction rather than a change in the scene.
 
-- **RGB parade, histogram, and clipping warnings.** Inspect channel balance, shadows, and highlights while editing or playing footage. White exclamation marks identify sustained clipping or overexposure in individual channels and fade after the condition clears.
+- **RGB parade, histogram, and clipping warnings.** A band above each affected channel identifies sustained highlight problems without covering the trace. **CLIP** means the channel has reached 255; **HIGH** means Protect highlights is compressing overexposed values. The band fades when the condition clears.
 
 - **Pixel-level inspection.** Hover over a photo or video to compare original and corrected RGB values and luminosity at the same point. Hold Shift to average a small area instead of sampling one pixel. To hide the popup in both the editor and fullscreen, clear **Configure > General > Show pixel inspector on hover** and select **Save general preferences**.
 
@@ -98,7 +98,7 @@ Click the **View** button above the preview to switch views. Each click moves to
 
 **Undo edit** (**Ctrl+Z**) and **Redo** (**Ctrl+Y**) recover correction, rotation, trim, and keyframe edits; one adjustment slider drag is one action. Moving the comparison divider does not change an edit or export. **Restore starting correction** reapplies the opening correction without changing rotation or trims. **Reset all edits** asks before clearing everything. **Undo file action** (**Ctrl+Shift+Z**) remains separate.
 
-SeaClear warns before exiting if the current photo or video has unsaved manual edits. Opening a file, playing a clip, or viewing the automatic opening correction does not trigger the warning. To turn it off, clear **Warn before exiting with unsaved photo or video edits** in **Configure > General** and select **Save general preferences**.
+If you exit or switch files with unsaved edits, SeaClear lists what would be lost, including adjustment values, rotation, video trims, and correction keyframes. Choose **Keep editing** to stay on the current item. Playing or scrubbing a clip, changing the preview, and the automatic opening correction do not count as edits. To turn the warning off, clear **Warn before leaving a photo or video with unsaved edits** in **Configure > General** and select **Save general preferences**.
 
 To choose how SeaClear encodes exported videos, open **Configure > General > Video export encoder** and select **Save general preferences** after choosing. **Hardware** is the default and usually finishes faster. **Software** takes longer but can retain more detail in compressed footage. This choice does not change the preview or color correction.
 

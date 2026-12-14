@@ -5,6 +5,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using DiveClear.App;
 using DiveClear.Core;
 
@@ -499,6 +500,7 @@ internal static partial class Program
                 Button[] Presets() => FindVisuals<Button>((FrameworkElement)window.FindName("ScenePresets")).ToArray();
                 static string Name(Button button) => System.Windows.Automation.AutomationProperties.GetName(button);
                 var presets = Presets();
+                var accent = (System.Windows.Media.Brush)window.FindResource("AccentBrush");
                 Check(editor.SceneSuggestion?.Scene == DiveScene.DeepBlue && suggestion.IsVisible
                     && suggestion.Text.StartsWith("Suggested: Deep blue (", StringComparison.Ordinal)
                     && editor.Strength == 0 && editor.RedReconstruction == 0 && !editor.KeepWaterBlue && editor.Amount == 100,
@@ -506,10 +508,8 @@ internal static partial class Program
                 Check(presets.Select(button => (string)button.Content).SequenceEqual(DiveScenes.All.Select(DiveScenes.ShortName))
                     && presets.Select(Name).SequenceEqual(DiveScenes.All.Select(scene => DiveScenes.Name(scene) + " scene"
                         + (scene == DiveScene.DeepBlue ? " (suggested)" : "")))
-                    && presets[0].Background is System.Windows.Media.SolidColorBrush { Color: var highlight }
-                    && highlight == System.Windows.Media.Color.FromRgb(0x4D, 0xDC, 0xC3)
-                    && presets.Skip(1).All(button => button.Background != presets[0].Background),
-                    "The scene buttons did not list every preset or highlight only the suggested one.");
+                    && presets[0].Foreground == accent && presets.All(button => button.Background != accent),
+                    "The scene buttons did not distinguish the suggestion from keyboard focus.");
                 var badges = FindVisuals<TextBlock>(window).Where(text =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(text) == "ThumbnailScene" && text.IsVisible).Select(text => text.Text).ToArray();
                 Check(editor.MediaItems.Select(item => item.SceneLabel).SequenceEqual(new[] { "Deep blue", "Green water" })
@@ -522,11 +522,23 @@ internal static partial class Program
                 await WaitForPreview(editor);
                 byte[] before = ReadPixels(editor.EditedPreview!);
                 var expected = ColorProcessor.AutoFitRgb(frame.Pixels, frame.Width, frame.Height, DiveScenes.Apply(EditorSettings(editor), DiveScene.Reef));
-                presets[(int)DiveScene.Reef].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var reef = presets[(int)DiveScene.Reef];
+                reef.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var timer = Stopwatch.StartNew();
                 while (editor.IsBusy && timer.Elapsed < TimeSpan.FromSeconds(10))
                     await Task.Delay(20);
                 await WaitForPreview(editor);
+                Check(reef.IsKeyboardFocused && reef.Background == accent
+                    && presets.Where(button => button != reef).All(button => button.Background != reef.Background)
+                    && suggestion.Text.StartsWith("Suggested: Deep blue (", StringComparison.Ordinal),
+                    $"The pressed Reef preset did not retain the sole focus highlight: focus is on {Keyboard.FocusedElement}.");
+                foreach (var key in new[] { Key.Space, Key.Enter })
+                {
+                    var press = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(reef)!, Environment.TickCount, key)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                    reef.RaiseEvent(press);
+                    Check(!press.Handled, $"{key} on the focused preset was intercepted by a window shortcut.");
+                }
                 Check(editor.Strength == 75 && editor.RedReconstruction == 50 && editor.KeepWaterBlue && editor.Warmth == 0 && editor.Amount == 80
                     && ((CheckBox)window.FindName("KeepWaterBlueCheck")).IsChecked == true
                     && ReadPixels(editor.EditedPreview!).SequenceEqual(ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, expected))

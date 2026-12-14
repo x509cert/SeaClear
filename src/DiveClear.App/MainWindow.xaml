@@ -1103,7 +1103,8 @@
                                       AutomationProperties.AutomationId="ScopeVisibilityToggle"/>
                         <StackPanel x:Name="ScopeContent" Visibility="{Binding IsChecked, ElementName=ScopeVisibilityToggle, Converter={StaticResource BoolVisibility}}">
                         <DockPanel Margin="0,0,0,9">
-                            <TextBlock x:Name="ScopeCaption" DockPanel.Dock="Right" Text="{Binding PreviewLabel}" FontSize="9"
+                            <TextBlock x:Name="ScopeCaption" DockPanel.Dock="Right" Text="ORIGINAL" FontSize="9"
+                                       Visibility="{Binding ShowOriginal, Converter={StaticResource BoolVisibility}}"
                                        Foreground="#9EB2BE" VerticalAlignment="Center"/>
                             <CheckBox x:Name="ParadeOutlineToggle" DockPanel.Dock="Right" Content="Original outline" FontSize="10" Margin="0,0,10,0"
                                       VerticalAlignment="Center" IsChecked="{Binding ParadeOutlineEnabled}"
@@ -1135,7 +1136,7 @@
                             <local:RgbParadeControl x:Name="ParadeChart" Source="{Binding Preview}" FrameVersion="{Binding PreviewVersion}" RotationDegrees="{Binding RotationDegrees}"
                                 GhostVersion="{Binding OriginalVersion}"
                                 Height="180" AutomationProperties.Name="RGB parade" AutomationProperties.AutomationId="RgbParade"
-                                ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. A white ! warns of persistent clipping or overexposure compressed by Protect highlights; it stays visible until the condition clears, then fades over 0.5 seconds. Brighter traces mean more pixels. In either comparison view, Original outline draws a pastel outline of where the original's levels fall in each channel. Fully transparent pixels are excluded.">
+                                ToolTip="Separate R/G/B waveforms. Horizontal: image position within each channel. Vertical: sRGB signal level, 0-100%, not pixel count or calibrated IRE. CLIP above a channel means sustained clipping at 255; HIGH means Protect highlights is compressing overexposed values. Brighter traces mean more pixels. In either comparison view, Original outline draws a pastel outline of where the original's levels fall in each channel. Fully transparent pixels are excluded.">
                                 <local:RgbParadeControl.Style>
                                     <Style TargetType="local:RgbParadeControl">
                                         <Setter Property="ProtectHighlights" Value="{Binding ProtectHighlights}"/>
@@ -1209,9 +1210,12 @@
                                                         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding IsSuggested}" Value="True">
-                                                                    <Setter Property="Background" Value="#4DDCC3"/>
-                                                                    <Setter Property="Foreground" Value="#10252B"/>
+                                                                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
                                                                 </DataTrigger>
+                                                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                    <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+                                                                    <Setter Property="Foreground" Value="#10252B"/>
+                                                                </Trigger>
                                                             </Style.Triggers>
                                                         </Style>
                                                     </Button.Style>
@@ -1274,7 +1278,7 @@
                                                       ToolTip="Move all three gain sliders by the same amount, preserving their offsets. The group stops when any channel reaches 0% or 200%. Auto RGB still fits each channel independently."/>
                                             <CheckBox Content="Protect highlights" IsChecked="{Binding ProtectHighlights}" FontSize="11" VerticalAlignment="Center"
                                                       AutomationProperties.AutomationId="ProtectHighlights"
-                                                      ToolTip="Gently compress bright highlights to reduce clipping. This does not limit the RGB sliders: high gains can still create color casts or flatten highlight detail, and the white ! warning can still appear. Auto RGB enables this; it also protects later video frames. Disable to return to the original hard-clipping behavior."/>
+                                                      ToolTip="Gently compress bright highlights to reduce clipping. This does not limit the RGB sliders: high gains can still create color casts or flatten highlight detail. A HIGH band above a parade channel warns of compressed highlights. Auto RGB enables this; it also protects later video frames. Disable to return to the original hard-clipping behavior."/>
                                         </DockPanel>
                                     </StackPanel>
                                 </StackPanel>

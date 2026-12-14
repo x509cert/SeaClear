@@ -153,6 +153,9 @@ public sealed partial class EditorViewModel
             return 0;
 
         string? current = sourcePath;
+        if (current is not null && matchingItems.Any(item => string.Equals(item.Path, current, StringComparison.OrdinalIgnoreCase))
+            && ConfirmMediaSwitch?.Invoke() == false)
+            return 0;
         int firstIndex = matchingItems
             .Select(item => MediaItems.IndexOf(item))
             .Where(index => index >= 0)

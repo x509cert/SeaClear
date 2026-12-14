@@ -89,17 +89,25 @@ public partial class MainWindow : Window
     /// Asks whether to cancel unfinished YouTube uploads and exit. Null, as in automated tests, closes at once without asking.
     /// </summary>
     internal Func<bool>? ConfirmCancelYouTubeUploads { get; set; }
-    internal Func<bool>? ConfirmDiscardMediaEdits { get; set; }
+    internal Func<bool, IReadOnlyList<UnsavedEditChange>, bool>? ConfirmDiscardMediaEdits { get; set; }
+
+    private bool CanLeaveMedia(bool exiting)
+    {
+        if (!generalPreferences.WarnOnUnsavedEdits || ConfirmDiscardMediaEdits is not { } confirm)
+            return true;
+        var changes = Editor.GetUnsavedMediaChanges();
+        return changes.Count == 0 || confirm(exiting, changes);
+    }
 
     public MainWindow(EditorViewModel editor)
     {
         Editor = editor;
         InitializeComponent();
+        Editor.ConfirmMediaSwitch = () => CanLeaveMedia(exiting: false);
         if (App.IsInteractive)
         {
-            ConfirmDiscardMediaEdits = () => MessageBox.Show(this,
-                $"Exit without saving your edits to {Editor.FileName}?\n\nChoose No to keep editing. The original file is unchanged.",
-                "Unsaved edits", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+            ConfirmDiscardMediaEdits = (exiting, changes) => new UnsavedEditsWindow(Editor.FileName, changes, exiting)
+            { Owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive) ?? this }.ShowDialog() == true;
             ConfirmCancelExport = () => MessageBox.Show(this,
                 "An export is still running. Cancel it and exit SeaClear?\n\nThe original stays unchanged and the unfinished export is removed.",
                 "SeaClear", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
@@ -243,7 +251,7 @@ public partial class MainWindow : Window
             Close();
             return;
         }
-        if (generalPreferences.WarnOnUnsavedEdits && Editor.HasUnsavedMediaEdits && ConfirmDiscardMediaEdits?.Invoke() == false)
+        if (!CanLeaveMedia(exiting: true))
         {
             e.Cancel = true;
             return;
@@ -1457,8 +1465,14 @@ public partial class MainWindow : Window
     private async void AutoRgb_Click(object sender, RoutedEventArgs e) => await Editor.AutoFitRgbAsync();
     private async void ScenePreset_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is SceneChoice choice)
-            await Editor.ApplySceneAsync(choice.Scene);
+        if (sender is not Button { IsEnabled: true, DataContext: SceneChoice choice } button)
+            return;
+        button.Focus();
+        await Editor.ApplySceneAsync(choice.Scene);
+        // Applying temporarily disables the presets. Don't take focus back from another control or window.
+        if (button.IsEnabled && button.IsVisible && Window.GetWindow(button)?.IsActive == true
+            && (Keyboard.FocusedElement is null || Keyboard.FocusedElement is UIElement focused && button.IsDescendantOf(focused)))
+            button.Focus();
     }
     private void Editor_AutoRgbApplied(object? sender, EventArgs e)
     {
@@ -1884,7 +1898,7 @@ public partial class MainWindow : Window
     {
         if (VideoTimeline.ContextMenu.IsOpen || CancelEditorTool(e)
             || Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Enter or Key.Space
-                && (WorkingFolderLink.IsKeyboardFocused || PreviewViewButton.IsKeyboardFocused))
+                && (WorkingFolderLink.IsKeyboardFocused || PreviewViewButton.IsKeyboardFocused || ScenePresets.IsKeyboardFocusWithin))
             return;
         if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
         {

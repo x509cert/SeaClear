@@ -125,6 +125,8 @@ public sealed partial class EditorViewModel
             Status = $"Cannot undo: the Recycle Bin item for {Path.GetFileName(entry.Source)} is unknown. Restore it from the Recycle Bin.";
             return;
         }
+        if (ConfirmMediaSwitch?.Invoke() == false)
+            return;
         IsBusy = true;
         Status = $"Undo: {DescribeUndo(entry)}...";
         string restored;
@@ -202,13 +204,13 @@ public sealed partial class EditorViewModel
             int index = MediaItems.IndexOf(item);
             if (index >= 0)
             {
-                await SelectMediaAsync(index);
+                await SelectMediaAsync(index, confirmSwitch: false);
                 ReloadMissingThumbnails();
                 Status = result;
                 return;
             }
         }
-        if (await LoadMediaAsync(restored))
+        if (await LoadMediaAsync(restored, confirmSwitch: false))
         {
             selectedMediaIndex = -1;
             NotifyFolder();
