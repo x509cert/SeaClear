@@ -12,6 +12,7 @@ public sealed record VideoExportOptions
     public VideoExportFormat Format { get; init; }
     public VideoExportResolution Resolution { get; init; }
     public CorrectionTimeline? Corrections { get; init; }
+    public SubjectAdjustment? Subject { get; init; }
     /// <summary>Seconds to fade video in from black and audio in from silence; 0 disables the fade.</summary>
     public double FadeInSeconds { get; init; }
     /// <summary>Seconds to fade video out to black and audio out to silence; 0 disables the fade.</summary>

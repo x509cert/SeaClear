@@ -11,6 +11,54 @@ internal static partial class Program
 {
     private static async Task RunWorkspaceTests()
     {
+        await TestAsync("A pinned rotated edit stays fixed across files; the subject oval belongs only to its source", async () =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                editor.ConfirmMediaSwitch = () => true;
+                await editor.LoadAsync(CreateFixture("subject-photo.png", 120, 80));
+                editor.Reset();
+                editor.RotateRight();
+                window.AdvancedAdjustmentsToggle.IsChecked = true;
+                window.SubjectToggle.IsChecked = true;
+                editor.SubjectExposure = 1;
+                editor.SubjectWarmth = 35;
+                editor.BeginEdit();
+                editor.SetSubject(editor.Subject! with { X = 0.1 });
+                editor.SetSubject(editor.Subject! with { X = 0.05 });
+                editor.EndEdit();
+                editor.UndoEdit();
+                Check(editor.Subject?.X == 0.25, "Moving the oval was not a single undoable edit.");
+                editor.RedoEdit();
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                Check(window.SubjectOutline.IsVisible && window.SubjectOutline.Width > 0
+                    && editor.GetUnsavedMediaChanges().Any(change => change.Label == "Subject oval"),
+                    "The oval was missing from the preview or edit history.");
+                string output = Path.Combine(TemporaryDirectory, "subject-output.png");
+                await editor.ExportAsync(output);
+                var saved = PhotoService.Load(output, preview: false);
+                Check(saved.Width == 80 && saved.Height == 120 && saved.Pixels[(30 * 80 + 40) * 4 + 2] > 65
+                    && saved.Pixels[(105 * 80 + 40) * 4 + 2] == 65, "Export lost or misplaced the rotated oval.");
+                window.PinReferenceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var reference = editor.ComparisonPreview!;
+                Check(editor.HasPinnedReference && reference.IsFrozen && ReadPixels(reference).SequenceEqual(saved.Pixels),
+                    "The pin did not capture the corrected, rotated pixels.");
+                editor.PreviewViewIndex = 1;
+                await editor.LoadAsync(CreateFixture("reference-next.png", 120, 80));
+                editor.Exposure = -1;
+                await WaitForPreview(editor);
+                window.UpdateLayout();
+                Check(!editor.HasSubject && editor.IsSliderSplit && ReferenceEquals(window.OriginalPreviewImage.Source, reference)
+                    && ReadPixels(reference).SequenceEqual(saved.Pixels), "The next file overwrote the reference or inherited the oval.");
+                editor.TogglePinnedReference();
+                Check(ReferenceEquals(editor.ComparisonPreview, editor.OriginalPreview), "Unpin did not restore the original.");
+            }
+            finally { window.Close(); }
+        });
         await TestAsync("Workspace remembers adjustment and scope expansion without changing edits or calculating hidden scopes", async () =>
         {
             string path = Path.Combine(TemporaryDirectory, "workspace.json");

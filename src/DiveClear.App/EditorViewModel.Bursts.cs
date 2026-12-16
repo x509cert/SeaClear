@@ -87,7 +87,8 @@ public sealed partial class EditorViewModel
                 string savedPath;
                 try
                 {
-                    await Task.Run(() => PhotoService.Export(item.Path, temporary, snapshot, cancellation.Token, isCurrent ? rotation : 0));
+                    await Task.Run(() => PhotoService.Export(item.Path, temporary, snapshot, cancellation.Token,
+                        isCurrent ? rotation : 0, isCurrent ? editToExport.Subject : null));
                     cancellation.Token.ThrowIfCancellationRequested();
                     savedPath = ExportFileNames.Publish(temporary, Path.ChangeExtension(item.Path, extension), "");
                     InsertFolderItem(new MediaItem(savedPath), refresh: false);

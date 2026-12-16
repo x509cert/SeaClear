@@ -820,6 +820,22 @@ internal static partial class Program
     private static void RunCoreTests()
     {
         RunReferenceColorCoreTests();
+        Test("The subject oval feathers in linear light without changing alpha or the surrounding water", () =>
+        {
+            var input = Enumerable.Range(0, 121).SelectMany(i => new byte[] { 96, 96, 96, (byte)i }).ToArray();
+            var frame = new PhotoFrame(input, 11, 11, 96, 96);
+            var oval = new SubjectAdjustment(0, 0, 1, 1, Exposure: 1, Warmth: 1, Feather: 0.5);
+            var output = PhotoService.Correct(frame, CorrectionSettings.Neutral, subject: oval).Pixels;
+            int center = 60 * 4;
+            Check(output.AsSpan(0, 4).SequenceEqual(input.AsSpan(0, 4))
+                && output[center + 2] > output[center + 1] && output[center + 1] > output[center]
+                && output[center] > 96 && output[center + 18] > 96 && output[center + 18] < output[center + 2]
+                && Enumerable.Range(0, 121).All(i => output[i * 4 + 3] == i),
+                "Local warmth, falloff, or transparency changed unexpectedly.");
+            Check(PhotoService.Correct(frame, CorrectionSettings.Neutral with { Amount = 0 }, subject: oval).Pixels.SequenceEqual(input),
+                "Zero correction amount did not bypass the local edit.");
+            Throws<ArgumentOutOfRangeException>(() => (oval with { Feather = double.NaN }).Validate());
+        });
         Test("Neutral correction is byte-exact and non-mutating", () =>
         {
             var bytes = Enumerable.Range(0, 256).SelectMany(i => new byte[] { (byte)i, (byte)(255 - i), (byte)((i * 3) % 256), (byte)i }).ToArray();
@@ -3059,6 +3075,8 @@ internal static partial class Program
             });
             await TestAsync("Double-clicking slider handles restores only their neutral setting and preserves bindings", async () =>
             {
+                editor.IsEditingSubject = true;
+                window.UpdateLayout();
                 var adjustments = FindVisuals<AdjustmentControl>(window).ToArray();
                 var depth = FindVisuals<Slider>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "DepthSlider");
@@ -3168,7 +3186,7 @@ internal static partial class Program
             {
                 listener.Flush();
                 Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
-                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 18,
+                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 21,
                     "Not all interactive adjustment, comparison, and timeline sliders were rendered.");
             });
             Test("RGB chart renders all three channels and handles an empty histogram", () =>
@@ -3316,6 +3334,8 @@ internal static partial class Program
             });
             await TestAsync("Adjustment pane scrolls and dropdown labels have readable contrast", async () =>
             {
+                editor.IsEditingSubject = true;
+                window.UpdateLayout();
                 var viewer = FindVisuals<ScrollViewer>(window).Single(control => control.ScrollableHeight > 0);
                 viewer.ScrollToEnd();
                 await Task.Delay(40);
@@ -3393,6 +3413,7 @@ internal static partial class Program
                         "A dropdown label has light text on a light background.");
                 }
             });
+            editor.SetSubject(null);
             await RunVideoEditorTests(editor, window);
             Test("Video UI bindings resolve without errors", () =>
             {

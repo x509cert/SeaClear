@@ -404,8 +404,8 @@ internal static partial class Program
                 Check(groups.All(group => group.BorderThickness.Left > 0 && group.Background is not null)
                     && advanced.Header is ToggleButton { Content: "Advanced" } && !groups[0].IsDescendantOf(advanced)
                     && ((StackPanel)advanced.Content).Children.Cast<UIElement>().SequenceEqual(
-                        new UIElement[] { (Border)window.FindName("QuickAdjustmentsGroup"), groups[2], groups[1] }),
-                    "Advanced should group Quick adjustments, Underwater recovery, and RGB channel luminosity in that order, without gain.");
+                        new UIElement[] { window.QuickAdjustmentsGroup, window.SubjectGroup, groups[2], groups[1] }),
+                    "Advanced should group Quick adjustments, Subject oval, Underwater recovery, and RGB channel luminosity in that order, without gain.");
                 Check(window.FindName("DiveConditionsGroup") is null
                     && window.FindName("VideoExportGroup") is null
                     && FindVisuals<ComboBox>(groups[2]).Contains(depthUnit)
@@ -415,6 +415,8 @@ internal static partial class Program
                         .SequenceEqual(new[] { "Red luminosity (%)", "Green luminosity (%)", "Blue luminosity (%)" })
                     && FindVisuals<AdjustmentControl>(groups[2]).Select(value => value.Label)
                         .SequenceEqual(new[] { "Color recovery (%)", "Apply Red Filter (%)" })
+                    && FindVisuals<AdjustmentControl>(window.SubjectGroup).Select(value => value.Label)
+                        .SequenceEqual(new[] { "Oval EV", "Oval warmth", "Feather (%)" })
                     && FindVisuals<AdjustmentControl>((Border)window.FindName("QuickAdjustmentsGroup")).Select(value => value.Label)
                         .SequenceEqual(new[] { "Exposure (EV)", "Warmth", "Tint", "Saturation", "Contrast", "Haze reduction (%)" }),
                     "The adjustment groups separated related settings or included unrelated controls.");

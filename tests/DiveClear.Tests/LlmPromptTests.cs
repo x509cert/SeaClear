@@ -770,7 +770,8 @@ internal static partial class Program
                 Check(!button.IsEnabled && (string)button.Content == "Restoration Advice" && !editor.CanGatherLlmPrompt,
                     "LLM prompt was available without media.");
 
-                var adjustments = FindLogical<AdjustmentControl>(window).ToArray();
+                var adjustments = FindLogical<AdjustmentControl>(window)
+                    .Except(FindLogical<AdjustmentControl>(window.SubjectGroup)).ToArray();
                 var ranged = LlmPromptBuilder.Controls.Where(control => control.Minimum is not null).ToArray();
                 Check(adjustments.Length == ranged.Length, $"{adjustments.Length} adjustment controls for {ranged.Length} described ranges.");
                 for (int i = 0; i < ranged.Length; i++)

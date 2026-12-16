@@ -69,6 +69,8 @@ public partial class CompactPlaybackWindow : Window
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (DataContext is EditorViewModel active && VideoTransportBar.HandleReviewKey(active, e))
+            return;
         if (e.Key == Key.P && Keyboard.Modifiers == ModifierKeys.None && DataContext is EditorViewModel { CanPlay: true } editor)
         {
             if (!e.IsRepeat)

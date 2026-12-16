@@ -65,6 +65,8 @@ public partial class FullscreenWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (VideoTransportBar.HandleReviewKey(editor, e))
+            return;
         if (e.Key is Key.Z or Key.Y && Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (!e.IsRepeat)

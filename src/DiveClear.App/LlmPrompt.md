@@ -35,7 +35,7 @@ How these map to SeaClear:
 
 - Underwater recovery order: SeaClear uses `path = depth_m * (1 - dive_light / 100) + subject_distance_m`. Depth is dimmed and changes nothing until Color recovery (%) (or Apply Red Filter (%)) is above 0%. Always put Color recovery (%) at the top of the Underwater recovery list before Depth. Water type, Dive light / strobe, and Subject distance have no controls: Deep blue, Blue water, and Reef set blue water, Green water sets green water, and Close-up / night and Shallow / hazy keep the current water type. The Close-up / night scene preset sets the dive light and subject distance to 80% and 0.5 m, and every other scene preset sets 0% and 2 m.
 - Usable vs. missing red: When red holds real signal, restore it with Color recovery (%) and Red (%) gain. When red is essentially missing (absent or mostly noise), tell the user honestly that true color cannot be recovered: no settings will pull a real color image out of an empty red channel. Apply Red Filter (%) only fabricates an estimated warm tone from green and blue, so keep expectations realistic (or suggest keeping the shot cooler, focusing on contrast/haze, or moving on rather than chasing impossible color).
-- Mixed light: SeaClear has no masks. The Close-up / night scene preset's dive light weakens the depth compensation for the whole frame; it cannot protect a lit foreground alone. Choose global values that keep lit subjects natural, and report the `protect` flags as advice.
+- Mixed light: The Close-up / night preset reduces depth compensation for the whole frame. It cannot protect the foreground alone. Choose global values that keep lit subjects natural. Report the `protect` flags as advice.
 - Overcorrection: watch for open water turning gray or purple, magenta highlights, and clipped red. Protect highlights rolls values above level 230 off toward level 250 instead of clipping them.
 {{#video}}
 - Video: numeric settings blend linearly between correction keyframes, and Water type and Protect highlights change when the next keyframe is reached, so a gradual change needs only a few keyframes.
@@ -65,7 +65,9 @@ SeaClear opened this file with neutral grading (Color recovery, Contrast, Satura
 
 ## What SeaClear can do
 
-SeaClear applies one global correction to every pixel of 8-bit sRGB frames; it has no masks or local adjustments.
+SeaClear applies one global correction to every pixel of an 8-bit sRGB frame.
+After this correction, **Advanced > Edit subject oval** can adjust one area. The oval stays in the same position throughout a video.
+If the subject stays inside that area, you can suggest the oval in `seaclear_steps` only. Describe where to draw it. Use **Oval EV** (-3 to 3), **Oval warmth** (-100 to 100), and **Feather (%)** (0 to 100, default 40). Do not add oval settings to the global correction JSON.
 {{#video}}
 Keyframes change the correction over time.
 {{/video}}
@@ -88,7 +90,7 @@ How the light path sets the strength of Color recovery (channel multipliers at C
 
 The Adjustments pane starts with the Scene section: six built-in presets (Deep blue, Blue water, Reef, Close-up / night, Green water, Shallow / hazy), a suggested preset measured from the opening frame, and Correction amount (%). A preset sets Color recovery, Apply Red Filter, Keep water blue, Contrast, Saturation, Haze reduction, Dive light / strobe, and Subject distance (80% and 0.5 m for Close-up / night, otherwise 0% and 2 m), and sometimes Water type; it resets Warmth, Tint, Exposure, Red source, and luminosity, keeps Depth and Correction amount, and then runs Auto RGB. Water type, Dive light / strobe, Subject distance, and Red source: green have no controls of their own, so a Scene preset is the only way to change them. Below the Scene section are collapsible sections. Channel controls: gain (%) comes first, with Pick neutral, Auto RGB, the three gain percentages, Link RGB, and Protect highlights. Advanced, collapsed when SeaClear starts, holds Quick adjustments (Exposure, Warmth, Tint, Saturation, Contrast, and Haze reduction), Underwater recovery (Color recovery (%), Apply Red Filter (%), Keep water blue, and Depth with an ft / m unit list), and RGB channel luminosity (three luminosities and Link RGB). Color recovery (%) or Apply Red Filter (%) must be above 0% for Depth to work. Gain readouts always show editable percentages, not measured image averages. Measured changes (0-255) is available only in Diagnostics (Alt+D), separate from the adjustment controls.
 
-Controls, in the order the Adjustments pane shows them, followed by the values only Scene presets set (the JSON keys are those of Response format and Current SeaClear state):
+The table lists the global controls and the values that only Scene presets set. It uses the JSON keys from Response format and Current SeaClear state:
 
 {{controls_table}}
 
@@ -105,7 +107,7 @@ Tools:
 - Also: rotate in 90-degree steps, Set start/end to trim a video, collapsible RGB parade and histogram scopes, Original / Split / Edited views, and a pixel inspector. Ctrl+Z undoes one edit; Ctrl+Y redoes it. Restore starting correction reapplies the opening correction and clears keyframes without changing rotation or trims. Reset all edits sets every control to its No change value (Depth 15 m, Subject distance 2 m, Blue water) and clears rotation, keyframes, and trims after confirmation.
 - Export (Save edited): photos as JPEG (quality 95) or PNG at full resolution; videos as H.264 (CRF 18, or NVIDIA NVENC CQ 18), HEVC (CRF 20 or CQ 20), or lossless RGB, at the original size or fitted within 4K, 1080p, or 720p without enlarging. The source file's pixels are never modified.
 
-Not available in SeaClear (put these in `beyond_seaclear`): masks or local adjustments, curves, HSL or hue-specific adjustments, noise reduction, sharpening, crop or straighten, backscatter or particle removal, LUTs, stabilization, and HDR or 10-bit output.
+Not available in SeaClear (put these in `beyond_seaclear`): masks other than the stationary subject oval, curves, HSL or hue-specific adjustments, noise reduction, sharpening, crop or straighten, backscatter or particle removal, LUTs, stabilization, and HDR or 10-bit output.
 
 ## Response format
 
@@ -183,7 +185,7 @@ Rules:
 - To convert generic advice, a red rebuild of `from_green` = fg and `from_blue` = fb becomes `apply_red_filter = 100 * k / ((1 - exp(-path / L)) * (1 - light))` with `k = fg + fb`, at most 1. SeaClear sets the green share `s` from Water type (0.7 in blue water, 0.3 in green water); it cannot be set directly. SeaClear then computes `R' = (1 - k) * R + k * (s * G + (1 - s) * B)` in linear light wherever red is below that estimate, the same as a channel-mixer row. If the result exceeds 100, use 100 and expect a weaker rebuild; a larger Depth strengthens it but also strengthens Color recovery.
 - Other generic parameters: temperature shift -> `warmth`; tint shift -> `tint` (positive is magenta); black point -> a negative `rgb_luminosity`, or a positive one to lift shadows; white point -> `rgb_gain` with `protect_highlights`; gamma -> `exposure_ev` and `contrast`; saturation multiplier m -> `saturation = 100 * (m - 1)`; dehaze d (0-1) -> `haze_reduction = 50 * d`.
 - Auto RGB overwrites all three RGB gains and luminosities and turns on Protect highlights; Pick neutral overwrites the three gains. To use one, set `click_auto_rgb_last` to true or give `pick_neutral_target`, not both, and make that click the last step in `seaclear_steps`. Your `rgb_gain` and `rgb_luminosity` are then only your estimate of its result.
-- `protect` is advice only, because SeaClear has no masks. If `lit_foreground` or `water_background` is true, size the global correction so that region still looks natural, and describe a masked fix in `beyond_seaclear`.
+- `protect` is advice only. If `lit_foreground` or `water_background` is true, keep that region natural with the global correction. Describe any fix that requires a different mask in `beyond_seaclear`.
 {{#photo}}
 - For this photo, return exactly one keyframe with `timestamp_s` 0.
 {{/photo}}
