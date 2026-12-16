@@ -23,7 +23,7 @@ public partial class BackgroundExportsWindow : Window
         if (!exitPrompt)
         {
             Title = "SeaClear | Export queue";
-            DetailText.Text = "Video exports run one at a time. Each is published to Corrected, and its original moved to Original, "
+            DetailText.Text = "Video exports run one at a time. Each source is renamed .original in its own folder "
                 + "only after it succeeds. Canceling keeps the originals and returns them to the file ribbon.";
             ExitButton.Content = "Cancel all";
             ExitButton.ToolTip = "Cancel every queued and running export. Their originals stay in place.";

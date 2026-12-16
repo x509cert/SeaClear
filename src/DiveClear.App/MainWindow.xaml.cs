@@ -724,9 +724,8 @@ public partial class MainWindow : Window
 
     private void OpenCorrectedFolder_Click(object sender, RoutedEventArgs e)
     {
-        string corrected = Path.Combine(Editor.WorkingFolder, "Corrected");
-        if (Directory.Exists(corrected))
-            StartExternalProcess(CreateFileLocationStartInfo(null, corrected));
+        if (Directory.Exists(Editor.WorkingFolder))
+            StartExternalProcess(CreateFileLocationStartInfo(null, Editor.WorkingFolder));
     }
 
     private void MissingRedNotice_Click(object sender, MouseButtonEventArgs e)
@@ -1750,8 +1749,7 @@ public partial class MainWindow : Window
     {
         string extension = Editor.IsVideo ? ".mp4"
             : Path.GetExtension(Editor.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
-        return Path.Combine(Editor.WorkingFolder, "Corrected",
-            Path.GetFileNameWithoutExtension(Editor.FileName) + extension);
+        return Path.Combine(Editor.WorkingFolder, Path.GetFileNameWithoutExtension(Editor.FileName) + extension);
     }
 
     private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

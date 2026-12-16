@@ -12,7 +12,7 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
                 <CheckBox x:Name="IncludeSubfoldersBox" Content="Include subfolders" IsChecked="True" Foreground="#E8F0F4"
                           VerticalAlignment="Center" Margin="0,0,12,0" Click="IncludeSubfolders_Click"
-                          ToolTip="Also show starred items in subfolders, such as Corrected and Unchanged"
+                          ToolTip="Also show starred items in subfolders"
                           AutomationProperties.AutomationId="StarredIncludeSubfolders"/>
                 <Button Content="Change folder..." Click="ChangeFolder_Click" Padding="10,5"
                         AutomationProperties.AutomationId="StarredChangeFolder"/>

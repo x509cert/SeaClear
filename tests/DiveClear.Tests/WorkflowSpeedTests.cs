@@ -179,6 +179,27 @@ internal static partial class Program
             Check(File.Exists(first), "Preloading changed the source files.");
         });
 
+        await TestAsync("Show processed recognizes final markers only, combines with media filters and excludes unfinished videos", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "processed ribbon");
+            string source = WriteWorkflowPhoto(Path.Combine(folder, "01.corrected.reef.png"), 90, 160, 50);
+            foreach (string name in new[] { "02.CORRECTED.png", "03.approved.png", "04.original.png" })
+                File.Copy(source, Path.Combine(folder, name));
+            File.WriteAllText(Path.Combine(folder, $".seaclear-export-{Guid.NewGuid():N}.mp4.{Guid.NewGuid():N}.mp4"), "in progress");
+            using var editor = new EditorViewModel();
+            await editor.OpenFolderAsync(folder);
+            Check(editor.MediaItems.Single().Path == source, "Processed or temporary files appeared in the review queue.");
+            editor.ShowProcessed = true;
+            Check(editor.MediaItems.Count == 4 && editor.SelectedMediaIndex == 0, "Showing processed files lost a photo or exposed an unfinished video.");
+            await editor.MoveMediaAsync(1);
+            Check(editor.FileName == "02.CORRECTED.png", "Navigation skipped a visible processed photo.");
+            editor.ShowProcessed = false;
+            Check(editor.SelectedMediaIndex == -1 && editor.FileName == "02.CORRECTED.png" && editor.MediaItems.Single().Path == source,
+                "Hiding the selected edit changed the preview or left a stale selection.");
+            await editor.MoveMediaAsync(1);
+            Check(editor.SourcePath == source, "Navigation did not return to the unprocessed photo.");
+        });
+
         await TestAsync("Undo reverses Save edited and Keep original moves, recycles the saved edit, and reopens the item", async () =>
         {
             string folder = Path.Combine(TemporaryDirectory, "workflow undo");
@@ -194,11 +215,14 @@ internal static partial class Program
             Check(!editor.CanUndoReview && editor.UndoReviewToolTip.Contains("Nothing to undo"), "Undo was available before any review.");
             editor.Warmth = 20;
             await editor.ReviewAsync(ReviewAction.KeepCorrected);
-            string saved = Path.Combine(folder, "Corrected", "01.png");
+            string saved = Path.Combine(folder, "01.corrected.png");
             Check(File.Exists(saved) && !File.Exists(first) && editor.FileName == "02.png" && editor.CanUndoReview
                 && editor.UndoReviewToolTip.Contains("01.png"), "Save edited did not offer an undo.");
+            editor.ShowProcessed = true;
+            Check(editor.MediaItems.Count == 4 && editor.MediaItems[editor.SelectedMediaIndex].FileName == "02.png",
+                "The processed filter did not reveal both saved files in the current folder.");
             await editor.UndoReviewAsync();
-            Check(File.ReadAllBytes(first).SequenceEqual(original) && !File.Exists(Path.Combine(folder, "Original", "01.png"))
+            Check(File.ReadAllBytes(first).SequenceEqual(original) && !File.Exists(Path.Combine(folder, "01.original.png"))
                 && recycled.SequenceEqual([saved]) && !File.Exists(saved)
                 && editor.FileName == "01.png" && editor.SelectedMediaIndex == 0 && editor.MediaItems.Count == 3
                 && editor.Warmth == 0 && !editor.CanUndoReview,
@@ -206,9 +230,10 @@ internal static partial class Program
             Check(editor.ActivityLog.Entries.Any(entry => entry.Kind == FileActivityKind.Recycled
                 && string.Equals(entry.Path, saved, StringComparison.OrdinalIgnoreCase)), "The recycled saved edit was not logged.");
             await editor.ReviewAsync(ReviewAction.KeepAsIs);
-            Check(File.Exists(Path.Combine(folder, "Unchanged", "01.png")) && editor.FileName == "02.png", "Keep original did not move the file.");
+            Check(File.Exists(Path.Combine(folder, "01.approved.png")) && editor.FileName == "02.png"
+                && editor.MediaItems[0].FileName == "01.approved.png", "Keep original did not rename the file and advance.");
             await editor.UndoReviewAsync();
-            Check(File.ReadAllBytes(first).SequenceEqual(original) && !File.Exists(Path.Combine(folder, "Unchanged", "01.png"))
+            Check(File.ReadAllBytes(first).SequenceEqual(original) && !File.Exists(Path.Combine(folder, "01.approved.png"))
                 && editor.FileName == "01.png" && editor.MediaItems.Count == 3,
                 "Undoing Keep original did not move the file back and reopen it.");
             await editor.ReviewAsync(ReviewAction.Delete);
@@ -291,10 +316,11 @@ internal static partial class Program
                     $"Saving the burst did not finish and move on: {editor.Status}");
                 foreach (string name in names.Take(3))
                 {
-                    string output = Path.Combine(folder, "Corrected", Path.ChangeExtension(name, ".png"));
-                    var expected = PhotoService.Correct(PhotoService.Load(Path.Combine(folder, "Original", name), false), settings);
+                    string output = Path.Combine(folder, Path.ChangeExtension(name, ".corrected.png"));
+                    string original = Path.Combine(folder, Path.ChangeExtension(name, ".original" + Path.GetExtension(name)));
+                    var expected = PhotoService.Correct(PhotoService.Load(original, false), settings);
                     Check(File.Exists(output) && PhotoService.Load(output, false).Pixels.SequenceEqual(expected.Pixels)
-                        && File.ReadAllBytes(Path.Combine(folder, "Original", name)).SequenceEqual(originals[name])
+                        && File.ReadAllBytes(original).SequenceEqual(originals[name])
                         && !File.Exists(Path.Combine(folder, name)),
                         $"Burst photo {name} was not saved with the shared correction and archived.");
                 }
@@ -399,18 +425,17 @@ internal static partial class Program
                 editor.PausePlayback();
                 editor.Warmth = 20;
                 await WaitForPreview(editor);
-                string corrected = Path.Combine(folder, "Corrected");
                 ChooseExportName(window, archive: true);
-                await window.ExportWithCompletionAsync(Path.Combine(corrected, "01-clip.mp4"));
+                await window.ExportWithCompletionAsync(first);
                 Check(editor.FileName == "02-clip.mp4" && editor.CanEdit
                     && editor.MediaItems.All(item => item.FileName != "01-clip.mp4"),
                     $"Archiving a video did not move straight on to the next item: {editor.Status}");
                 editor.PausePlayback();
                 await editor.BackgroundExportsCompleted;
                 window.UpdateLayout();
-                string[] outputs = Directory.GetFiles(corrected);
-                Check(outputs.Length == 1 && Path.GetFileName(outputs[0]).StartsWith("01-clip.", StringComparison.Ordinal)
-                    && !File.Exists(first) && File.ReadAllBytes(Path.Combine(folder, "Original", "01-clip.mp4")).SequenceEqual(original)
+                string[] outputs = Directory.GetFiles(folder, "*.corrected.mp4");
+                Check(outputs.Length == 1 && Path.GetFileName(outputs[0]) == "01-clip.48p.corrected.mp4"
+                    && !File.Exists(first) && File.ReadAllBytes(Path.Combine(folder, "01-clip.48p.original.mp4")).SequenceEqual(original)
                     && !editor.HasBackgroundExports && editor.BackgroundExportStatus.StartsWith("Background: Saved", StringComparison.Ordinal)
                     && ((TextBlock)window.FindName("BackgroundExportText")).IsVisible
                     && !((Button)window.FindName("CancelBackgroundExportsButton")).IsVisible
@@ -424,7 +449,7 @@ internal static partial class Program
                 var gate = new TaskCompletionSource();
                 editor.BackgroundExportGate = gate.Task;
                 ChooseExportName(window, archive: true);
-                await window.ExportWithCompletionAsync(Path.Combine(corrected, "02-clip.mp4"));
+                await window.ExportWithCompletionAsync(second);
                 Check(editor.HasBackgroundExports && editor.FileName == "03-photo.png", "The second video was not queued.");
                 var prompt = await OpenExitPrompt(window);
                 var rows = (StackPanel)prompt.FindName("JobPanel");
@@ -469,7 +494,7 @@ internal static partial class Program
                     "The open export queue did not update when its jobs were canceled.");
                 ((Button)queue.FindName("StayButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(!queue.IsVisible && window.ExportQueueWindow is null && window.IsVisible, "Closing the export queue failed.");
-                Check(File.Exists(second) && Directory.GetFiles(corrected).Length == 1
+                Check(File.Exists(second) && Directory.GetFiles(folder, "*.corrected.mp4").Length == 1
                     && editor.MediaItems.Any(item => item.FileName == "02-clip.mp4") && editor.FileName == "03-photo.png"
                     && editor.BackgroundExportStatus.Contains("canceled", StringComparison.OrdinalIgnoreCase),
                     $"Canceling the background export lost or published the video: {editor.BackgroundExportStatus}");
@@ -477,20 +502,20 @@ internal static partial class Program
                 await editor.UndoReviewAsync();
                 await WaitUntil(() => !editor.IsBusy, "Undo did not finish.");
                 Check(File.ReadAllBytes(first).SequenceEqual(original) && recycled.Count == 1 && editor.FileName == "01-clip.mp4"
-                    && Directory.GetFiles(corrected).Length == 0, "Undo did not reverse the background export.");
+                    && Directory.GetFiles(folder, "*.corrected.mp4").Length == 0, "Undo did not reverse the background export.");
                 editor.PausePlayback();
 
                 await WaitForPreview(editor);
                 var exitGate = new TaskCompletionSource();
                 editor.BackgroundExportGate = exitGate.Task;
                 ChooseExportName(window, archive: true);
-                await window.ExportWithCompletionAsync(Path.Combine(corrected, "01-clip.mp4"));
+                await window.ExportWithCompletionAsync(first);
                 prompt = await OpenExitPrompt(window);
                 ((Button)prompt.FindName("ExitButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 exitGate.SetResult();
                 await WaitUntil(() => !window.IsVisible, "Cancel exports and exit did not close SeaClear.");
                 closed = true;
-                Check(File.ReadAllBytes(first).SequenceEqual(original) && Directory.GetFiles(corrected).Length == 0
+                Check(File.ReadAllBytes(first).SequenceEqual(original) && Directory.GetFiles(folder, "*.corrected.mp4").Length == 0
                     && !editor.HasBackgroundExports, "Exiting published the canceled export or lost its original.");
             }
             finally

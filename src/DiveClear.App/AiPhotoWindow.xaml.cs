@@ -248,9 +248,9 @@ public partial class AiPhotoWindow : Window
     internal string TemplatePath { get; set; } = AiPhotoCorrection.TemplatePath;
 
     private bool SamePhoto => editor.CanRebalancePhoto && ReferenceEquals(original, editor.OriginalFrame) && editor.SourcePath == path;
-    private bool InSourceQueue => editor.SelectedMediaIndex >= 0 && editor.FolderPath is { } folder && !AiPhotoCorrection.IsOutputFolder(folder);
+    private bool InSourceQueue => editor.SelectedMediaIndex >= 0 && !editor.MediaItems[editor.SelectedMediaIndex].IsProcessed;
     private MediaItem? NextSourcePhoto => InSourceQueue ? editor.MediaItems.Skip(editor.SelectedMediaIndex + 1)
-        .FirstOrDefault(item => !item.IsVideo && !item.FileName.EndsWith(AiPhotoCorrection.CopySuffix, StringComparison.OrdinalIgnoreCase)) : null;
+        .FirstOrDefault(item => !item.IsVideo && !item.IsProcessed) : null;
 
     private void Conditions_Changed(object sender, TextChangedEventArgs e)
     {
@@ -367,7 +367,7 @@ public partial class AiPhotoWindow : Window
             approvedImage = result;
             ResultCaption.Text = $"AI color balance: {option.Provider} ({model})";
             RequestButton.Content = "Retry with selected model";
-            ShowStatus($"Compare the {result.PixelWidth} x {result.PixelHeight} result for changes to color, detail, or framing before saving in Corrected\\AI.");
+            ShowStatus($"Compare the {result.PixelWidth} x {result.PixelHeight} result for changes to color, detail, or framing before saving beside the source.");
         }
         catch (OperationCanceledException)
         {
@@ -411,6 +411,7 @@ public partial class AiPhotoWindow : Window
                 return;
             if (InSourceQueue)
                 editor.MediaItems[editor.SelectedMediaIndex].AddAiVersion(saved);
+            editor.TrackPublishedFile(saved);
             CancelButton.Visibility = Visibility.Collapsed;
             if (openCopy)
             {

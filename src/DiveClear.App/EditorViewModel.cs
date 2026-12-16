@@ -103,13 +103,14 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     private double exportFraction;
     private bool exportProgressUnknown;
     private CancellationTokenSource? thumbnailCancellation;
-    // Thumbnail reads in progress, by path, and the one file no thumbnail read may open because it is about to move.
+    // Undo can hold both the source and its corrected copy while other thumbnails load.
     private readonly Dictionary<string, Task> thumbnailReads = new(StringComparer.OrdinalIgnoreCase);
-    private string? thumbnailBlockedPath;
+    private readonly HashSet<string> thumbnailBlockedPaths = new(StringComparer.OrdinalIgnoreCase);
     private string metadata = "";
     private string? folderPath;
     private readonly List<MediaItem> folderItems = [];
     private bool showPhotos = true;
+    private bool showProcessed;
     private bool showVideos = true;
     private int selectedMediaIndex = -1;
     private bool folderHadItems;
@@ -187,16 +188,17 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     /// <summary>The LLM prompt button gathers a prompt or, while one is being gathered, cancels it.</summary>
     public bool CanToggleLlmPrompt => IsGatheringLlmPrompt || CanGatherLlmPrompt;
     public string LlmPromptLabel => IsGatheringLlmPrompt ? "Cancel prompt" : "Restoration Advice";
-    public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos); }
-    public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value); }
+    public bool ShowPhotos { get => showPhotos; set => UpdateMediaFilters(value, showVideos, showProcessed); }
+    public bool ShowVideos { get => showVideos; set => UpdateMediaFilters(showPhotos, value, showProcessed); }
+    public bool ShowProcessed { get => showProcessed; set => UpdateMediaFilters(showPhotos, showVideos, value); }
     internal bool IsRefreshingMediaItems { get; private set; }
     public Task ThumbnailsLoaded { get; private set; } = Task.CompletedTask;
     internal PlaybackDiagnostics PlaybackDiagnostics { get; } = new();
     public int SelectedMediaIndex => selectedMediaIndex;
     public bool HasFolder => folderPath is not null;
-    public bool CanViewBlurryPhotos => HasFolder && CanOpen && folderItems.Any(item => !item.IsVideo);
+    public bool CanViewBlurryPhotos => HasFolder && CanOpen && folderItems.Any(item => !item.IsVideo && !item.IsProcessed);
     internal string? FolderPath => folderPath;
-    public string FolderLabel => !HasFolder ? "" : showPhotos && showVideos
+    public string FolderLabel => !HasFolder ? "" : MediaItems.Count == folderItems.Count
         ? $"{folderPath} | {MediaItems.Count} items"
         : $"{folderPath} | {MediaItems.Count} of {folderItems.Count} items";
     public string MediaPositionLabel => HasFolder ? $"{selectedMediaIndex + 1} / {MediaItems.Count}" : "";
@@ -430,7 +432,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public bool HasImage => original is not null;
     public bool IsPreviewVisible => HasImage && loadCancellation is null;
     public bool IsEmpty => !HasImage;
-    public bool IsFolderComplete => IsEmpty && folderHadItems && folderItems.Count == 0 && !string.IsNullOrEmpty(folderPath);
+    public bool IsFolderComplete => IsEmpty && folderHadItems && HasFolder && folderItems.All(item => item.IsProcessed);
     public bool IsWelcomeVisible => IsEmpty && !IsFolderComplete;
     public string FolderCompleteFolderName => string.IsNullOrEmpty(folderPath)
         ? ""
@@ -445,7 +447,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             return summary;
         }
     }
-    public bool HasFolderCorrectedOutput => !string.IsNullOrEmpty(folderPath) && Directory.Exists(Path.Combine(folderPath, "Corrected"));
+    public bool HasFolderCorrectedOutput => folderItems.Any(item => item.IsProcessed);
     public bool HasFolderCompleteYouTube => YouTubeQueue.DraftCount > 0 || YouTubeQueue.HasActiveUploads || ActivityLog.HasPublishableVideo;
     public string FolderCompleteYouTubeLabel => YouTubeQueue.DraftCount > 0
         ? $"Review & Upload to YouTube ({YouTubeQueue.DraftCount} draft{(YouTubeQueue.DraftCount == 1 ? "" : "s")})"
@@ -663,7 +665,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         finally { IsBusy = false; }
         if (disposed)
             return false;
-        if (!openAsSaved && items.Any(item => !IsBackgroundExportPending(item.Path) && (item.IsVideo ? showVideos : showPhotos))
+        if (!openAsSaved && items.Any(item => !IsBackgroundExportPending(item.Path) && MatchesFilters(item))
             && ConfirmMediaSwitch?.Invoke() == false)
             return false;
         if (openAsSaved)
@@ -674,11 +676,13 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 return false;
             showPhotos = true;
             Notify(nameof(ShowPhotos));
+            showProcessed = true;
+            Notify(nameof(ShowProcessed));
         }
         thumbnailCancellation?.Cancel();
         if (!openAsSaved || !string.Equals(folderPath, path, StringComparison.OrdinalIgnoreCase))
             folderSavedCount = folderKeptCount = folderRecycledCount = 0;
-        folderPath = Path.GetFullPath(path);
+        folderPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         folderItems.Clear();
         // Videos still exporting in the background stay out of the ribbon until they finish or fail.
         folderItems.AddRange(items.Where(item => !IsBackgroundExportPending(item.Path)));
@@ -691,7 +695,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
         if (MediaItems.Count == 0)
         {
-            Status = "No media match the Photos / Videos filters. The current preview is unchanged.";
+            Status = EmptyFilterMessage;
             return false;
         }
         if (openAsSaved)
@@ -709,25 +713,33 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         return !disposed && selectedMediaIndex >= 0;
     }
 
-    private void UpdateMediaFilters(bool photos, bool videos)
+    private string EmptyFilterMessage => !showProcessed && folderItems.Any(item => item.IsProcessed)
+        ? "No matching files. Select Show processed to include reviewed files."
+        : "No media match the Photos / Videos filters. The current preview is unchanged.";
+
+    private bool MatchesFilters(MediaItem item) =>
+        (showProcessed || !item.IsProcessed) && (item.IsVideo ? showVideos : showPhotos);
+
+    private void UpdateMediaFilters(bool photos, bool videos, bool processed)
     {
-        if (showPhotos == photos && showVideos == videos)
+        if (showPhotos == photos && showVideos == videos && showProcessed == processed)
             return;
         if (!CanOpen || disposed)
         {
-            Notify(nameof(ShowPhotos)); Notify(nameof(ShowVideos));
+            Notify(nameof(ShowPhotos)); Notify(nameof(ShowVideos)); Notify(nameof(ShowProcessed));
             return;
         }
         showPhotos = photos;
         showVideos = videos;
+        showProcessed = processed;
         thumbnailCancellation?.Cancel();
         RefreshMediaItems();
-        Notify(nameof(ShowPhotos)); Notify(nameof(ShowVideos));
+        Notify(nameof(ShowPhotos)); Notify(nameof(ShowVideos)); Notify(nameof(ShowProcessed));
         if (HasFolder)
         {
             ThumbnailsLoaded = LoadThumbnailsAsync(MediaItems.Where(item => item.Thumbnail is null).ToArray());
             Status = MediaItems.Count == 0
-                ? "No media match the Photos / Videos filters. The current preview is unchanged."
+                ? EmptyFilterMessage
                 : $"{MediaItems.Count} matching media items. The current preview is unchanged.";
         }
     }
@@ -741,7 +753,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             MediaItems.Clear();
             foreach (var item in folderItems)
             {
-                if (item.IsVideo ? !showVideos : !showPhotos)
+                if (!MatchesFilters(item))
                     continue;
                 MediaItems.Add(item);
                 if (preserveSelection && string.Equals(item.Path, sourcePath, StringComparison.OrdinalIgnoreCase))
@@ -758,10 +770,11 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         if (!CanOpen || disposed || index < 0 || index >= MediaItems.Count || index == selectedMediaIndex)
             return;
-        if (await LoadMediaAsync(MediaItems[index].Path, confirmSwitch: confirmSwitch))
+        var selected = MediaItems[index];
+        if (await LoadMediaAsync(selected.Path, confirmSwitch: confirmSwitch))
         {
-            selectedMediaIndex = index;
-            StartPreload(index + 1);
+            selectedMediaIndex = MediaItems.IndexOf(selected);
+            StartPreload(selectedMediaIndex + 1);
         }
         NotifyFolder();
     }
@@ -796,7 +809,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             for (int i = 0; i < remaining.Count; i++)
             {
                 // A file being moved or recycled stays queued; it is read later if the action fails and it remains.
-                if (string.Equals(remaining[i].Path, thumbnailBlockedPath, StringComparison.OrdinalIgnoreCase))
+                if (thumbnailBlockedPaths.Contains(remaining[i].Path))
                     continue;
                 int distance = order.TryGetValue(remaining[i], out int index) ? index - current : int.MaxValue / 2;
                 // Equal distances prefer the item ahead, which is where review moves next.
@@ -881,7 +894,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 thumbnailCancellation = null;
             cancellation.Dispose();
             // Only a file that was held back can be left over. If its hold has ended and it is still listed, load it now.
-            if (finished && remaining.Count > 0 && thumbnailBlockedPath is null)
+            if (finished && remaining.Count > 0 && thumbnailBlockedPaths.Count == 0)
                 EnsureThumbnailsLoading();
         }
     }
@@ -894,7 +907,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     /// </summary>
     private async Task HoldThumbnailAsync(string path)
     {
-        thumbnailBlockedPath = path;
+        thumbnailBlockedPaths.Add(path);
         if (!thumbnailReads.TryGetValue(path, out var read))
             return;
         try
@@ -904,11 +917,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         catch (Exception) { }
     }
 
-    private void ReleaseThumbnail(string path)
-    {
-        if (string.Equals(thumbnailBlockedPath, path, StringComparison.OrdinalIgnoreCase))
-            thumbnailBlockedPath = null;
-    }
+    private void ReleaseThumbnail(string path) => thumbnailBlockedPaths.Remove(path);
 
     // Starts loading missing thumbnails unless a loader is already working through them.
     private void EnsureThumbnailsLoading()
@@ -951,8 +960,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
         if (confirmSwitch && ConfirmMediaSwitch?.Invoke() == false)
             return false;
-        openAsSaved |= path.EndsWith(AiPhotoCorrection.CopySuffix, StringComparison.OrdinalIgnoreCase)
-            && AiPhotoCorrection.IsOutputFolder(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        openAsSaved |= AiPhotoCorrection.IsCopy(path);
         PausePlayback();
         var cancellation = new CancellationTokenSource();
         loadCancellation = cancellation;
@@ -1075,7 +1083,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 var size = VideoService.SizeForExport(video, ExportResolution);
                 return $"{Math.Min(size.Width, size.Height)}p";
             }
-            return rotationDegrees % 180 == 0 ? $"{sourcePixelWidth}x{sourcePixelHeight}" : $"{sourcePixelHeight}x{sourcePixelWidth}";
+            return "";
         }
     }
 
@@ -1113,8 +1121,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             ExportDetails = "";
             StartExportTracking(isVideo: false);
             Status = "Saving full-resolution video still...";
-            string folder = applyCorrection ? "Corrected" : "Unchanged";
-            string directory = Path.Combine(Path.GetDirectoryName(source)!, folder);
+            string directory = Path.GetDirectoryName(source)!;
             var token = cancellation.Token;
             var result = await Task.Run(async () =>
             {
@@ -1123,19 +1130,20 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                     frame = PhotoService.Correct(frame, correction, token);
                 var bitmap = frame.ToBitmap(applyCorrection ? rotation : 0);
                 var thumbnail = FileActivityLog.Snapshot(bitmap, 0);
-                Directory.CreateDirectory(directory);
                 string temporary = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
                 try
                 {
                     using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
                         PhotoService.EncodeFrame(bitmap, stream, ".png", edited: applyCorrection);
                     token.ThrowIfCancellationRequested();
-                    string saved = MoveToDirectory(temporary, directory, Path.ChangeExtension(Path.GetFileName(source), ".png"));
+                    string saved = ExportFileNames.Publish(temporary, Path.ChangeExtension(source, ".png"), "",
+                        applyCorrection ? "corrected" : "original");
                     return (saved, thumbnail);
                 }
                 finally { File.Delete(temporary); }
             }, token);
             ActivityLog.Record(FileActivityKind.SavedStill, result.saved, source, result.thumbnail);
+            TrackPublishedFile(result.saved);
             FileActionConfirmation = Status = $"Saved still to {result.saved}";
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
@@ -1208,7 +1216,10 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             }
             cancellation.Token.ThrowIfCancellationRequested();
             if (versioned)
+            {
                 destination = ExportFileNames.Publish(renderDestination, destination, resolution);
+                TrackPublishedFile(destination);
+            }
             exportedEdit = editToExport;
             ActivityLog.Record(FileActivityKind.SavedEdit, destination, source, thumbnail);
             Status = $"{SavedFileStatus(destination)} Original unchanged.";
@@ -1351,7 +1362,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         if (!string.Equals(sourcePath, saved.Source, StringComparison.OrdinalIgnoreCase) || !File.Exists(saved.Path))
         {
-            Status = $"Export saved to {saved.Path}. Original not archived: the selected source or exported file has changed.";
+            Status = $"Export saved to {saved.Path}. Original not renamed: the selected source or exported file has changed.";
             return Task.CompletedTask;
         }
         return ReviewCoreAsync(ReviewAction.KeepCorrected, saved.Path, false);
@@ -1371,7 +1382,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         var sourceVideo = video;
         int rotation = rotationDegrees;
         var exportOptions = CreateVideoExportOptions();
-        int index = selectedMediaIndex;
+        var next = NextReviewItem(selectedMediaIndex);
         string? savedPath = existingExport;
         string? movedPath = null;
         string? recycledSource = null;
@@ -1392,8 +1403,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         Status = action switch
         {
             ReviewAction.Delete => "Moving original to the Recycle Bin...",
-            ReviewAction.KeepAsIs => "Moving original to Unchanged...",
-            _ => existingExport is not null ? "Archiving original..."
+            ReviewAction.KeepAsIs => "Marking original as approved...",
+            _ => existingExport is not null ? "Renaming original..."
                 : sourceVideo is null ? "Saving full-resolution correction..." : "Rendering corrected video... 0%"
         };
         try
@@ -1408,8 +1419,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             var originalThumbnail = FileActivityLog.Snapshot(originalBitmap, rotation);
             if (action == ReviewAction.KeepCorrected && existingExport is null)
             {
-                string directory = Path.Combine(Path.GetDirectoryName(source)!, "Corrected");
-                Directory.CreateDirectory(directory);
+                string directory = Path.GetDirectoryName(source)!;
                 string extension = sourceVideo is not null ? ".mp4"
                     : Path.GetExtension(source).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
                 string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + extension);
@@ -1425,7 +1435,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                             rotationDegrees: rotation, options: exportOptions, stage: stage, statusProgress: progress));
                     }
                     cancellation.Token.ThrowIfCancellationRequested();
-                    savedPath = MoveToDirectory(temporary, directory, Path.GetFileNameWithoutExtension(source) + extension);
+                    savedPath = ExportFileNames.Publish(temporary, Path.ChangeExtension(source, extension), ExportResolutionLabel);
+                    TrackPublishedFile(savedPath);
                     exportedEdit = editToExport;
                     ActivityLog.Record(FileActivityKind.SavedEdit, savedPath, source, editedThumbnail);
                 }
@@ -1447,9 +1458,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             }
             else
             {
-                string directory = Path.Combine(Path.GetDirectoryName(source)!,
-                    action == ReviewAction.KeepCorrected ? "Original" : "Unchanged");
-                movedPath = MoveToDirectory(source, directory, Path.GetFileName(source));
+                movedPath = ExportFileNames.RenameSource(source, sourceVideo, action == ReviewAction.KeepAsIs);
                 // The star follows the kept result: the saved edit, or the unchanged original.
                 StarStore.Transfer(source, action == ReviewAction.KeepCorrected ? savedPath ?? movedPath : movedPath);
                 ActivityLog.Record(action == ReviewAction.KeepCorrected ? FileActivityKind.ArchivedOriginal : FileActivityKind.KeptUnchanged,
@@ -1477,12 +1486,16 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             else
                 folderSavedCount++;
             PushReviewUndo(new(action, source, movedPath, savedPath, recycledSource, starred));
+            int index = IndexOfMedia(source);
             selectedMediaIndex = -1;
             folderItems.RemoveAll(item => string.Equals(item.Path, source, StringComparison.OrdinalIgnoreCase));
-            if (index >= 0 && index < MediaItems.Count)
+            if (index >= 0)
                 MediaItems.RemoveAt(index);
             ClearMedia();
-            NotifyFolder();
+            if (movedPath is not null)
+                TrackPublishedFile(movedPath);
+            else
+                NotifyFolder();
             savedYouTubeNote = youTubeNote;
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
@@ -1493,7 +1506,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         catch (Exception ex) when (IsPhotoError(ex))
         {
             Status = (savedPath is null ? $"Could not complete review. Original kept: {ex.Message}"
-                : $"Correction saved to {savedPath}, but original could not be moved to the Original folder: {ex.Message}");
+                : $"Correction saved to {savedPath}, but original could not be renamed: {ex.Message}");
         }
         finally
         {
@@ -1516,12 +1529,12 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         string result = action switch
         {
             ReviewAction.Delete => "Original moved to the Recycle Bin.",
-            ReviewAction.KeepAsIs => $"Original moved unchanged to {movedPath}.{savedYouTubeNote}",
-            _ => $"{SavedFileStatus(savedPath!)} Original moved to {movedPath}."
+            ReviewAction.KeepAsIs => $"Kept unchanged as {movedPath}.{savedYouTubeNote}",
+            _ => $"{SavedFileStatus(savedPath!)} Original renamed to {movedPath}."
         };
-        if (MediaItems.Count > 0)
+        if (next is not null)
         {
-            await SelectMediaAsync(Math.Clamp(index, 0, MediaItems.Count - 1));
+            await SelectMediaAsync(MediaItems.IndexOf(next));
             if (selectedMediaIndex < 0)
                 result += $" {Status}";
             EnsureThumbnailsLoading();
@@ -1546,6 +1559,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             {
                 string restored = await RecycleBinService.RestoreAsync(entry.Path, recycledItem);
                 ActivityLog.MarkRestored(recycledItem, restored);
+                TrackPublishedFile(restored);
                 restoredForOpen = true;
             }
             catch (Exception ex) when (IsPhotoError(ex))
@@ -1628,23 +1642,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         CancelSeek();
         await playbackTask;
         await StopScrubStripAsync();
-    }
-
-    private static string MoveToDirectory(string source, string directory, string fileName)
-    {
-        Directory.CreateDirectory(directory);
-        string stem = Path.GetFileNameWithoutExtension(fileName);
-        string extension = Path.GetExtension(fileName);
-        for (int suffix = 0; ; suffix++)
-        {
-            string destination = Path.Combine(directory, stem + (suffix == 0 ? "" : $" ({suffix})") + extension);
-            try
-            {
-                File.Move(source, destination, overwrite: false);
-                return destination;
-            }
-            catch (IOException) when (File.Exists(destination) || Directory.Exists(destination)) { }
-        }
     }
 
     private void ClearMedia()

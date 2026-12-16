@@ -27,9 +27,9 @@ internal static partial class Program
             }
             string a = Save(first), b = Save(second), c = Save(b);
             var items = MediaItem.ReadFolder(folder);
-            Check(items.Length == 2 && items.Single(i => i.Path == first).AiVersions.SequenceEqual([a])
+            Check(items.Length == 5 && items.Single(i => i.Path == first).AiVersions.SequenceEqual([a])
                 && items.Single(i => i.Path == second).AiVersions.SequenceEqual([b, c])
-                && c == Path.Combine(folder, "Corrected", "AI", "reef.02.ai-corrected.png"),
+                && c == Path.Combine(folder, "reef (2).ai.corrected.png"),
                 "An approved version was nested, lost, or associated with the wrong source.");
         });
 
@@ -149,8 +149,7 @@ internal static partial class Program
         {
             string folder = Directory.CreateDirectory(Path.Combine(TemporaryDirectory, "AI photo files")).FullName;
             string source = CreateFixture(Path.Combine(folder, "reef.png"), 1800, 40);
-            string outputs = Path.Combine(folder, "Corrected", "AI");
-            string saved = Path.Combine(outputs, "reef.ai-corrected.png");
+            string saved = Path.Combine(folder, "reef.ai.corrected.png");
             byte[] originalBytes = File.ReadAllBytes(source);
             var owner = new MainWindow();
             await ShowLinkedRgbWindowAsync(owner);
@@ -229,7 +228,7 @@ internal static partial class Program
                 void CheckOpenedCopy(string expected)
                 {
                     owner.UpdateLayout();
-                    Check(!dialog.IsVisible && editor.FolderPath == outputs && editor.SourcePath == expected
+                    Check(!dialog.IsVisible && editor.FolderPath == folder && editor.SourcePath == expected
                         && owner.MediaRibbon.SelectedItem is MediaItem tile && tile.Path == expected
                         && editor.MediaItems[editor.SelectedMediaIndex] == tile && ReadPixels(editor.Preview!).SequenceEqual(generated.Pixels),
                         "Save did not close the dialog, select the published file in the ribbon, and display it as saved.");
@@ -237,6 +236,7 @@ internal static partial class Program
                 CheckOpenedCopy(saved);
                 byte[] previousCopy = File.ReadAllBytes(saved);
                 string nextPhoto = CreateFixture(Path.Combine(folder, "starfish.png"), 40, 30);
+                editor.ShowProcessed = false;
                 await editor.OpenFolderAsync(folder, source);
                 var sourceTile = editor.MediaItems.Single(item => item.Path == source);
                 Check(sourceTile.HasAiVersions && sourceTile.AiVersions.SequenceEqual([saved]), "Reopening the source folder lost its saved-version badge.");
@@ -263,7 +263,7 @@ internal static partial class Program
                 await dialog.SaveAsync(openCopy: false);
                 Check(!dialog.IsVisible && editor.SourcePath == nextPhoto && editor.FolderPath == folder && File.ReadAllBytes(saved).SequenceEqual(previousCopy)
                     && editor.ShowPhotos && !editor.ShowVideos && editor.MediaItems.Count == 2
-                    && sourceTile.AiVersions.SequenceEqual([saved, Path.Combine(outputs, "reef.01.ai-corrected.png")])
+                    && sourceTile.AiVersions.SequenceEqual([saved, Path.Combine(folder, "reef (1).ai.corrected.png")])
                     && File.ReadAllBytes(source).SequenceEqual(originalBytes),
                     "Save & next changed the original, overwrote a version, or left the source queue.");
                 reply = goodReply;

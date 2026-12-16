@@ -614,11 +614,11 @@ internal static partial class Program
                     Check(editor.ExportFormat == selected, "An active export's format changed.");
                     await exporting;
                     if (review)
-                        output = Path.Combine(TemporaryDirectory, "Corrected", $"compressed-ui-{review}.mp4");
+                        output = Path.ChangeExtension(input, ".180p.corrected.mp4");
                     Check(File.Exists(output) && (await VideoService.ProbeAsync(output)).Codec == (review ? "h264" : "hevc")
                         && editor.ExportDetails.Contains("metadata checks passed") && editor.Status.StartsWith("Saved"),
                         $"The format snapshot or metadata check status was lost: {editor.Status} / {editor.ExportDetails}");
-                    Check(review ? !File.Exists(input) && File.ReadAllBytes(Path.Combine(TemporaryDirectory, "Original", Path.GetFileName(input))).SequenceEqual(original)
+                    Check(review ? !File.Exists(input) && File.ReadAllBytes(Path.ChangeExtension(input, ".180p.original.mkv")).SequenceEqual(original)
                         : File.ReadAllBytes(input).SequenceEqual(original), "Compressed review/export failed source handling.");
                     editor.Reset();
                     Check(editor.ExportFormat == selected, "Reset changed the selected export format.");
@@ -720,11 +720,11 @@ internal static partial class Program
                 Check(editor.ExportResolution == VideoExportResolution.Hd720, "An active save's resolution changed.");
                 await export;
                 if (review)
-                    output = Path.Combine(TemporaryDirectory, "Corrected", $"resolution-editor-{review}.mp4");
+                    output = Path.ChangeExtension(input, ".720p.corrected.mp4");
                 var actual = await VideoService.ProbeAsync(output);
                 Check(actual.Width == 1280 && actual.Height == 720 && editor.Status.StartsWith("Saved"),
                     $"The selected resolution was not included in the save snapshot: {editor.Status}");
-                Check(File.ReadAllBytes(review ? Path.Combine(TemporaryDirectory, "Original", Path.GetFileName(input)) : input).SequenceEqual(original),
+                Check(File.ReadAllBytes(review ? Path.ChangeExtension(input, ".2304p.original.mp4") : input).SequenceEqual(original),
                     "A resized export changed the original file.");
                 editor.Reset();
                 Check(editor.ExportResolution == VideoExportResolution.Hd720, "Reset discarded the selected output size.");
@@ -1107,8 +1107,8 @@ internal static partial class Program
                     && !statuses[finalizing].Contains('%') && !statuses[verifying].Contains('%')
                     && editor.Status.StartsWith("Saved", StringComparison.Ordinal) && !editor.IsBusy && !editor.IsExporting,
                     $"Finishing phases were missing, misleading, or overwrote completion (review={review}): {string.Join(" | ", statuses)}");
-                Check(review ? File.Exists(Path.Combine(TemporaryDirectory, "Original", Path.GetFileName(source)))
-                    && File.Exists(Path.Combine(TemporaryDirectory, "Corrected", $"phase-status-{review}.mp4"))
+                Check(review ? File.Exists(Path.ChangeExtension(source, ".49p.original.mkv"))
+                    && File.Exists(Path.ChangeExtension(source, ".49p.corrected.mp4"))
                     : File.Exists(source) && File.Exists(output), "Phase reporting changed export or review file handling.");
                 Check(finishingBackends.Count >= 2 && finishingBackends.All(value =>
                         value == "Correction: SW (CPU); encoding: SW (software libx264rgb)")

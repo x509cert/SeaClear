@@ -44,7 +44,7 @@ public sealed partial class EditorViewModel
             && BurstTiming.AreNeighbors(first.Value, first.IsUtc, second.Value, second.IsUtc);
 
     /// <summary>
-    /// Saves every photo in the current burst with the current correction into Corrected and moves each original to Original.
+    /// Saves every photo in the current burst beside its unchanged original.
     /// Each item can be undone separately; a failure or cancellation leaves the remaining originals in place.
     /// </summary>
     public async Task<int> SaveBurstAsync()
@@ -56,7 +56,7 @@ public sealed partial class EditorViewModel
         var editToExport = CaptureEditState();
         int rotation = rotationDegrees;
         string? current = sourcePath;
-        int firstIndex = MediaItems.IndexOf(items[0]);
+        var next = NextReviewItem(MediaItems.IndexOf(items[0]), items.Count);
         var editedThumbnail = FileActivityLog.Snapshot(EditedPreview, rotation);
         var cancellation = new CancellationTokenSource();
         exportCancellation = cancellation;
@@ -81,9 +81,7 @@ public sealed partial class EditorViewModel
                 Status = $"Saving burst photo {saved + 1} of {items.Count}: {item.FileName}...";
                 await CancelPreloadAsync(item.Path);
                 bool isCurrent = string.Equals(item.Path, current, StringComparison.OrdinalIgnoreCase);
-                string folder = Path.GetDirectoryName(item.Path)!;
-                string directory = Path.Combine(folder, "Corrected");
-                Directory.CreateDirectory(directory);
+                string directory = Path.GetDirectoryName(item.Path)!;
                 string extension = Path.GetExtension(item.Path).ToLowerInvariant() is ".jpg" or ".jpeg" ? ".jpg" : ".png";
                 string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + extension);
                 string savedPath;
@@ -91,7 +89,8 @@ public sealed partial class EditorViewModel
                 {
                     await Task.Run(() => PhotoService.Export(item.Path, temporary, snapshot, cancellation.Token, isCurrent ? rotation : 0));
                     cancellation.Token.ThrowIfCancellationRequested();
-                    savedPath = MoveToDirectory(temporary, directory, Path.GetFileNameWithoutExtension(item.Path) + extension);
+                    savedPath = ExportFileNames.Publish(temporary, Path.ChangeExtension(item.Path, extension), "");
+                    InsertFolderItem(new MediaItem(savedPath), refresh: false);
                 }
                 finally
                 {
@@ -102,11 +101,12 @@ public sealed partial class EditorViewModel
                     isCurrent ? editedThumbnail : FileActivityLog.Snapshot(item.Thumbnail, 0));
                 if (isCurrent)
                     exportedEdit = editToExport;
-                string moved = MoveToDirectory(item.Path, Path.Combine(folder, "Original"), item.FileName);
+                string moved = ExportFileNames.RenameSource(item.Path, null, approved: false);
                 bool starred = StarStore.Transfer(item.Path, savedPath);
                 ActivityLog.Record(FileActivityKind.ArchivedOriginal, moved, item.Path, FileActivityLog.Snapshot(item.Thumbnail, 0));
                 PushReviewUndo(new(ReviewAction.KeepCorrected, item.Path, moved, savedPath, null, starred));
                 folderItems.Remove(item);
+                InsertFolderItem(new MediaItem(moved), refresh: false);
                 folderSavedCount++;
                 currentSaved |= isCurrent;
                 saved++;
@@ -133,11 +133,11 @@ public sealed partial class EditorViewModel
         if (currentSaved)
             ClearMedia();
         RefreshMediaItems();
-        string result = $"Saved {saved} of {items.Count} burst photos to Corrected with the same correction; originals moved to Original.";
+        string result = $"Saved {saved} of {items.Count} burst photos with the same correction beside their originals.";
         if (failure is not null)
             result += " " + failure;
-        if (!HasImage && MediaItems.Count > 0)
-            await SelectMediaAsync(Math.Clamp(firstIndex, 0, MediaItems.Count - 1));
+        if (!HasImage && (items.FirstOrDefault(MediaItems.Contains) ?? next) is { } remaining)
+            await SelectMediaAsync(MediaItems.IndexOf(remaining));
         else if (HasImage && !currentSaved)
             QueuePreview();
         ReloadMissingThumbnails();

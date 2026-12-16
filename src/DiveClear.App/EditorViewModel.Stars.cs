@@ -64,9 +64,8 @@ public sealed partial class EditorViewModel
         path = Path.GetFullPath(path);
         string folder = Path.GetDirectoryName(path)!;
         bool isVideo = VideoService.IsVideo(path);
-        bool previousPhotos = showPhotos, previousVideos = showVideos;
-        if (isVideo ? !showVideos : !showPhotos)
-            UpdateMediaFilters(true, true);
+        bool previousPhotos = showPhotos, previousVideos = showVideos, previousProcessed = showProcessed;
+        UpdateMediaFilters(showPhotos || !isVideo, showVideos || isVideo, showProcessed || ExportFileNames.IsProcessed(path));
         int index = IndexOfMedia(path);
         if (index < 0 || !string.Equals(folder, folderPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -77,7 +76,7 @@ public sealed partial class EditorViewModel
             await SelectMediaAsync(index);
         bool opened = index >= 0 && index == selectedMediaIndex;
         if (!opened)
-            UpdateMediaFilters(previousPhotos, previousVideos);
+            UpdateMediaFilters(previousPhotos, previousVideos, previousProcessed);
         return opened;
     }
 

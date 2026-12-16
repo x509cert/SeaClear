@@ -8,8 +8,23 @@ internal sealed record SavedExport(string Source, string Path);
 
 internal static class ExportFileNames
 {
-    internal static string BaseName(string path) => Regex.Replace(Path.GetFileNameWithoutExtension(path),
+    internal const string TemporaryVideoPrefix = ".seaclear-export-";
+
+    private static readonly Regex ProcessedSuffix = new(
+        @"(?: \(\d+\))?(?:\.\d+p)?\.(?:corrected|approved|original|ai[.-]corrected)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static bool IsProcessed(string path) => ProcessedSuffix.IsMatch(Path.GetFileNameWithoutExtension(path));
+
+    internal static string BaseName(string path) => Regex.Replace(
+        ProcessedSuffix.Replace(Path.GetFileNameWithoutExtension(path), ""),
         @"\.(?:\d+p|\d+x\d+)\.\d{2,}$", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static string RenameSource(string source, VideoInfo? video, bool approved)
+    {
+        string resolution = video is null ? "" : $"{Math.Min(video.Width, video.Height)}p";
+        return Publish(source, source, resolution, approved ? "approved" : "original");
+    }
 
     internal static string WithBaseName(string requestedPath, string name)
     {
@@ -24,34 +39,40 @@ internal static class ExportFileNames
         return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(requestedPath))!, name + extension);
     }
 
-    internal static string NextPath(string requestedPath, string resolution)
+    internal static string NextPath(string requestedPath, string resolution, string marker = "corrected")
     {
         string fullPath = Path.GetFullPath(requestedPath);
         string directory = Path.GetDirectoryName(fullPath)!;
         string extension = Path.GetExtension(fullPath);
         string stem = BaseName(fullPath);
-        string prefix = $"{stem}.{resolution}.";
+        string suffix = (resolution.Length == 0 ? "" : "." + resolution) + "." + marker + extension;
         int next = 0;
         if (Directory.Exists(directory))
-            foreach (string entry in Directory.EnumerateFileSystemEntries(directory, $"{prefix}*{extension}"))
+            foreach (string entry in Directory.EnumerateFileSystemEntries(directory, $"{stem}*{suffix}"))
             {
-                string name = Path.GetFileNameWithoutExtension(entry);
-                if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                    && int.TryParse(name.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out int version))
+                string name = Path.GetFileName(entry);
+                if (!name.StartsWith(stem, StringComparison.OrdinalIgnoreCase)
+                    || !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) || name.Length < stem.Length + suffix.Length)
+                    continue;
+                var number = name.AsSpan(stem.Length, name.Length - stem.Length - suffix.Length);
+                if (number.IsEmpty)
+                    next = Math.Max(next, 1);
+                else if (number.StartsWith(" (") && number.EndsWith(")")
+                    && int.TryParse(number[2..^1], NumberStyles.None, CultureInfo.InvariantCulture, out int version))
                 {
                     if (version == int.MaxValue)
                         throw new IOException("No further version numbers are available for this filename.");
                     next = Math.Max(next, version + 1);
                 }
             }
-        return Path.Combine(directory, $"{prefix}{next.ToString("D2", CultureInfo.InvariantCulture)}{extension}");
+        return Path.Combine(directory, next == 0 ? stem + suffix : $"{stem} ({next}){suffix}");
     }
 
-    internal static string Publish(string temporary, string requestedPath, string resolution)
+    internal static string Publish(string temporary, string requestedPath, string resolution, string marker = "corrected")
     {
         while (true)
         {
-            string destination = NextPath(requestedPath, resolution);
+            string destination = NextPath(requestedPath, resolution, marker);
             try
             {
                 File.Move(temporary, destination, overwrite: false);

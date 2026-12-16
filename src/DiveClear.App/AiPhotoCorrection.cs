@@ -7,18 +7,18 @@ namespace DiveClear.App;
 internal static class AiPhotoCorrection
 {
     private const string SourceQuery = "/tEXt/{str=SeaClearSource}";
-    internal const string CopySuffix = ".ai-corrected.png";
+    private const string CopySuffix = ".ai.corrected.png";
+    private const string LegacySuffix = ".ai-corrected.png";
 
-    internal static bool IsOutputFolder(string folder)
+    internal static bool IsCopy(string path) => path.EndsWith(CopySuffix, StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(LegacySuffix, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsOutputFolder(string folder)
     {
         var dir = new DirectoryInfo(folder);
         return dir.Name.Equals("AI", StringComparison.OrdinalIgnoreCase)
             && string.Equals(dir.Parent?.Name, "Corrected", StringComparison.OrdinalIgnoreCase);
     }
-
-    private static string OutputFolder(string folder) => IsOutputFolder(folder) ? folder
-        : new DirectoryInfo(folder).Name.Equals("Corrected", StringComparison.OrdinalIgnoreCase) ? Path.Combine(folder, "AI")
-        : Path.Combine(folder, "Corrected", "AI");
 
     private static string? ReadSourceKey(Stream png)
     {
@@ -33,13 +33,23 @@ internal static class AiPhotoCorrection
 
     internal static void FindVersions(string folder, MediaItem[] items)
     {
-        string output = OutputFolder(folder);
-        if (IsOutputFolder(folder) || !Directory.Exists(output))
-            return;
+        if (items.Any(item => item.FileName.EndsWith(CopySuffix, StringComparison.OrdinalIgnoreCase)))
+            FindVersionsIn(folder, items, CopySuffix);
+        if (!IsOutputFolder(folder))
+        {
+            string legacy = new DirectoryInfo(folder).Name.Equals("Corrected", StringComparison.OrdinalIgnoreCase)
+                ? Path.Combine(folder, "AI") : Path.Combine(folder, "Corrected", "AI");
+            if (Directory.Exists(legacy))
+                FindVersionsIn(legacy, items, LegacySuffix);
+        }
+    }
+
+    private static void FindVersionsIn(string output, MediaItem[] items, string suffix)
+    {
         var originals = items.Where(item => !item.IsVideo).ToLookup(item => Path.GetRelativePath(output, item.Path), StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (string copy in Directory.EnumerateFiles(output, "*" + CopySuffix).OrderBy(path => path.Length).ThenBy(path => path, StringComparer.OrdinalIgnoreCase))
+            foreach (string copy in Directory.EnumerateFiles(output, "*" + suffix).OrderBy(path => path.Length).ThenBy(path => path, StringComparer.OrdinalIgnoreCase))
             {
                 try
                 {
@@ -85,14 +95,10 @@ internal static class AiPhotoCorrection
         using var input = File.OpenRead(source);
         if (input.Length != length || File.GetLastWriteTimeUtc(source) != lastWrite)
             throw new IOException("The source photo changed. Reopen it before making an AI copy.");
-        string sourceFolder = Path.GetDirectoryName(Path.GetFullPath(source))!;
-        string directory = OutputFolder(sourceFolder);
+        string directory = Path.GetDirectoryName(Path.GetFullPath(source))!;
         string sourceKey = Path.GetRelativePath(directory, source);
-        if (IsOutputFolder(sourceFolder) && source.EndsWith(CopySuffix, StringComparison.OrdinalIgnoreCase))
+        if (IsCopy(source))
             sourceKey = ReadSourceKey(input) ?? sourceKey;
-        string stem = Path.GetFileNameWithoutExtension(sourceKey);
-        token.ThrowIfCancellationRequested();
-        Directory.CreateDirectory(directory);
         string temporary = Path.Combine(directory, $".{Guid.NewGuid():N}.tmp");
         try
         {
@@ -103,18 +109,9 @@ internal static class AiPhotoCorrection
             encoder.Frames.Add(BitmapFrame.Create(approved, null, metadata, null));
             using (var output = File.Create(temporary))
                 encoder.Save(output);
-            for (int version = 0; ; version++)
-            {
-                token.ThrowIfCancellationRequested();
-                string suffix = version == 0 ? "" : $".{version:00}";
-                string destination = Path.Combine(directory, $"{stem}{suffix}{CopySuffix}");
-                try
-                {
-                    File.Move(temporary, destination, overwrite: false);
-                    return destination;
-                }
-                catch (IOException) when (File.Exists(destination) || Directory.Exists(destination)) { }
-            }
+            token.ThrowIfCancellationRequested();
+            string requested = Path.Combine(directory, Path.ChangeExtension(Path.GetFileName(sourceKey), ".png"));
+            return ExportFileNames.Publish(temporary, requested, "", "ai.corrected");
         }
         finally { File.Delete(temporary); }
     }

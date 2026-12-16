@@ -12,19 +12,19 @@
         <TextBlock x:Name="SourceDetails" Foreground="#9EB2BE" TextWrapping="Wrap" Margin="0,2,0,16"/>
         <RadioButton x:Name="Original" Foreground="#E8F0F5" VerticalContentAlignment="Top">
             <StackPanel>
-                <TextBlock Text="Original (Unchanged folder)"/>
+                <TextBlock Text="Original (.original.png)"/>
                 <TextBlock x:Name="OriginalDetails" Foreground="#9EB2BE" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
             </StackPanel>
         </RadioButton>
         <RadioButton x:Name="ColorCorrected" Foreground="#E8F0F5" IsChecked="True" Margin="0,10,0,16"
                      VerticalContentAlignment="Top">
             <StackPanel>
-                <TextBlock Text="Color corrected (Corrected folder)"/>
+                <TextBlock Text="Color corrected (.corrected.png)"/>
                 <TextBlock x:Name="CorrectedDetails" Foreground="#9EB2BE" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
             </StackPanel>
         </RadioButton>
         <TextBlock x:Name="DepthNote" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#F6C761" Margin="0,0,0,10"/>
-        <TextBlock Text="The full-resolution PNG uses the video's name. Existing files are kept."
+        <TextBlock Text="The full-resolution PNG is saved beside the video. Existing files are kept."
                    TextWrapping="Wrap" Foreground="#9EB2BE"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
             <Button Content="Cancel" IsCancel="True" Padding="14,7" Margin="0,0,10,0"/>

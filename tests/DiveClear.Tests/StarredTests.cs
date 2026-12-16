@@ -36,16 +36,16 @@ internal static partial class Program
                 "The star did not persist in the sidecar.");
 
             await editor.ReviewAsync(ReviewAction.KeepCorrected);
-            string saved = Path.Combine(folder, "Corrected", "01.png");
+            string saved = Path.Combine(folder, "01.corrected.png");
             Check(File.Exists(saved) && StarStore.IsStarred(saved) && !StarStore.IsStarred(first)
-                && !StarStore.IsStarred(Path.Combine(folder, "Original", "01.png")) && !File.Exists(sidecar),
+                && !StarStore.IsStarred(Path.Combine(folder, "01.original.png")) && File.Exists(sidecar),
                 "Save edited did not move the star to the saved edit.");
             await editor.UndoReviewAsync();
             Check(editor.FileName == "01.png" && editor.IsStarred && editor.MediaItems[0].IsStarred && !StarStore.IsStarred(saved),
                 "Undoing Save edited did not return the star to the original.");
 
             await editor.ReviewAsync(ReviewAction.KeepAsIs);
-            string unchanged = Path.Combine(folder, "Unchanged", "01.png");
+            string unchanged = Path.Combine(folder, "01.approved.png");
             Check(StarStore.IsStarred(unchanged) && !StarStore.IsStarred(first), "Keep original did not move the star with the file.");
             await editor.UndoReviewAsync();
             Check(editor.IsStarred && !StarStore.IsStarred(unchanged), "Undoing Keep original did not return the star.");

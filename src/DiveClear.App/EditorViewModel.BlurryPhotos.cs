@@ -91,7 +91,7 @@ public sealed partial class EditorViewModel
             return [];
 
         string[] photoPaths = folderItems
-            .Where(item => !item.IsVideo)
+            .Where(item => !item.IsVideo && !item.IsProcessed)
             .Select(item => item.Path)
             .ToArray();
         if (photoPaths.Length == 0)

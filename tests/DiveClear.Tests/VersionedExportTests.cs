@@ -101,14 +101,14 @@ internal static partial class Program
                 save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(File.ReadAllBytes(source).SequenceEqual(original) && !Directory.Exists(Path.Combine(folder, "Corrected")),
                     "Canceling the filename prompt created output or changed the source.");
-                string output = Path.Combine(folder, "Corrected", "reef.day two.32x24.00.png");
+                string output = Path.Combine(folder, "reef.day two.corrected.png");
                 ChooseExportName(window, "reef.day two");
                 save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var timeout = System.Diagnostics.Stopwatch.StartNew();
                 while ((!File.Exists(output) || editor.IsBusy) && timeout.Elapsed < TimeSpan.FromSeconds(15))
                     await Task.Delay(20);
                 Check(output is not null && File.Exists(output)
-                    && Path.GetFileName(output) == "reef.day two.32x24.00.png"
+                    && !Directory.Exists(Path.Combine(folder, "Corrected"))
                     && File.ReadAllBytes(source).SequenceEqual(original), "The custom base filename was not used safely.");
                 CheckSavedFileStatus(editor, output!);
                 await WaitForPreview(editor);
@@ -174,23 +174,23 @@ internal static partial class Program
             string directory = Path.Combine(TemporaryDirectory, "versioned-names");
             Directory.CreateDirectory(directory);
             string requested = Path.Combine(directory, "dive.day.720p.00.mp4");
-            Check(Path.GetFileName(ExportFileNames.NextPath(requested, "720p")) == "dive.day.720p.00.mp4", "Initial version is not 00.");
-            foreach (string version in new[] { "00", "02", "03" })
-                File.WriteAllText(Path.Combine(directory, $"dive.day.720p.{version}.mp4"), version);
-            Directory.CreateDirectory(Path.Combine(directory, "dive.day.720p.04.mp4"));
+            Check(Path.GetFileName(ExportFileNames.NextPath(requested, "720p")) == "dive.day.720p.corrected.mp4", "Incorrect first name.");
+            foreach (string version in new[] { "", " (2)", " (3)" })
+                File.WriteAllText(Path.Combine(directory, $"dive.day{version}.720p.corrected.mp4"), version);
+            Directory.CreateDirectory(Path.Combine(directory, "dive.day (4).720p.corrected.mp4"));
             string temporary = Path.Combine(directory, "temporary.mp4");
             File.WriteAllText(temporary, "new export");
             string published = ExportFileNames.Publish(temporary, requested, "720p");
-            Check(Path.GetFileName(published) == "dive.day.720p.05.mp4" && !File.Exists(temporary)
+            Check(Path.GetFileName(published) == "dive.day (5).720p.corrected.mp4" && !File.Exists(temporary)
                 && File.ReadAllText(published) == "new export"
-                && File.ReadAllText(Path.Combine(directory, "dive.day.720p.03.mp4")) == "03",
+                && File.ReadAllText(Path.Combine(directory, "dive.day (3).720p.corrected.mp4")) == " (3)",
                 "Publication filled old gaps, overwrote a prior version, or ignored a directory collision.");
-            Check(Path.GetFileName(ExportFileNames.NextPath(requested, "1080p")) == "dive.day.1080p.00.mp4",
+            Check(Path.GetFileName(ExportFileNames.NextPath(published, "1080p")) == "dive.day.1080p.corrected.mp4",
                 "Changing resolution stacked suffixes or shared an unrelated version counter.");
-            File.WriteAllText(Path.Combine(directory, "dive.day.720p.99.mp4"), "99");
-            Check(Path.GetFileName(ExportFileNames.NextPath(requested, "720p")) == "dive.day.720p.100.mp4", "Version numbering stopped at 99.");
+            File.WriteAllText(Path.Combine(directory, "dive.day (99).720p.corrected.mp4"), "99");
+            Check(Path.GetFileName(ExportFileNames.NextPath(requested, "720p")) == "dive.day (100).720p.corrected.mp4", "Version numbering stopped at 99.");
         });
-        await TestAsync("Photo saves use full-resolution rotated dimensions and preserve previous versions while continuing edits", async () =>
+        await TestAsync("Photo saves omit dimensions and preserve previous versions while continuing edits", async () =>
         {
             string source = CreateFixture("versioned-large-photo.png", 2048, 1024);
             byte[] original = File.ReadAllBytes(source);
@@ -202,19 +202,19 @@ internal static partial class Program
             await WaitForPreview(editor);
             string requested = Path.Combine(TemporaryDirectory, "versioned-photo.png");
             var first = await editor.ExportVersionedAsync(requested);
-            Check(first is not null && Path.GetFileName(first.Path) == "versioned-photo.1024x2048.00.png",
-                $"Photo naming used preview rather than rotated full-resolution dimensions: {first?.Path}");
+            Check(first is not null && Path.GetFileName(first.Path) == "versioned-photo.corrected.png",
+                $"Unexpected photo name: {first?.Path}");
             byte[] firstBytes = File.ReadAllBytes(first!.Path);
             CheckSavedFileStatus(editor, first.Path);
             editor.Warmth = 40;
             await WaitForPreview(editor);
             var second = await editor.ExportVersionedAsync(first.Path);
-            Check(second is not null && Path.GetFileName(second.Path) == "versioned-photo.1024x2048.01.png"
+            Check(second is not null && Path.GetFileName(second.Path) == "versioned-photo (1).corrected.png"
                 && File.ReadAllBytes(first.Path).SequenceEqual(firstBytes) && File.ReadAllBytes(source).SequenceEqual(original)
                 && editor.Warmth == 40 && editor.RotationDegrees == 90 && editor.CanEdit,
                 "A repeat save overwrote output/source, stacked suffixes, reset edits or closed the source.");
             var photo = PhotoService.Load(second!.Path, false);
-            Check(photo.Width == 1024 && photo.Height == 2048, "The photo suffix does not describe the actual export.");
+            Check(photo.Width == 1024 && photo.Height == 2048, "The photo was not saved at the rotated full resolution.");
         });
         Test("Save still dialog notes reduced depth for deep video and unknown source formats", () =>
         {
@@ -281,19 +281,18 @@ internal static partial class Program
                 editor.ShowOriginal = true;
                 var expected = await VideoService.ReadFrameAsync(editor.SourceVideo!, 1.2, preview: false);
                 await Choose(false);
-                string original = Path.Combine(folder, "Unchanged", "reef.dive.720p.01.png");
+                string original = Path.Combine(folder, "reef.dive.original.png");
                 Check(File.Exists(original) && PhotoService.Load(original, false).Pixels.SequenceEqual(expected.Pixels)
                     && !PhotoService.ReadDetails(original).PreviouslyEditedBySeaClear,
                     $"Original still did not preserve the full-resolution source frame: {editor.Status}");
-                string output = Path.Combine(folder, "Corrected", "reef.dive.720p.01.png");
-                Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+                string output = Path.Combine(folder, "reef.dive.corrected.png");
                 File.WriteAllBytes(output, [1, 2, 3]);
                 await Choose(true);
                 string png = "PNG · 8 bits per channel RGBA (32-bit)";
                 Check(shownDetails.SequenceEqual([$"Source frame: {1680:N0} x {96:N0} · 8-bit (yuv420p)",
                     $"{1680:N0} x {96:N0} {png}", $"{96:N0} x {1680:N0} {png}", nameof(Visibility.Collapsed)]),
                     $"The still dialog misreported resolution or color depth: {string.Join(" | ", shownDetails)}");
-                string numbered = Path.Combine(folder, "Corrected", "reef.dive.720p.01 (1).png");
+                string numbered = Path.Combine(folder, "reef.dive (1).corrected.png");
                 Check(PhotoService.ReadDetails(original) is { Width: 1680, Height: 96 } originalDetails
                     && originalDetails.Description.Contains("32-bit")
                     && PhotoService.ReadDetails(numbered) is { Width: 96, Height: 1680 } correctedDetails
@@ -314,7 +313,7 @@ internal static partial class Program
             finally { window.Close(); }
         });
         string video = Path.Combine(TemporaryDirectory, "versioned-video-source.mp4");
-        await TestAsync("Video names contain actual output resolution and increment from 00 without modifying originals", async () =>
+        await TestAsync("Video names contain actual output resolution and increment without modifying originals", async () =>
         {
             await RunVideoToolAsync("ffmpeg",
                 ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=5:duration=0.4",
@@ -328,12 +327,12 @@ internal static partial class Program
             };
             await editor.LoadAsync(video);
             var first = await editor.ExportVersionedAsync(Path.Combine(TemporaryDirectory, "dive.mp4"));
-            Check(first is not null && Path.GetFileName(first.Path) == "dive.720p.00.mp4", $"Incorrect video filename: {first?.Path}");
+            Check(first is not null && Path.GetFileName(first.Path) == "dive.720p.corrected.mp4", $"Incorrect video filename: {first?.Path}");
             byte[] saved = File.ReadAllBytes(first!.Path);
             CheckSavedFileStatus(editor, first.Path);
             editor.ExportResolution = VideoExportResolution.FullHd1080;
             var second = await editor.ExportVersionedAsync(first.Path);
-            Check(second is not null && Path.GetFileName(second.Path) == "dive.720p.01.mp4"
+            Check(second is not null && Path.GetFileName(second.Path) == "dive (1).720p.corrected.mp4"
                 && File.ReadAllBytes(first.Path).SequenceEqual(saved) && File.ReadAllBytes(video).SequenceEqual(original),
                 "Versioning overwrote a previous video or the original.");
             var actual = await VideoService.ProbeAsync(second!.Path);
@@ -489,7 +488,7 @@ internal static partial class Program
                 editor.RedGain = 120;
                 editor.RotateRight();
                 await WaitForPreview(editor);
-                string requested = Path.Combine(folder, "Corrected", "01-first.png");
+                string requested = source;
                 string first = editor.NextExportPath(requested);
                 ChooseExportName(window);
                 await window.ExportWithCompletionAsync(requested);
@@ -502,11 +501,11 @@ internal static partial class Program
                 string second = editor.NextExportPath(requested);
                 ChooseExportName(window, archive: true);
                 await window.ExportWithCompletionAsync(requested);
-                Check(second is not null && Path.GetFileName(second) == "01-first.24x32.01.png"
+                Check(second is not null && Path.GetFileName(second) == "01-first (1).corrected.png"
                     && File.ReadAllBytes(first!).SequenceEqual(saved) && File.Exists(second) && !File.Exists(source)
-                    && File.ReadAllBytes(Path.Combine(folder, "Original", "01-first.png")).SequenceEqual(original)
+                    && File.ReadAllBytes(Path.Combine(folder, "01-first.original.png")).SequenceEqual(original)
                     && editor.FileName == "02-next.png" && editor.MediaItems.Count == 1 && editor.Warmth == 0 && editor.Strength == 0
-                    && Directory.GetFiles(Path.Combine(folder, "Corrected")).Length == 2,
+                    && Directory.GetFiles(folder, "*.corrected.png").Length == 2,
                     "Archive/advance failed, changed original bytes, overwrote a version or encoded another copy.");
                 await editor.ThumbnailsLoaded;
                 CheckSavedFileStatus(editor, second!);
@@ -522,13 +521,13 @@ internal static partial class Program
             using var editor = new EditorViewModel();
             await editor.LoadAsync(source);
             await WaitForPreview(editor);
-            var saved = await editor.ExportVersionedAsync(Path.Combine(folder, "Corrected", "source.png"));
+            var saved = await editor.ExportVersionedAsync(source);
             Check(saved is not null, "The preview race fixture was not saved.");
             Thread.Sleep(100);
             await editor.ArchiveExportedAsync(saved!);
             await Task.Delay(150);
             Check(!editor.HasImage && !editor.IsBusy && File.Exists(saved!.Path)
-                && File.Exists(Path.Combine(folder, "Original", "source.png"))
+                && File.Exists(Path.Combine(folder, "source.original.png"))
                 && editor.ImageChange == RgbImageChange.Empty,
                 "Archiving did not cancel the pending preview and retain the saved file.");
             CheckSavedFileStatus(editor, saved!.Path);
@@ -542,14 +541,13 @@ internal static partial class Program
             byte[] original = File.ReadAllBytes(source);
             using var editor = new EditorViewModel();
             await editor.LoadAsync(source);
-            var saved = await editor.ExportVersionedAsync(Path.Combine(folder, "Corrected", "source.png"));
+            var saved = await editor.ExportVersionedAsync(source);
             Check(saved is not null, "Failure fixture did not export.");
-            File.WriteAllText(Path.Combine(folder, "Original"), "block directory creation");
-            await editor.ArchiveExportedAsync(saved!);
+            using (File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                await editor.ArchiveExportedAsync(saved!);
             Check(File.Exists(saved!.Path) && File.ReadAllBytes(source).SequenceEqual(original) && editor.CanEdit
-                && editor.Status.Contains(saved.Path) && editor.Status.Contains("could not be moved"),
+                && editor.Status.Contains(saved.Path) && editor.Status.Contains("could not be renamed"),
                 "An archive failure lost the saved edit, source, current item or useful error.");
-            File.Delete(Path.Combine(folder, "Original"));
             File.Delete(saved.Path);
             await editor.ArchiveExportedAsync(saved);
             Check(File.Exists(source), "An absent export was allowed to archive the original.");
@@ -595,7 +593,7 @@ internal static partial class Program
                 {
                     bool chose = false;
                     var format = version == 0 ? VideoExportFormat.Hevc : VideoExportFormat.Lossless;
-                    string output = Path.Combine(folder, "Corrected", $"dive.720p.{version:D2}.mp4");
+                    string output = Path.Combine(folder, version == 0 ? "dive.720p.corrected.mp4" : "dive (1).720p.corrected.mp4");
                     ChooseExportName(window, archive: version == 1, inspect: dialog =>
                     {
                         var options = dialog.VideoOptions!;
@@ -633,8 +631,8 @@ internal static partial class Program
                             "Continue editing moved or closed the video.");
                     else
                         Check(!File.Exists(source) && !editor.CanEdit
-                            && File.ReadAllBytes(Path.Combine(folder, "Original", "dive.mp4")).SequenceEqual(original)
-                            && Directory.GetFiles(Path.Combine(folder, "Corrected"), "*.mp4").Length == 2,
+                            && File.ReadAllBytes(Path.Combine(folder, "dive.720p.original.mp4")).SequenceEqual(original)
+                            && Directory.GetFiles(folder, "*.corrected.mp4").Length == 2,
                             $"A later archive did not preserve the save/source: source={File.Exists(source)}, editable={editor.CanEdit}; {editor.Status}");
                 }
             }

@@ -661,7 +661,7 @@ internal static partial class Program
                 await window.Editor.LoadAsync(source);
                 window.Editor.PausePlayback();
                 await WaitForPreview(window.Editor);
-                Check(await window.Editor.QueueBackgroundExportAsync(Path.Combine(folder, "Corrected", "clip.mp4"), queueForYouTube: true),
+                Check(await window.Editor.QueueBackgroundExportAsync(source, queueForYouTube: true),
                     "The background video save did not start.");
                 await window.Editor.BackgroundExportsCompleted;
                 var draft = window.Editor.YouTubeQueue.Jobs.Single();
@@ -751,7 +751,7 @@ internal static partial class Program
                 store.SaveYouTube(credentials);
 
                 await window.Editor.ReviewAsync(ReviewAction.KeepAsIs, queueForYouTube: true);
-                string unchangedPath = Path.Combine(folder, "Unchanged", "dive-unedited.mp4");
+                string unchangedPath = Path.Combine(folder, "dive-unedited.90p.approved.mp4");
                 Check(File.Exists(unchangedPath) && !File.Exists(videoPath)
                     && !window.Editor.YouTubeQueue.HasActiveUploads && window.Editor.YouTubeQueue.DraftCount == 1
                     && requestCount == 0,

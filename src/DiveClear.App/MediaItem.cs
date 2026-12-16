@@ -15,6 +15,7 @@ public sealed class MediaItem(string path) : INotifyPropertyChanged
     public string Path { get; } = System.IO.Path.GetFullPath(path);
     public string FileName => System.IO.Path.GetFileName(Path);
     public bool IsVideo => VideoService.IsVideo(Path);
+    public bool IsProcessed { get; } = ExportFileNames.IsProcessed(path);
     public string Kind => IsVideo ? "VIDEO" : "PHOTO";
     public BitmapSource? Thumbnail
     {
@@ -97,7 +98,9 @@ public sealed class MediaItem(string path) : INotifyPropertyChanged
 
     public static MediaItem[] ReadFolder(string folder)
     {
-        var items = Directory.EnumerateFiles(folder).Where(IsSupported).OrderBy(System.IO.Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+        var items = Directory.EnumerateFiles(folder).Where(path => IsSupported(path)
+            && !System.IO.Path.GetFileName(path).StartsWith(ExportFileNames.TemporaryVideoPrefix, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(System.IO.Path.GetFileName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(path => path, StringComparer.Ordinal).Select(path => new MediaItem(path)).ToArray();
         AiPhotoCorrection.FindVersions(folder, items);
         return items;

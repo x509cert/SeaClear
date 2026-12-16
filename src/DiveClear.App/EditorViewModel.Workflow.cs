@@ -90,8 +90,8 @@ public sealed partial class EditorViewModel
     private static string DescribeUndo(ReviewUndoEntry entry) => entry.Action switch
     {
         ReviewAction.Delete => $"restore {Path.GetFileName(entry.Source)} from the Recycle Bin",
-        ReviewAction.KeepAsIs => $"move {Path.GetFileName(entry.Source)} back from Unchanged",
-        _ => $"move {Path.GetFileName(entry.Source)} back from Original and recycle its saved edit"
+        ReviewAction.KeepAsIs => $"restore the name {Path.GetFileName(entry.Source)}",
+        _ => $"restore the name {Path.GetFileName(entry.Source)} and recycle its saved edit"
     };
 
     private void PushReviewUndo(ReviewUndoEntry entry)
@@ -103,8 +103,8 @@ public sealed partial class EditorViewModel
         FileActionConfirmation = entry.Action switch
         {
             ReviewAction.Delete => $"Recycled {Path.GetFileName(entry.Source)}.",
-            ReviewAction.KeepAsIs => $"Moved {Path.GetFileName(entry.Source)} to Unchanged.",
-            _ => $"Saved {Path.GetFileName(entry.SavedPath)}; original archived."
+            ReviewAction.KeepAsIs => $"Kept {Path.GetFileName(entry.MovedPath)} unchanged.",
+            _ => $"Saved {Path.GetFileName(entry.SavedPath)}; kept {Path.GetFileName(entry.MovedPath)}."
         };
     }
 
@@ -148,16 +148,26 @@ public sealed partial class EditorViewModel
             else
             {
                 if (entry.MovedPath is not null)
+                {
+                    await HoldThumbnailAsync(entry.MovedPath);
+                    await CancelPreloadAsync(entry.MovedPath);
                     await YouTubeQueue.CancelByPathAsync(entry.MovedPath);
+                }
                 if (entry.SavedPath is not null)
+                {
+                    await HoldThumbnailAsync(entry.SavedPath);
+                    await CancelPreloadAsync(entry.SavedPath);
                     await YouTubeQueue.CancelByPathAsync(entry.SavedPath);
+                }
                 File.Move(entry.MovedPath!, entry.Source, overwrite: false);
                 restored = entry.Source;
+                folderItems.RemoveAll(item => string.Equals(item.Path, entry.MovedPath, StringComparison.OrdinalIgnoreCase));
                 if (entry.SavedPath is not null && File.Exists(entry.SavedPath))
                 {
                     try
                     {
                         string? recycledItem = await recycleFile(entry.SavedPath);
+                        folderItems.RemoveAll(item => string.Equals(item.Path, entry.SavedPath, StringComparison.OrdinalIgnoreCase));
                         ActivityLog.Record(FileActivityKind.Recycled, entry.SavedPath, entry.Source, recycledItem: recycledItem);
                     }
                     catch (Exception ex) when (IsPhotoError(ex))
@@ -188,6 +198,10 @@ public sealed partial class EditorViewModel
         }
         finally
         {
+            if (entry.MovedPath is not null)
+                ReleaseThumbnail(entry.MovedPath);
+            if (entry.SavedPath is not null)
+                ReleaseThumbnail(entry.SavedPath);
             IsBusy = false;
             NotifyUndo();
             // Resume scrub frames for a video that is still open where it was; a restored file is reopened below.
@@ -218,8 +232,24 @@ public sealed partial class EditorViewModel
         Status = result;
     }
 
+    internal void TrackPublishedFile(string path)
+    {
+        if (disposed || folderPath is null)
+            return;
+        var item = new MediaItem(path);
+        if (InsertFolderItem(item, refresh: false) is null)
+            return;
+        if (MatchesFilters(item))
+        {
+            RefreshMediaItems();
+            ReloadMissingThumbnails();
+        }
+        else
+            NotifyFolder();
+    }
+
     // Returns a file to the open folder's ribbon in folder order; null when it belongs to another folder.
-    private MediaItem? InsertFolderItem(MediaItem item)
+    private MediaItem? InsertFolderItem(MediaItem item, bool refresh = true)
     {
         if (folderPath is null || !File.Exists(item.Path)
             || !string.Equals(Path.GetDirectoryName(item.Path), folderPath, StringComparison.OrdinalIgnoreCase))
@@ -229,8 +259,17 @@ public sealed partial class EditorViewModel
             return existing;
         int insert = folderItems.FindIndex(value => MediaItem.Compare(value, item) > 0);
         folderItems.Insert(insert < 0 ? folderItems.Count : insert, item);
-        RefreshMediaItems();
+        if (refresh)
+            RefreshMediaItems();
         return item;
+    }
+
+    private MediaItem? NextReviewItem(int index, int count = 1)
+    {
+        if (index < 0)
+            return MediaItems.FirstOrDefault(item => !item.IsProcessed);
+        return MediaItems.Skip(index + count).FirstOrDefault(item => !item.IsProcessed)
+            ?? MediaItems.Take(index).LastOrDefault(item => !item.IsProcessed);
     }
 
     private void ReloadMissingThumbnails()

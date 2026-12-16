@@ -19,18 +19,18 @@
                 <TextBox x:Name="BaseFileName" Margin="0,12,0,10" Padding="6"
                          AutomationProperties.LabeledBy="{Binding ElementName=SaveAsLabel}"
                          AutomationProperties.AutomationId="ExportBaseFileName"/>
-                <TextBlock Text="Edit this name to rename the saved copy. The file extension, resolution, and next version number are added automatically. The original keeps its name."
+                <TextBlock Text="SeaClear adds .corrected before the extension and includes the resolution for videos. If the name is taken, SeaClear adds a number."
                            TextWrapping="Wrap" Foreground="#B7C8D2"/>
                 <local:VideoExportOptionsControl x:Name="VideoSettings" Visibility="Collapsed" Margin="0,18,0,0"/>
                 <TextBlock Text="After saving" FontWeight="SemiBold" Margin="0,18,0,8"/>
                 <RadioButton x:Name="ContinueEditing" Content="Continue editing" GroupName="AfterSaving"
                              Foreground="White" Margin="0,0,0,8"/>
-                <RadioButton x:Name="ArchiveAndNext" Content="Archive and move on to next image/video" IsChecked="True"
+                <RadioButton x:Name="ArchiveAndNext" Content="Mark as processed and move on" IsChecked="True"
                              GroupName="AfterSaving" Foreground="White"/>
-                <TextBlock Text="Archive moves the unchanged source into its Original subfolder and opens the next item only after a successful save. Continue editing keeps this source and your adjustments open."
+                <TextBlock Text="Moving on renames the unchanged source .original in the same folder after saving. Continue editing keeps the source name and your adjustments."
                            TextWrapping="Wrap" Foreground="#B7C8D2" Margin="0,10,0,0"/>
                 <TextBlock x:Name="BackgroundNote" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#F2B544" Margin="0,8,0,0"
-                           Text="For videos, Archive opens the next item right away and encodes this one in the background. Progress appears in the status bar; the original moves to Original only after its save succeeds."/>
+                           Text="Moving on opens the next item immediately while the video exports in the background. The status bar shows progress."/>
                 <CheckBox x:Name="QueueYouTubeChoice" Visibility="Collapsed" Margin="0,12,0,0"
                           Foreground="#4DDCC3" FontWeight="SemiBold"
                           ToolTipService.ShowOnDisabled="True"

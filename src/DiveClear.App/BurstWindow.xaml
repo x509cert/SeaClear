@@ -32,7 +32,7 @@
                         ToolTip="Move all checked photos in this burst to the Windows Recycle Bin"
                         AutomationProperties.AutomationId="BurstDeleteMarked"/>
                 <Button x:Name="SaveAllButton" Click="SaveAll_Click" Padding="12,6" Margin="0,0,8,0"
-                        ToolTip="Save each photo in this burst to Corrected with the current correction and move each original to Original. Undo restores them one at a time."
+                        ToolTip="Save .corrected copies with the current correction and rename each source .original in the same folder. Undo restores them one at a time."
                         AutomationProperties.AutomationId="BurstSaveAll"/>
                 <Button x:Name="CloseButton" Content="Close" Click="Close_Click" IsCancel="True" Padding="12,6"
                         AutomationProperties.AutomationId="BurstClose"/>

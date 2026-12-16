@@ -281,11 +281,12 @@ internal static partial class Program
                 Check(colorToggle.IsVisible && colorToggle.IsChecked == true && Math.Abs(window.Editor.RedReconstruction - 50) < 0.1,
                     $"Clicking MissingRedNotice did not expand Color & detail and set Apply Red Filter to 50% (got {window.Editor.RedReconstruction}).");
 
-                // Quick Save (Ctrl+Enter) saves versioned photo in Corrected, archives original, and moves to next photo without a modal.
+                // Quick Save (Ctrl+Enter) saves beside the original and advances without a modal.
                 await window.QuickSaveAsync();
                 await WaitForPreview(window.Editor);
-                Check(Directory.GetFiles(Path.Combine(folder1, "Corrected"), "01-deep*.png").Length == 1
-                    && File.Exists(Path.Combine(folder1, "Original", "01-deep.png"))
+                Check(File.Exists(Path.Combine(folder1, "01-deep.corrected.png"))
+                    && File.Exists(Path.Combine(folder1, "01-deep.original.png"))
+                    && !Directory.EnumerateDirectories(folder1).Any()
                     && window.Editor.FileName == "02-reef.png",
                     "Quick Save did not save versioned photo, archive original, and open the next photo.");
 

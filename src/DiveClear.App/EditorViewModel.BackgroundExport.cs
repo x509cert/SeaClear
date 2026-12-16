@@ -86,7 +86,7 @@ public sealed partial class EditorViewModel
 
     /// <summary>
     /// Queues the current video for export to a versioned name beside <paramref name="destination"/> and opens the next item.
-    /// The original moves to Original only after its export succeeds; a failed or canceled export returns it to the ribbon.
+    /// The original is renamed only after its export succeeds; a failed or canceled export returns it to the ribbon.
     /// </summary>
     internal async Task<bool> QueueBackgroundExportAsync(string destination, bool queueForYouTube = false)
     {
@@ -94,6 +94,7 @@ public sealed partial class EditorViewModel
             return false;
         string source = sourcePath;
         int index = selectedMediaIndex;
+        var next = NextReviewItem(index);
         var item = index >= 0 && index < MediaItems.Count && string.Equals(MediaItems[index].Path, source, StringComparison.OrdinalIgnoreCase)
             ? MediaItems[index] : new MediaItem(source);
         var editedThumbnail = FileActivityLog.Snapshot(EditedPreview, rotationDegrees);
@@ -124,7 +125,8 @@ public sealed partial class EditorViewModel
         folderSavedCount++;
         selectedMediaIndex = -1;
         folderItems.RemoveAll(value => string.Equals(value.Path, source, StringComparison.OrdinalIgnoreCase));
-        if (index >= 0 && index < MediaItems.Count && ReferenceEquals(MediaItems[index], item))
+        index = MediaItems.IndexOf(item);
+        if (index >= 0)
             MediaItems.RemoveAt(index);
         ClearMedia();
         NotifyFolder();
@@ -133,9 +135,9 @@ public sealed partial class EditorViewModel
             backgroundTask = RunBackgroundExportsAsync();
         else
             UpdateBackgroundStatus();
-        string queued = $"Queued {Path.GetFileName(source)} for background export. The original moves to Original when it finishes.";
-        if (MediaItems.Count > 0)
-            await SelectMediaAsync(Math.Clamp(index, 0, MediaItems.Count - 1));
+        string queued = $"Queued {Path.GetFileName(source)} for background export. The original will be renamed after saving.";
+        if (next is not null)
+            await SelectMediaAsync(MediaItems.IndexOf(next));
         Status = queued;
         return true;
     }
@@ -164,7 +166,7 @@ public sealed partial class EditorViewModel
             {
                 string directory = Path.GetDirectoryName(job.Destination)!;
                 Directory.CreateDirectory(directory);
-                temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + Path.GetExtension(job.Destination));
+                temporary = Path.Combine(directory, $"{ExportFileNames.TemporaryVideoPrefix}{Guid.NewGuid():N}.mp4");
                 var progress = new Progress<VideoExportProgress>(value =>
                 {
                     if (disposed || !ReferenceEquals(backgroundCurrent, job) || cancellation.IsCancellationRequested)
@@ -179,6 +181,7 @@ public sealed partial class EditorViewModel
                     rotationDegrees: job.Rotation, options: job.Options, statusProgress: progress));
                 cancellation.Token.ThrowIfCancellationRequested();
                 string saved = ExportFileNames.Publish(temporary, job.Destination, job.Resolution);
+                TrackPublishedFile(saved);
                 ActivityLog.Record(FileActivityKind.SavedEdit, saved, job.Source, job.EditedThumbnail);
                 string ytNote = "";
                 if (job.QueueForYouTube && !disposed)
@@ -197,19 +200,22 @@ public sealed partial class EditorViewModel
                 string moved;
                 try
                 {
-                    moved = MoveToDirectory(job.Source, Path.Combine(Path.GetDirectoryName(job.Source)!, "Original"),
-                        Path.GetFileName(job.Source));
+                    await HoldThumbnailAsync(job.Source);
+                    await CancelPreloadAsync(job.Source);
+                    moved = ExportFileNames.RenameSource(job.Source, job.Video, approved: false);
                 }
                 catch (Exception ex) when (IsPhotoError(ex))
                 {
                     RestoreBackgroundItem(job);
-                    ReportBackground($"Saved {Path.GetFileName(saved)} in the background, but {name} could not be moved to Original: {ex.Message}");
+                    ReportBackground($"Saved {Path.GetFileName(saved)} in the background, but {name} could not be renamed: {ex.Message}");
                     continue;
                 }
+                finally { ReleaseThumbnail(job.Source); }
                 bool starred = StarStore.Transfer(job.Source, saved);
+                TrackPublishedFile(moved);
                 ActivityLog.Record(FileActivityKind.ArchivedOriginal, moved, job.Source, job.OriginalThumbnail);
                 PushReviewUndo(new(ReviewAction.KeepCorrected, job.Source, moved, saved, null, starred));
-                BackgroundExportStatus = $"Background: {SavedFileStatus(saved)} Original moved to Original.{ytNote}";
+                BackgroundExportStatus = $"Background: {SavedFileStatus(saved)} Original renamed to {Path.GetFileName(moved)}.{ytNote}";
             }
             catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
             {

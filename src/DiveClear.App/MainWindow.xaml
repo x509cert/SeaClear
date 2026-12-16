@@ -736,7 +736,7 @@
                                             Visibility="{Binding HasFolderCompleteYouTube, Converter={StaticResource BoolVisibility}}"
                                             AutomationProperties.AutomationId="FolderCompleteYouTube"/>
                                     <WrapPanel HorizontalAlignment="Center" Margin="0,16,0,0">
-                                        <Button x:Name="FolderCompleteOpenCorrectedButton" Content="Open Corrected folder"
+                                        <Button x:Name="FolderCompleteOpenCorrectedButton" Content="Open media folder"
                                                 Click="OpenCorrectedFolder_Click" Margin="0,0,8,0" Padding="12,6"
                                                 Visibility="{Binding HasFolderCorrectedOutput, Converter={StaticResource BoolVisibility}}"
                                                 AutomationProperties.AutomationId="FolderCompleteOpenCorrected"/>
@@ -994,20 +994,20 @@
                             <Button x:Name="SaveEditedButton" Content="Save edited (Enter)" Click="KeepCorrected_Click" Margin="0,0,8,0" Padding="12,6"
                                     Background="#254C46" Foreground="#A1F0DE"
                                     IsEnabled="{Binding CanReview}"
-                                    ToolTip="Choose a base filename and save a resolution/version-named edit in Corrected, then choose Archive and move on or Continue editing. Press Ctrl+Enter to quick-save immediately with defaults and move on."
+                                    ToolTip="Save a .corrected copy beside the source. Video names include the output resolution. Choose whether to move on or continue editing."
                                     AutomationProperties.AutomationId="KeepCorrected"/>
                             <Button Content="Save &amp; next" Click="QuickSave_Click" Margin="0,0,8,0" Padding="12,6"
-                                    IsEnabled="{Binding CanReview}" ToolTip="Quick-save using defaults, archive the unchanged source, and move on (Ctrl+Enter)."
+                                    IsEnabled="{Binding CanReview}" ToolTip="Quick-save a .corrected copy, rename the source .original, and move on (Ctrl+Enter)."
                                     AutomationProperties.AutomationId="QuickSaveNext"/>
                             <Button Content="Keep original (Space)" Click="KeepAsIs_Click" Padding="12,6"
                                     IsEnabled="{Binding CanReview}"
-                                    ToolTip="Move the unchanged original to Unchanged without creating an Original-folder copy, then review the next item"
+                                    ToolTip="Rename the file .approved without changing its contents, then review the next item"
                                     AutomationProperties.AutomationId="KeepAsIs"/>
                             <Button x:Name="KeepAsIsYouTubeButton" Content="Keep &amp; YouTube (Shift+Space)" Click="KeepAsIsYouTube_Click"
                                     Margin="8,0,0,0" Padding="12,6"
                                     Visibility="{Binding ShowKeepAsIsYouTube, Converter={StaticResource BoolVisibility}}"
                                     IsEnabled="{Binding CanReview}"
-                                    ToolTip="Move the unchanged video to Unchanged and add it to the YouTube queue. Fill in its details and approve upload there."
+                                    ToolTip="Rename the unchanged video .approved and add it to the YouTube queue. Fill in its details and approve upload there."
                                     AutomationProperties.AutomationId="KeepAsIsYouTube"/>
                             <Button x:Name="UndoReviewButton" Content="Undo file action" Click="UndoReview_Click" Margin="8,0,0,0" Padding="12,6"
                                     IsEnabled="{Binding CanUndoReview}" ToolTip="{Binding UndoReviewToolTip}"
@@ -1423,6 +1423,10 @@
                             <CheckBox Content="Videos" IsChecked="{Binding ShowVideos}" IsEnabled="{Binding CanOpen}"
                                       FontSize="12" Margin="0,0,16,0" ToolTip="Show videos in the file list and media navigation"
                                       AutomationProperties.AutomationId="FilterVideos"/>
+                            <CheckBox x:Name="ShowProcessedToggle" Content="Show processed" IsChecked="{Binding ShowProcessed}"
+                                      IsEnabled="{Binding CanOpen}" FontSize="12" Margin="0,0,16,0"
+                                      ToolTip="Include corrected copies, approved files, and their originals in the ribbon and navigation"
+                                      AutomationProperties.AutomationId="FilterProcessed"/>
                             <StackPanel Orientation="Horizontal">
                                 <Button x:Name="FirstMediaButton" Style="{StaticResource MediaNavigationButton}" Click="FirstMedia_Click" IsEnabled="{Binding CanFirst}"
                                         ToolTip="First file in the filtered list" AutomationProperties.Name="First media" AutomationProperties.AutomationId="FirstMedia">

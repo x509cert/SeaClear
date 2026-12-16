@@ -102,7 +102,7 @@ internal static partial class Program
             {
                 await editor.OpenFolderAsync(folder);
                 await editor.ReviewAsync(ReviewAction.KeepAsIs);
-                string kept = Path.Combine(folder, "Unchanged", "clip.mp4");
+                string kept = Path.Combine(folder, "clip.90p.approved.mp4");
                 Check(File.Exists(kept) && !File.Exists(clip), "Keep original did not move the video.");
                 // Reading at the native rate keeps the strip's decoder on the reopened file for the clip's 3 seconds.
                 VideoService.UseHardwareDecoding = true;

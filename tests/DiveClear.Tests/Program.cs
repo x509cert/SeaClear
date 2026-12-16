@@ -2325,13 +2325,13 @@ internal static partial class Program
         await TestAsync("Edited review applies rotation before archiving the unchanged original", async () =>
         {
             string source = Path.Combine(TemporaryDirectory, "rotated-review.png");
-            string archived = Path.Combine(TemporaryDirectory, "Original", "rotated-review.png");
+            string archived = Path.Combine(TemporaryDirectory, "rotated-review.original.png");
             File.Copy(photo, source);
             using var review = new EditorViewModel(_ => throw new InvalidOperationException("Saving edits must not recycle the original."));
             await review.LoadAsync(source);
             review.RotateLeft();
             await review.ReviewAsync(ReviewAction.KeepCorrected);
-            var result = PhotoService.Load(Path.Combine(TemporaryDirectory, "Corrected", "rotated-review.png"), false);
+            var result = PhotoService.Load(Path.Combine(TemporaryDirectory, "rotated-review.corrected.png"), false);
             Check(result.Width == 160 && result.Height == 240 && !File.Exists(source)
                 && File.ReadAllBytes(archived).SequenceEqual(File.ReadAllBytes(photo)),
                 "Edited review omitted rotation or failed to archive the original unchanged.");
@@ -3837,8 +3837,8 @@ internal static partial class Program
             await WaitForPreview(editor);
             DateTime reviewStarted = DateTime.UtcNow;
             await editor.ReviewAsync(ReviewAction.KeepCorrected);
-            string reviewed = Path.Combine(TemporaryDirectory, "Corrected", "review video cuts.mp4");
-            string archived = Path.Combine(TemporaryDirectory, "Original", "review video cuts.mp4");
+            string reviewed = Path.Combine(TemporaryDirectory, "review video cuts.48p.corrected.mp4");
+            string archived = Path.Combine(TemporaryDirectory, "review video cuts.48p.original.mp4");
             Check(!recycled && !File.Exists(reviewSource) && File.ReadAllBytes(archived).SequenceEqual(sourceBytes)
                 && Math.Abs((await VideoService.ProbeAsync(reviewed)).DurationSeconds - 0.8) < 0.05,
                 "Edited review ignored the cut range or failed to archive the unchanged full source.");
@@ -4587,10 +4587,8 @@ internal static partial class Program
         Directory.CreateDirectory(folder);
         string recycled = Path.Combine(folder, "test-recycled");
         Directory.CreateDirectory(recycled);
-        string corrected = Path.Combine(folder, "Corrected");
-        string archived = Path.Combine(folder, "Original");
-        string kept = Path.Combine(folder, "Unchanged");
-        Directory.CreateDirectory(corrected);
+        string approved = Path.Combine(folder, "01-keep.approved.png");
+        string originalVideo = Path.Combine(folder, "04-video.48p.original.mp4");
         foreach (string name in new[] { "01-keep.png", "02-delete.png", "03-correct.png" })
             File.Copy(Path.Combine(TemporaryDirectory, "source.png"), Path.Combine(folder, name));
         File.Copy(Path.Combine(TemporaryDirectory, "underwater clip.mp4"), Path.Combine(folder, "04-video.mp4"));
@@ -4625,8 +4623,8 @@ internal static partial class Program
                     await Task.Delay(20);
                 Check(key.Handled && editor.FileName == "02-delete.png" && editor.MediaItems.Count == 3
                     && recycledPaths.Count == 0 && !File.Exists(Path.Combine(folder, "01-keep.png"))
-                    && File.ReadAllBytes(Path.Combine(kept, "01-keep.png")).SequenceEqual(original)
-                    && !Directory.Exists(archived),
+                    && File.ReadAllBytes(approved).SequenceEqual(original)
+                    && !Directory.Exists(Path.Combine(folder, "Unchanged")),
                     "Keep original changed or recycled the source, created an archive copy, or failed to advance.");
                 await editor.ThumbnailsLoaded;
                 var deleteKey = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
@@ -4650,17 +4648,22 @@ internal static partial class Program
                 editor.ShowPhotos = true;
                 Check(editor.MediaItems.Count == 2 && editor.SelectedMediaIndex == 0
                     && editor.MediaItems.All(item => item.FileName is not ("01-keep.png" or "02-delete.png"))
-                    && ReferenceEquals(preview, editor.Preview) && File.Exists(Path.Combine(kept, "01-keep.png")),
+                    && ReferenceEquals(preview, editor.Preview) && File.Exists(approved),
                     "Changing filters resurrected reviewed originals or discarded the displayed item.");
+                var toggle = (CheckBox)window.FindName("ShowProcessedToggle");
+                Check(toggle.IsVisible && toggle.IsChecked == false, "The processed filter was missing or on by default.");
+                toggle.IsChecked = true;
+                Check(editor.MediaItems.Count == 3 && editor.MediaItems[0].Path == approved && editor.SelectedMediaIndex == 1
+                    && ReferenceEquals(preview, editor.Preview), "Showing processed files changed the preview or lost the selection.");
+                toggle.IsChecked = false;
                 await editor.ThumbnailsLoaded;
             });
             await TestAsync("Enter saves full-resolution edits and archives the source without overwriting either destination", async () =>
             {
-                string existing = Path.Combine(corrected, "03-correct.png");
+                string existing = Path.Combine(folder, "03-correct.corrected.png");
                 byte[] sentinel = [12, 34, 56];
                 File.WriteAllBytes(existing, sentinel);
-                Directory.CreateDirectory(archived);
-                string existingOriginal = Path.Combine(archived, "03-correct.png");
+                string existingOriginal = Path.Combine(folder, "03-correct.original.png");
                 File.WriteAllBytes(existingOriginal, sentinel);
                 byte[] original = File.ReadAllBytes(Path.Combine(folder, "03-correct.png"));
                 editor.Warmth = 40;
@@ -4671,7 +4674,7 @@ internal static partial class Program
                     PresentationSource.FromVisual(window), Environment.TickCount, System.Windows.Input.Key.Enter)
                 { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
                 DateTime reviewStarted = DateTime.UtcNow;
-                string output = editor.NextExportPath(Path.Combine(corrected, "03-correct.png"));
+                string output = Path.Combine(folder, "03-correct (1).corrected.png");
                 ChooseExportName(window, archive: true);
                 window.RaiseEvent(enter);
                 var timer = Stopwatch.StartNew();
@@ -4679,7 +4682,7 @@ internal static partial class Program
                     await Task.Delay(20);
                 CheckPhotoAttribution(output, reviewStarted);
                 var actual = PhotoService.Load(output, false);
-                string archivedSource = Path.Combine(archived, "03-correct (1).png");
+                string archivedSource = Path.Combine(folder, "03-correct (1).original.png");
                 var expected = PhotoService.Correct(PhotoService.Load(archivedSource, false),
                     savedSettings);
                 Check(enter.Handled && actual.Pixels.SequenceEqual(expected.Pixels) && actual.Width == 240
@@ -4700,7 +4703,7 @@ internal static partial class Program
                 await WaitForPlaybackFrame(editor, 0.2);
                 DateTime reviewStarted = DateTime.UtcNow;
                 await editor.ReviewAsync(ReviewAction.KeepCorrected);
-                string output = Path.Combine(corrected, "04-video.mp4");
+                string output = Path.Combine(folder, "04-video.48p.corrected.mp4");
                 var info = await VideoService.ProbeAsync(output);
                 string json = await RunVideoToolAsync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", output]);
                 using var document = JsonDocument.Parse(json);
@@ -4711,45 +4714,50 @@ internal static partial class Program
                     "Corrected review video was truncated, resized, or lost audio.");
                 Check(!editor.IsPlaying && editor.IsEmpty && editor.MediaItems.Count == 0 && !editor.CanReview
                     && recycledPaths.Count == 1 && !File.Exists(Path.Combine(folder, "04-video.mp4"))
-                    && File.ReadAllBytes(Path.Combine(archived, "04-video.mp4")).SequenceEqual(original),
+                    && File.ReadAllBytes(originalVideo).SequenceEqual(original),
                     "Final review retained playback or stale review actions, or failed to archive the full original unchanged.");
                 await editor.OpenFolderAsync(folder);
                 Check(editor.MediaItems.Count == 0 && editor.IsEmpty, "Reopening the source folder resurrected reviewed media.");
+                editor.ShowProcessed = true;
+                editor.ShowPhotos = false;
+                Check(editor.MediaItems.Select(item => item.Path).SequenceEqual([output, originalVideo]),
+                    "The processed filter did not combine with the video filter after reopening.");
+                editor.ShowPhotos = true;
+                editor.ShowProcessed = false;
             });
             await TestAsync("Failed saves, archive moves, deletes, and cancellation retain originals and completed edits", async () =>
             {
-                string source = Path.Combine(kept, "01-keep.png");
+                string source = approved;
                 Directory.CreateDirectory(Path.Combine(folder, "blocked"));
                 string blockedSource = Path.Combine(folder, "blocked", "source.png");
                 File.Copy(source, blockedSource);
-                File.WriteAllText(Path.Combine(folder, "blocked", "Corrected"), "Not a directory");
                 await editor.LoadAsync(blockedSource);
-                await editor.ReviewAsync(ReviewAction.KeepCorrected);
+                using (File.Open(blockedSource, FileMode.Open, FileAccess.Read, FileShare.None))
+                    await editor.ReviewAsync(ReviewAction.KeepCorrected);
                 Check(File.Exists(blockedSource) && recycledPaths.Count == 1 && editor.HasImage
                     && editor.Status.Contains("Original kept"), "Export failure recycled the source or cleared the preview.");
                 string blockedArchiveFolder = Path.Combine(folder, "blocked archive");
                 Directory.CreateDirectory(blockedArchiveFolder);
                 string archiveSource = Path.Combine(blockedArchiveFolder, "source.png");
                 File.Copy(source, archiveSource);
-                File.WriteAllText(Path.Combine(blockedArchiveFolder, "Original"), "Not a directory");
                 await editor.LoadAsync(archiveSource);
-                await editor.ReviewAsync(ReviewAction.KeepCorrected);
-                string destination = Path.Combine(blockedArchiveFolder, "Corrected", "source.png");
+                using (File.Open(archiveSource, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    await editor.ReviewAsync(ReviewAction.KeepCorrected);
+                string destination = Path.Combine(blockedArchiveFolder, "source.corrected.png");
                 Check(File.ReadAllBytes(archiveSource).SequenceEqual(File.ReadAllBytes(source))
                     && File.Exists(destination) && editor.HasImage && editor.CanReview && recycledPaths.Count == 1
-                    && editor.Status.Contains("could not be moved"),
+                    && editor.Status.Contains("could not be renamed"),
                     "Archive failure lost the source, completed edit, or current review item.");
                 failRecycle = true;
                 await editor.ReviewAsync(ReviewAction.Delete);
                 Check(File.Exists(archiveSource) && File.Exists(destination) && editor.HasImage && recycledPaths.Count == 1
                     && editor.Status.Contains("Original kept"), "Recycle failure lost the original or successful edit.");
-                await editor.LoadAsync(Path.Combine(archived, "04-video.mp4"));
+                await editor.LoadAsync(originalVideo);
                 var pending = editor.ReviewAsync(ReviewAction.KeepCorrected);
                 editor.CancelExport();
                 await pending;
-                Check(File.Exists(Path.Combine(archived, "04-video.mp4")) && recycledPaths.Count == 1 && editor.CanReview
-                    && (!Directory.Exists(Path.Combine(archived, "Corrected"))
-                        || !Directory.EnumerateFiles(Path.Combine(archived, "Corrected")).Any()),
+                Check(File.Exists(originalVideo) && recycledPaths.Count == 1 && editor.CanReview
+                    && Directory.GetFiles(folder, "*.mp4").Length == 2,
                     "Canceled corrected review removed its source or left partial output.");
             });
         }
@@ -4761,8 +4769,7 @@ internal static partial class Program
         await TestAsync("Keep original moves photos and videos byte-exact without overwriting or making archive copies", async () =>
         {
             string keepFolder = Path.Combine(TemporaryDirectory, "keep originals");
-            string destinationFolder = Path.Combine(keepFolder, "Unchanged");
-            Directory.CreateDirectory(destinationFolder);
+            Directory.CreateDirectory(keepFolder);
             using var keepEditor = new EditorViewModel(_ => throw new InvalidOperationException("Keeping originals must not recycle files."));
             foreach (var (fixture, name) in new[]
             {
@@ -4772,7 +4779,8 @@ internal static partial class Program
                 string source = Path.Combine(keepFolder, name);
                 File.Copy(Path.Combine(TemporaryDirectory, fixture), source);
                 byte[] bytes = File.ReadAllBytes(source);
-                string existing = Path.Combine(destinationFolder, name);
+                string suffix = name == "video.mp4" ? ".48p.approved.mp4" : ".approved.png";
+                string existing = Path.Combine(keepFolder, Path.GetFileNameWithoutExtension(name) + suffix);
                 byte[] sentinel = [12, 34, 56];
                 File.WriteAllBytes(existing, sentinel);
                 await keepEditor.LoadAsync(source);
@@ -4786,8 +4794,7 @@ internal static partial class Program
                     await WaitForPreview(keepEditor);
                 }
                 await keepEditor.ReviewAsync(ReviewAction.KeepAsIs);
-                string destination = Path.Combine(destinationFolder,
-                    Path.GetFileNameWithoutExtension(name) + " (1)" + Path.GetExtension(name));
+                string destination = Path.Combine(keepFolder, Path.GetFileNameWithoutExtension(name) + " (1)" + suffix);
                 Check(!File.Exists(source) && File.ReadAllBytes(destination).SequenceEqual(bytes)
                     && File.ReadAllBytes(existing).SequenceEqual(sentinel) && keepEditor.IsEmpty
                     && !Directory.Exists(Path.Combine(keepFolder, "Original"))
@@ -4804,10 +4811,11 @@ internal static partial class Program
             string source = Path.Combine(keepFolder, "source.png");
             File.Copy(Path.Combine(TemporaryDirectory, "source.png"), source);
             byte[] bytes = File.ReadAllBytes(source);
-            File.WriteAllText(Path.Combine(keepFolder, "Unchanged"), "Not a directory");
             using var keepEditor = new EditorViewModel(_ => throw new InvalidOperationException("Keeping originals must not recycle files."));
             await keepEditor.OpenFolderAsync(keepFolder);
-            await keepEditor.ReviewAsync(ReviewAction.KeepAsIs);
+            await keepEditor.ThumbnailsLoaded;
+            using (File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                await keepEditor.ReviewAsync(ReviewAction.KeepAsIs);
             Check(File.ReadAllBytes(source).SequenceEqual(bytes) && keepEditor.CanReview && keepEditor.HasImage
                 && keepEditor.SelectedMediaIndex == 0 && keepEditor.MediaItems.Single().Path == source
                 && keepEditor.Status.Contains("Original kept") && !Directory.Exists(Path.Combine(keepFolder, "Original"))
@@ -4940,7 +4948,7 @@ internal static partial class Program
                 byte[] originalBytes = await File.ReadAllBytesAsync(taggedPng);
                 await editor.ReviewAsync(ReviewAction.KeepAsIs);
                 CheckBadge(false);
-                string kept = Path.Combine(Path.GetDirectoryName(taggedPng)!, "Unchanged", Path.GetFileName(taggedPng));
+                string kept = Path.ChangeExtension(taggedPng, ".approved.png");
                 Check(editor.IsEmpty && !File.Exists(taggedPng) && (await File.ReadAllBytesAsync(kept)).SequenceEqual(originalBytes),
                     "Clearing the reviewed source retained its badge or changed the kept original.");
             }

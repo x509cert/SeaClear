@@ -55,8 +55,8 @@ public sealed class FileActivity : INotifyPropertyChanged
     {
         FileActivityKind.SavedEdit => "SAVED EDIT",
         FileActivityKind.SavedStill => "SAVED STILL",
-        FileActivityKind.ArchivedOriginal => "ORIGINAL ARCHIVED",
-        FileActivityKind.KeptUnchanged => "KEPT AS IS",
+        FileActivityKind.ArchivedOriginal => "ORIGINAL RENAMED",
+        FileActivityKind.KeptUnchanged => "APPROVED",
         _ => "RECYCLED"
     };
 
@@ -64,8 +64,8 @@ public sealed class FileActivity : INotifyPropertyChanged
     {
         FileActivityKind.SavedEdit => SourcePath is null ? "Corrected copy written" : $"Corrected copy of {System.IO.Path.GetFileName(SourcePath)}",
         FileActivityKind.SavedStill => $"Frame from {System.IO.Path.GetFileName(SourcePath)}",
-        FileActivityKind.ArchivedOriginal => "Original moved to the Original folder",
-        FileActivityKind.KeptUnchanged => "Moved to Unchanged",
+        FileActivityKind.ArchivedOriginal => "Unchanged source renamed .original",
+        FileActivityKind.KeptUnchanged => "Kept unchanged as .approved",
         _ => "Moved to the Recycle Bin"
     };
 
@@ -186,7 +186,7 @@ public sealed class FileActivityLog : INotifyPropertyChanged
         ? $"Open the YouTube queue and review details for {video.FileName}"
         : "Open the YouTube queue to review video details before uploading";
     public string Summary => IsEmpty ? "No files written yet"
-        : $"{Plural(SavedCount, "saved file")} · {Plural(MovedCount, "move")} · {RecycledCount} recycled";
+        : $"{Plural(SavedCount, "saved file")} · {Plural(MovedCount, "rename")} · {RecycledCount} recycled";
 
     internal FileActivity Record(FileActivityKind kind, string path, string? sourcePath = null, BitmapSource? thumbnail = null,
         string? recycledItem = null)

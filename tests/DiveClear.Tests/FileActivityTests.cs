@@ -175,12 +175,12 @@ internal static partial class Program
             Check(kinds.SequenceEqual([FileActivityKind.Recycled, FileActivityKind.KeptUnchanged, FileActivityKind.ArchivedOriginal,
                     FileActivityKind.SavedEdit, FileActivityKind.SavedEdit])
                 && log.Entries[0].Path == Path.Combine(folder, "c.png") && log.Entries[0].State == FileActivityState.Recycled
-                && log.Entries[1].Path == Path.Combine(folder, "Unchanged", "b.png")
-                && log.Entries[2].Path == Path.Combine(folder, "Original", "a.png")
-                && log.Entries[3].Path == Path.Combine(folder, "Corrected", "a.png")
+                && log.Entries[1].Path == Path.Combine(folder, "b.approved.png")
+                && log.Entries[2].Path == Path.Combine(folder, "a.original.png")
+                && log.Entries[3].Path == Path.Combine(folder, "a.corrected.png")
                 && log.Entries.All(entry => entry.Thumbnail is not null)
                 && log.SavedCount == 2 && log.MovedCount == 2 && log.RecycledCount == 1
-                && log.Summary == "2 saved files · 2 moves · 1 recycled",
+                && log.Summary == "2 saved files · 2 renames · 1 recycled",
                 $"Review actions were not logged newest first: {string.Join(", ", kinds)}");
 
             var exportEntry = log.Entries.Single(entry => entry.Path == export);
@@ -267,11 +267,11 @@ internal static partial class Program
                     "The small viewer did not show the logged video with a timeline, or it disturbed the editor.");
 
                 Click(Action(0, "ActivityShowInFolder"));
-                Check(launched.Count == 1 && launched[0].Arguments == $"/select,\"{Path.Combine(folder, "Unchanged", "b clip.mp4")}\"",
+                Check(launched.Count == 1 && launched[0].Arguments == $"/select,\"{Path.Combine(folder, "b clip.48p.approved.mp4")}\"",
                     "Show in folder did not select the logged file in File Explorer.");
 
                 Click(Action(0, "ActivityRecycle"));
-                await WaitUntil(() => !File.Exists(Path.Combine(folder, "Unchanged", "b clip.mp4")),
+                await WaitUntil(() => !File.Exists(Path.Combine(folder, "b clip.48p.approved.mp4")),
                     "Recycling from the Activity window did not remove the file.");
                 await WaitUntil(() => editor.ActivityLog.Count == 3 && !editor.IsBusy, "The recycle was not logged.");
                 activity.UpdateLayout();
@@ -288,7 +288,7 @@ internal static partial class Program
                     && (string)Action(1, "ActivityShowInFolder").ToolTip == "Open Recycle Bin"
                     && AutomationProperties.GetName(Action(1, "ActivityShowInFolder")) == "Open Recycle Bin",
                     "The recycled item's folder action did not open or describe the Recycle Bin.");
-                string clip = Path.Combine(folder, "Unchanged", "b clip.mp4");
+                string clip = Path.Combine(folder, "b clip.48p.approved.mp4");
                 var recycledEntry = (FileActivity)cards[1].Content;
                 string? recycledIdentity = recycledEntry.RecycledItem;
                 Click(Action(1, "ActivityView"));
@@ -298,7 +298,7 @@ internal static partial class Program
                     "The recycled video viewer did not play.");
                 string copyPath = peek.Editor.SourcePath!;
                 Check(copyPath != clip && File.Exists(copyPath) && !File.Exists(clip)
-                    && peek.PeekFileName == "b clip.mp4" && recycledEntry.State == FileActivityState.Recycled
+                    && peek.PeekFileName == "b clip.48p.approved.mp4" && recycledEntry.State == FileActivityState.Recycled
                     && recycledEntry.RecycledItem == recycledIdentity && editor.FileName == "c photo.png"
                     && editor.ActivityLog.Count == 3,
                     "Viewing the recycled video restored it, lost its identity, or disturbed the current edit.");
@@ -333,7 +333,7 @@ internal static partial class Program
                     && AutomationProperties.GetName(Action(1, "ActivityShowInFolder")) == "Show in File Explorer",
                     "The restored item's folder action did not return to selecting the file in Explorer.");
                 Click(Action(2, "ActivityReload"));
-                string photo = Path.Combine(folder, "Unchanged", "a photo.png");
+                string photo = Path.Combine(folder, "a photo.approved.png");
                 await WaitUntil(() => editor.SourcePath == photo && !editor.IsBusy, "Reload did not open the logged photo.");
                 await WaitForPreview(editor);
                 Check(editor.CanEdit && editor.HasFolder, "The reloaded photo cannot be edited.");
