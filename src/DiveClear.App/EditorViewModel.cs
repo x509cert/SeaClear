@@ -493,14 +493,14 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             if (!CanScrub)
                 return;
             bool restartClip = IsVideoTrimmed && (value < VideoMinimum || value > VideoTrimEnd);
-            value = restartClip ? VideoMinimum : Math.Clamp(value, VideoMinimum, VideoMaximum);
+            double requested = value;
+            value = restartClip ? VideoMinimum : SnapFramePosition(value);
             if (Math.Abs(videoPosition - value) < 0.000001)
             {
-                if (restartClip)
-                {
+                if (requested != value)
                     Notify();
+                if (restartClip)
                     StartPlayback();
-                }
                 return;
             }
             resumeAfterSeek = IsPlaying || restartClip;
@@ -794,43 +794,45 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         var cancellation = new CancellationTokenSource();
         thumbnailCancellation = cancellation;
-        var remaining = new List<MediaItem>(items);
-        var order = new Dictionary<MediaItem, int>(MediaItems.Count);
-        for (int i = 0; i < MediaItems.Count; i++)
-            order.TryAdd(MediaItems[i], i);
-        // Workers run on this context, so the shared list needs no lock; each decode runs on the thread pool.
+        var remaining = new HashSet<MediaItem>(items);
+        int center = -1, size = -1, ahead = 0, behind = 0;
+        int datesPending = 0, batchSize = 8;
+        bool held = false;
+        // Workers take items on the dispatcher; only decoding runs on the thread pool.
         using var videoSlots = new SemaphoreSlim(MaximumConcurrentVideoThumbnails);
 
         MediaItem? TakeNearest()
         {
-            int best = -1;
-            long bestScore = long.MaxValue;
             int current = Math.Max(SelectedMediaIndex, 0);
-            for (int i = 0; i < remaining.Count; i++)
+            if (center != current || size != MediaItems.Count)
             {
-                // A file being moved or recycled stays queued; it is read later if the action fails and it remains.
-                if (thumbnailBlockedPaths.Contains(remaining[i].Path))
-                    continue;
-                int distance = order.TryGetValue(remaining[i], out int index) ? index - current : int.MaxValue / 2;
-                // Equal distances prefer the item ahead, which is where review moves next.
-                long score = distance >= 0 ? 2L * distance : -2L * distance + 1;
-                if (score < bestScore)
-                    (best, bestScore) = (i, score);
+                size = MediaItems.Count;
+                center = ahead = current;
+                behind = current - 1;
             }
-            if (best < 0)
-                return null;
-            var item = remaining[best];
-            remaining.RemoveAt(best);
-            return item;
+            while (remaining.Count > 0 && (ahead < size || behind >= 0))
+            {
+                // Walk outward once, favoring the next item on ties.
+                int index = behind < 0 || (ahead < size && ahead - center <= center - behind)
+                    ? ahead++ : behind--;
+                var item = MediaItems[index];
+                if (!remaining.Contains(item))
+                    continue;
+                if (thumbnailBlockedPaths.Contains(item.Path))
+                {
+                    held = true;
+                    continue;
+                }
+                remaining.Remove(item);
+                return item;
+            }
+            return null;
         }
 
         async Task WorkAsync()
         {
             while (!disposed && !cancellation.IsCancellationRequested && TakeNearest() is { } item)
             {
-                // A review action removed this item while the loader kept running.
-                if (!MediaItems.Contains(item))
-                    continue;
                 Task? read = null;
                 try
                 {
@@ -865,8 +867,13 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                     {
                         item.CaptureTime = taken;
                         item.CaptureTimeRead = true;
-                        if (taken is not null)
+                        // Show nearby bursts early, then amortize full-ribbon passes as the folder fills.
+                        if (taken is not null && ++datesPending >= batchSize)
+                        {
                             UpdateBursts();
+                            datesPending = 0;
+                            batchSize *= 2;
+                        }
                     }
                 }
                 catch (Exception ex) when (IsPhotoError(ex)) { }
@@ -891,10 +898,14 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         {
             bool finished = !cancellation.IsCancellationRequested;
             if (ReferenceEquals(thumbnailCancellation, cancellation))
+            {
                 thumbnailCancellation = null;
+                if (!disposed && datesPending > 0)
+                    UpdateBursts();
+            }
             cancellation.Dispose();
             // Only a file that was held back can be left over. If its hold has ended and it is still listed, load it now.
-            if (finished && remaining.Count > 0 && thumbnailBlockedPaths.Count == 0)
+            if (finished && held && remaining.Count > 0 && thumbnailBlockedPaths.Count == 0)
                 EnsureThumbnailsLoading();
         }
     }
@@ -1720,7 +1731,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         PausePlayback();
         CancelSeek();
         CancelPreview();
-        videoPosition = position;
+        videoPosition = SnapFramePosition(position);
         Notify(nameof(VideoPosition));
         if (resume)
             StartPlayback();
@@ -1738,13 +1749,14 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         IsPlaying = false;
         if (!wasPlaying || waitingForSeek)
             return;
-        videoPosition = framePosition;
+        videoPosition = SnapFramePosition(framePosition);
         Notify(nameof(VideoPosition));
         // Hidden playback may skip original uploads; a paused frame is always fully current.
         EnsureOriginalPreview();
         if (!IsBusy && !disposed)
         {
-            if (video is not null && original is not null && (original.Width, original.Height) != PreviewVideo(video).PreviewSize)
+            if (video is not null && original is not null && ((original.Width, original.Height) != PreviewVideo(video).PreviewSize
+                || Math.Abs(videoPosition - framePosition) > 0.000001))
                 QueueSeek();
             else
                 QueuePreview();
@@ -1893,7 +1905,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 {
                     if (original is not null && (original.Width, original.Height) != sourceVideo.PreviewSize)
                     {
-                        videoPosition = framePosition;
+                        videoPosition = SnapFramePosition(framePosition);
                         Notify(nameof(VideoPosition));
                         QueueSeek();
                     }
@@ -2033,25 +2045,22 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         if (!CanSetCorrectionKeyframe || disposed)
             return;
         using var edit = TrackEdit();
-        double seconds = Math.Round(framePosition * video!.FrameRate, MidpointRounding.AwayFromZero) / video.FrameRate;
+        double seconds = SnapFramePosition(framePosition);
         int index = KeyframeAtCurrentPosition();
         var keyframe = new CorrectionKeyframe(seconds, settings);
-        if (correctionKeyframes.Count == 0 && seconds > 0)
-            correctionKeyframes.ReplaceAll([new(0, loadedCorrection), keyframe]);
-        else if (index >= 0)
-        {
-            updatingCorrectionKeyframes = true;
-            try { correctionKeyframes[index] = keyframe; }
-            finally { updatingCorrectionKeyframes = false; }
-        }
+        var keys = correctionKeyframes.ToList();
+        if (keys.Count == 0 && seconds > 0)
+            keys.Add(new(0, loadedCorrection));
+        if (index >= 0)
+            keys[index] = keyframe;
         else
         {
             int insertion = 0;
-            while (insertion < correctionKeyframes.Count && correctionKeyframes[insertion].Seconds < seconds)
+            while (insertion < keys.Count && keys[insertion].Seconds < seconds)
                 insertion++;
-            correctionKeyframes.Insert(insertion, keyframe);
+            keys.Insert(insertion, keyframe);
         }
-        RebuildCorrectionTimeline();
+        RebuildCorrectionTimeline([.. keys]);
         Status = $"Correction keyframe set at {seconds:0.000} s. Corrections blend between keyframes; pause, adjust, and set another.";
     }
 
@@ -2060,8 +2069,9 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         if (!CanRemoveCorrectionKeyframe || disposed)
             return;
         using var edit = TrackEdit();
-        correctionKeyframes.RemoveAt(KeyframeAtCurrentPosition());
-        RebuildCorrectionTimeline();
+        var keys = correctionKeyframes.ToList();
+        keys.RemoveAt(KeyframeAtCurrentPosition());
+        RebuildCorrectionTimeline([.. keys]);
         ApplyCorrectionTimeline(framePosition);
         QueuePreview();
     }
@@ -2127,13 +2137,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             using var edit = TrackEdit();
             var replacement = correctionKeyframes.Where(keyframe => !InRange(keyframe)).Concat(keyframes)
                 .OrderBy(keyframe => keyframe.Seconds).ToArray();
-            updatingCorrectionKeyframes = true;
-            try
-            {
-                correctionKeyframes.ReplaceAll(replacement);
-            }
-            finally { updatingCorrectionKeyframes = false; }
-            RebuildCorrectionTimeline();
+            RebuildCorrectionTimeline(replacement);
             ApplyCorrectionTimeline(framePosition);
             if (ShowOriginal)
                 ShowOriginal = false;
@@ -2269,17 +2273,23 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     private int KeyframeAtCurrentPosition()
     {
+        double seconds = SnapFramePosition(framePosition);
         for (int i = 0; i < correctionKeyframes.Count; i++)
-            if (Math.Abs(correctionKeyframes[i].Seconds - framePosition) < VideoFrameStep / 2)
+            if (Math.Abs(correctionKeyframes[i].Seconds - seconds) < 0.000001)
                 return i;
         return -1;
     }
 
-    private void RebuildCorrectionTimeline()
+    private void RebuildCorrectionTimeline(CorrectionKeyframe[] replacement)
     {
+        // Validate the entire timeline before publishing any collection changes.
+        var timeline = replacement.Length == 0 ? null : new CorrectionTimeline(replacement);
+        updatingCorrectionKeyframes = true;
+        try { correctionKeyframes.ReplaceAll(replacement); }
+        finally { updatingCorrectionKeyframes = false; }
         InvalidateReferenceMatch();
         timelineSettingsPosition = framePosition;
-        correctionTimeline = correctionKeyframes.Count == 0 ? null : new(correctionKeyframes);
+        correctionTimeline = timeline;
         NotifyKeyframeControls();
     }
 
@@ -2353,6 +2363,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         NotifyTrimControls();
     }
 
+    private double SnapFramePosition(double seconds) => Math.Min(VideoMaximum, SnapVideoCutPosition(seconds));
+
     internal double SnapVideoCutPosition(double seconds)
     {
         if (!double.IsFinite(seconds))
@@ -2424,7 +2436,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         CancelSeek();
         CancelPreview();
         video = next;
-        videoPosition = Math.Clamp(framePosition, VideoMinimum, VideoMaximum);
+        videoPosition = SnapFramePosition(framePosition);
         Notify(nameof(VideoMinimum)); Notify(nameof(VideoMaximum)); Notify(nameof(VideoDuration));
         Notify(nameof(VideoTrimEnd));
         Notify(nameof(IsVideoTrimmed)); Notify(nameof(VideoTrimLabel)); Notify(nameof(VideoPosition)); Notify(nameof(VideoTimeLabel));
@@ -2854,8 +2866,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         llmPromptCancellation?.Cancel();
         thumbnailCancellation?.Cancel();
         CancelPreload();
-        backgroundCancellation?.Cancel();
-        backgroundQueue.Clear();
+        CancelBackgroundExports();
         YouTubeQueue.Dispose();
     }
 }

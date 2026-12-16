@@ -44,6 +44,7 @@ public sealed class BlurryPhotoCandidate : INotifyPropertyChanged
 public sealed partial class EditorViewModel
 {
     private const int BlurScanEdge = 800;
+    private const int BlurTileEdge = 360;
 
     internal const double MaxBlurScanThreshold = 8.0;
 
@@ -113,7 +114,7 @@ public sealed partial class EditorViewModel
                 var analysis = PhotoBlurDetector.Analyze(frame.Pixels, frame.Width, frame.Height, maxThreshold, token);
                 if (analysis.IsBlurry)
                 {
-                    var thumbnail = frame.ToBitmap(0);
+                    var thumbnail = FileActivityLog.Snapshot(frame.ToBitmap(), 0, BlurTileEdge)!;
                     results.Add(new BlurryPhotoCandidate(path, analysis.SharpnessScore, thumbnail));
                 }
             }

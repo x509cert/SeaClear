@@ -135,6 +135,8 @@ internal static partial class Program
                     "Delete marked recycled photos or closed the review without deliberate selection.");
 
                 // Hovering over a thumbnail shows a bordered preview fitted inside the dialog and hides cleanly on leave.
+                Check(dialog.Candidates.All(item => item.Thumbnail.IsFrozen && item.Thumbnail.PixelWidth <= 360
+                    && item.Thumbnail.PixelHeight <= 360), "Blur review retained analysis-sized images.");
                 dialog.ShowFullscreenHover(dialog.Candidates[0]);
                 dialog.UpdateLayout();
                 var hoverOverlay = (Border)dialog.FindName("HoverPreviewOverlay");

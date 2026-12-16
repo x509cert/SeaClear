@@ -8,7 +8,7 @@ public static partial class VideoService
     internal static bool UseHardwareDecoding { get; set; } = true;
     internal static string[] HardwareDecodingArguments { get; set; } = ["-hwaccel", "d3d11va"];
 
-    // Set after software decoding succeeded where hardware decoding produced no frames; avoids repeated failed starts.
+    // Only a successful software retry establishes that the hardware decoder failed.
     internal static bool HardwareDecodingFailed
     {
         get => hardwareDecodingFailed;

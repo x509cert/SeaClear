@@ -13,6 +13,37 @@ internal static partial class Program
 {
     private static async Task RunMetadataExportTests()
     {
+        await TestAsync("A variable-rate clip exports its retained duration at the average rate", async () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "variable-rate.mp4");
+            string output = Path.Combine(TemporaryDirectory, "variable-rate-trim.mp4");
+            await RunVideoToolAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+                "testsrc2=size=160x120:rate=30:duration=3", "-vf", "select='lt(t,1)+gte(t,1)*not(mod(n,3))'",
+                "-fps_mode", "vfr", "-c:v", "libx264", source]);
+            var video = await VideoService.ProbeAsync(source);
+            var trimmed = video with { TrimStartSeconds = 10 / video.FrameRate };
+            await VideoService.ExportAsync(trimmed, output, CorrectionSettings.Neutral, options: new(false, false));
+            var result = await VideoService.ProbeAsync(output);
+            Check(Math.Abs(result.DurationSeconds - trimmed.EditedDurationSeconds) <= 1 / video.FrameRate,
+                "The variable-rate export did not preserve the selected duration.");
+        });
+        await TestAsync("A readable but truncated video cannot replace a complete export", async () =>
+        {
+            string source = Path.Combine(TemporaryDirectory, "short-decode.mkv");
+            string output = Path.Combine(TemporaryDirectory, "short-decode.mp4");
+            await RunVideoToolAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+                "testsrc2=size=160x120:rate=25:duration=5", "-c:v", "ffv1", source]);
+            using (var stream = File.OpenWrite(source))
+                stream.SetLength(stream.Length / 2);
+            var video = await VideoService.ProbeAsync(source);
+            byte[] sentinel = [1, 2, 3];
+            File.WriteAllBytes(output, sentinel);
+            await ThrowsAsync<InvalidDataException>(() => VideoService.ExportAsync(video, output, CorrectionSettings.Neutral,
+                options: new(false, false)));
+            Check(File.ReadAllBytes(output).SequenceEqual(sentinel)
+                && Directory.GetFiles(TemporaryDirectory, "short-decode.mp4.*.mp4").Length == 0,
+                "The incomplete export replaced the destination or left temporary output.");
+        });
         await TestAsync("Every video format checks metadata without decoding output pixels and rejects mismatched metadata", async () =>
         {
             string source = Path.Combine(TemporaryDirectory, "metadata-source.mp4");

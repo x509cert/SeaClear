@@ -371,6 +371,57 @@ internal static partial class Program
             ]);
         WriteWorkflowPhoto(Path.Combine(videoFolder, "03-photo.png"), 170, 120, 40);
 
+        await TestAsync("An export finishing during review undo keeps its own undo entry", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "workflow overlapping undo");
+            string photo = WriteWorkflowPhoto(Path.Combine(folder, "01.png"), 170, 120, 40);
+            string clip = Path.Combine(folder, "02.mp4");
+            File.Copy(Path.Combine(videoFolder, "01-clip.mp4"), clip);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var recycleStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var editor = new EditorViewModel(async path =>
+            {
+                recycleStarted.SetResult();
+                await gate.Task;
+                File.Move(path, path + ".recycled");
+            })
+            {
+                UseDirectXExport = false,
+                UseHardwareEncoding = false,
+                BackgroundExportGate = recycleStarted.Task
+            };
+            await editor.OpenFolderAsync(folder);
+            await editor.ThumbnailsLoaded;
+            await editor.ReviewAsync(ReviewAction.KeepCorrected);
+            Check(await editor.QueueBackgroundExportAsync(clip), "The video was not queued.");
+            var undo = editor.UndoReviewAsync();
+            try { await editor.BackgroundExportsCompleted.WaitAsync(TimeSpan.FromSeconds(20)); }
+            finally { gate.SetResult(); }
+            await undo;
+            Check(File.Exists(photo) && editor.UndoCount == 1 && editor.UndoReviewToolTip.Contains("02.mp4"),
+                "Undo discarded the newer video entry instead of the restored photo.");
+        });
+
+        await TestAsync("Cancel during background startup keeps the source reserved through decoder cleanup", async () =>
+        {
+            string folder = Path.Combine(TemporaryDirectory, "workflow cancel startup");
+            Directory.CreateDirectory(folder);
+            string clip = Path.Combine(folder, "clip.mp4");
+            File.Copy(Path.Combine(videoFolder, "01-clip.mp4"), clip);
+            using var editor = new EditorViewModel();
+            await editor.OpenFolderAsync(folder);
+            await editor.ThumbnailsLoaded;
+            Check(await editor.QueueBackgroundExportAsync(clip), "The video was not queued.");
+            await Task.Yield();
+            bool reserved = editor.BackgroundExportCount == 1;
+            editor.CancelBackgroundExports();
+            await editor.BackgroundExportsCompleted;
+            await WaitUntil(() => !editor.IsBusy, "The canceled source did not finish reopening.");
+            Check(reserved && !editor.HasBackgroundExports && File.Exists(clip) && editor.FileName == "clip.mp4"
+                && Directory.GetFiles(folder, "*.corrected.mp4").Length == 0, "Cancellation missed a starting export.");
+            await editor.StopPlaybackAsync();
+        });
+
         await TestAsync("Ribbon hover previews only items of the open item's type", async () =>
         {
             var window = new MainWindow();

@@ -8,15 +8,15 @@ public sealed partial class EditorViewModel
 {
     private sealed record BackgroundExportJob(MediaItem Item, string Source, VideoInfo Video, CorrectionSettings Settings,
         int Rotation, VideoExportOptions Options, string Destination, string Resolution,
-        BitmapSource? EditedThumbnail, BitmapSource? OriginalThumbnail, bool QueueForYouTube = false)
+        BitmapSource? EditedThumbnail, BitmapSource? OriginalThumbnail, CancellationTokenSource Cancellation, bool QueueForYouTube)
     {
         /// <summary>The corrected, rotated first frame of the exported range; null if it cannot be read.</summary>
-        public Task<BitmapSource?> OpeningFrame { get; init; } = Task.FromResult<BitmapSource?>(null);
+        public Task<BitmapSource?> OpeningFrame { get; } = Task.Run(() =>
+            ReadOpeningFrameAsync(Video, Settings, Options.Corrections, Rotation, Cancellation.Token));
     }
 
     private readonly Queue<BackgroundExportJob> backgroundQueue = new();
     private BackgroundExportJob? backgroundCurrent;
-    private CancellationTokenSource? backgroundCancellation;
     private Task backgroundTask = Task.CompletedTask;
     private string backgroundExportStatus = "";
     private double backgroundFraction;
@@ -63,12 +63,12 @@ public sealed partial class EditorViewModel
     }
 
     private static async Task<BitmapSource?> ReadOpeningFrameAsync(VideoInfo video, CorrectionSettings settings,
-        CorrectionTimeline? timeline, int rotation)
+        CorrectionTimeline? timeline, int rotation, CancellationToken token)
     {
         try
         {
-            var frame = await VideoService.ReadThumbnailAsync(video, video.TrimStartSeconds);
-            var corrected = PhotoService.Correct(frame, timeline?.Evaluate(video.TrimStartSeconds, settings) ?? settings);
+            var frame = await VideoService.ReadThumbnailAsync(video, video.TrimStartSeconds, token);
+            var corrected = PhotoService.Correct(frame, timeline?.Evaluate(video.TrimStartSeconds, settings) ?? settings, token);
             return corrected.ToBitmap(rotation);
         }
         catch (Exception ex) when (IsPhotoError(ex) || ex is OperationCanceledException)
@@ -103,12 +103,9 @@ public sealed partial class EditorViewModel
         var exportVideo = video;
         var exportSettings = settings;
         int exportRotation = rotationDegrees;
-        var job = new BackgroundExportJob(item, source, video, settings, rotationDegrees, options,
-            Path.GetFullPath(destination), ExportResolutionLabel, editedThumbnail, FileActivityLog.Snapshot(originalBitmap, rotationDegrees),
-            queueForYouTube)
-        {
-            OpeningFrame = Task.Run(() => ReadOpeningFrameAsync(exportVideo, exportSettings, options.Corrections, exportRotation))
-        };
+        var originalThumbnail = FileActivityLog.Snapshot(originalBitmap, exportRotation);
+        string fullDestination = Path.GetFullPath(destination);
+        string resolution = ExportResolutionLabel;
         IsBusy = true;
         try
         {
@@ -121,7 +118,8 @@ public sealed partial class EditorViewModel
         finally { IsBusy = false; }
         if (disposed)
             return false;
-        backgroundQueue.Enqueue(job);
+        backgroundQueue.Enqueue(new(item, source, exportVideo, exportSettings, exportRotation, options,
+            fullDestination, resolution, editedThumbnail, originalThumbnail, new CancellationTokenSource(), queueForYouTube));
         folderSavedCount++;
         selectedMediaIndex = -1;
         folderItems.RemoveAll(value => string.Equals(value.Path, source, StringComparison.OrdinalIgnoreCase));
@@ -145,25 +143,26 @@ public sealed partial class EditorViewModel
     private async Task RunBackgroundExportsAsync()
     {
         await Task.Yield();
-        while (!disposed)
+        while (backgroundQueue.Count > 0)
         {
             if (BackgroundExportGate is { } gate)
                 await gate;
-            if (disposed || !backgroundQueue.TryDequeue(out var job))
-                break;
-            // The opening-frame read is brief; finish it before the source can be moved.
-            await job.OpeningFrame;
-            backgroundCurrent = job;
+            var job = backgroundCurrent = backgroundQueue.Dequeue();
             backgroundFraction = 0;
             backgroundFinishing = false;
-            var cancellation = new CancellationTokenSource();
-            backgroundCancellation = cancellation;
+            var cancellation = job.Cancellation;
             NotifyBackground();
             UpdateBackgroundStatus();
             string name = Path.GetFileName(job.Source);
             string? temporary = null;
+            string? restoreReason = null;
             try
             {
+                // Keep the source reserved until even a canceled thumbnail decoder has released it.
+                await job.OpeningFrame;
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (disposed)
+                    return;
                 string directory = Path.GetDirectoryName(job.Destination)!;
                 Directory.CreateDirectory(directory);
                 temporary = Path.Combine(directory, $"{ExportFileNames.TemporaryVideoPrefix}{Guid.NewGuid():N}.mp4");
@@ -206,8 +205,7 @@ public sealed partial class EditorViewModel
                 }
                 catch (Exception ex) when (IsPhotoError(ex))
                 {
-                    RestoreBackgroundItem(job);
-                    ReportBackground($"Saved {Path.GetFileName(saved)} in the background, but {name} could not be renamed: {ex.Message}");
+                    restoreReason = $"Saved {Path.GetFileName(saved)} in the background, but {name} could not be renamed: {ex.Message}";
                     continue;
                 }
                 finally { ReleaseThumbnail(job.Source); }
@@ -219,13 +217,11 @@ public sealed partial class EditorViewModel
             }
             catch (Exception ex) when (cancellation.IsCancellationRequested && (ex is OperationCanceledException || IsPhotoError(ex)))
             {
-                RestoreBackgroundItem(job);
-                ReportBackground($"Background export of {name} canceled. Original kept and returned to the file ribbon.");
+                restoreReason = $"Background export of {name} canceled. Original kept and returned to the file ribbon.";
             }
             catch (Exception ex) when (IsPhotoError(ex))
             {
-                RestoreBackgroundItem(job);
-                ReportBackground($"Background export of {name} failed: {ex.Message} Original kept and returned to the file ribbon.");
+                restoreReason = $"Background export of {name} failed: {ex.Message} Original kept and returned to the file ribbon.";
             }
             finally
             {
@@ -235,8 +231,12 @@ public sealed partial class EditorViewModel
                     catch (Exception ex) when (IsPhotoError(ex)) { }
                 }
                 backgroundCurrent = null;
-                backgroundCancellation = null;
                 cancellation.Dispose();
+                if (restoreReason is not null && !disposed)
+                {
+                    RestoreBackgroundItem(job);
+                    ReportBackground(restoreReason);
+                }
                 NotifyBackground();
             }
         }
@@ -244,16 +244,11 @@ public sealed partial class EditorViewModel
 
     public void CancelBackgroundExports()
     {
-        var queued = backgroundQueue.ToArray();
-        backgroundQueue.Clear();
-        foreach (var job in queued)
-            RestoreBackgroundItem(job);
-        backgroundCancellation?.Cancel();
-        NotifyBackground();
-        if (backgroundCurrent is not null)
+        backgroundCurrent?.Cancellation.Cancel();
+        foreach (var job in backgroundQueue)
+            job.Cancellation.Cancel();
+        if (!disposed && HasBackgroundExports)
             ReportBackground("Canceling background exports. Originals stay in place and return to the file ribbon.");
-        else if (queued.Length > 0)
-            ReportBackground("Background exports canceled. Originals kept and returned to the file ribbon.");
     }
 
     private void RestoreBackgroundItem(BackgroundExportJob job)

@@ -432,8 +432,7 @@ public static partial class ColorProcessor
     internal static bool UsesChannelTables(CorrectionSettings settings)
     {
         settings.Validate();
-        Span<byte> tables = stackalloc byte[ChannelTables.Length];
-        return !IsNeutral(settings) && new Transform(settings).TryCreateChannelTables(tables);
+        return !IsNeutral(settings) && new Transform(settings).CanUseChannelTables;
     }
 
     // Blue, green, then red output tables in BGRA byte order, each followed by flags for its inexact entries.
@@ -893,6 +892,8 @@ public static partial class ColorProcessor
         private static Vector128<double> LumaVector(Vector128<double> r, Vector128<double> g, Vector128<double> b)
             => Vector128.Create(0.2126) * r + Vector128.Create(0.7152) * g + Vector128.Create(0.0722) * b;
 
+        internal bool CanUseChannelTables => !rebalance && redReconstruction == 0 && haze == 0 && saturation == 1;
+
         /// <summary>
         /// Fills <see cref="ChannelTables"/> when no stage mixes channels: without red reconstruction, dive gains, dehaze,
         /// or a saturation change, luma normalization and saturation only return each channel to itself, within rounding.
@@ -901,7 +902,7 @@ public static partial class ColorProcessor
         /// </summary>
         internal bool TryCreateChannelTables(Span<byte> tables)
         {
-            if (redReconstruction > 0 || redGain != 1 || greenGain != 1 || blueGain != 1 || haze != 0 || saturation != 1)
+            if (!CanUseChannelTables)
                 return false;
             Fill(tables, 0, blueChannel, blueLuminosity);
             Fill(tables, 256, greenChannel, greenLuminosity);

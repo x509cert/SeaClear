@@ -1395,7 +1395,7 @@ internal static partial class Program
                 VideoService.HardwareDecodingFailed = false;
             }
         });
-        await TestAsync("A hardware decoder that cannot start or yields no frames falls back to identical software output for the session", async () =>
+        await TestAsync("Failed or incomplete hardware decoding falls back to identical software output for the session", async () =>
         {
             var h264 = await VideoService.ProbeAsync(Path.Combine(directory, "h264.mp4"));
             var fast = await FastFixtureAsync();
@@ -1404,6 +1404,12 @@ internal static partial class Program
             {
                 var software = await ExportLosslessAsync(h264, "software.mp4", hardware: false);
                 var softwarePlayback = await PlaybackAsync(fast, hardware: false);
+                // Limit only the first decoder's input so it exits successfully with half the clip.
+                VideoService.HardwareDecodingArguments = ["-t", "0.5"];
+                VideoService.HardwareDecodingFailed = false;
+                var partial = await ExportLosslessAsync(h264, "partial.mp4", hardware: true);
+                Check(partial == (software.Video, 2) && VideoService.HardwareDecodingFailed,
+                    "A short hardware decode did not retry the entire video in software.");
                 // An unknown accelerator fails before FFmpeg opens its output; GPU-resident frames fail in the filters after it connects.
                 string[][] seams = [["-hwaccel", "bogus"], ["-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11"]];
                 foreach (string[] seam in seams)

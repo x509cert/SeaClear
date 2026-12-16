@@ -927,14 +927,20 @@ public static partial class VideoService
                     }, token);
                 await decoder.WaitForExitAsync(token);
                 string decodeError = await decodeErrors;
-                if (hardwareDecode && frames == 0)
+                // FFmpeg can exit successfully after a short read. Its fps filter rounds the final
+                // timestamp, so allow one frame of uncertainty for variable-rate and trimmed clips.
+                double expectedFrames = video.EditedDurationSeconds * video.FrameRate;
+                bool endedEarly = frames + 1.000001 < expectedFrames;
+                if (hardwareDecode && (frames == 0 || endedEarly))
                 {
                     token.ThrowIfCancellationRequested();
-                    throw new HardwareDecodingException(decodeError.Trim());
+                    throw new HardwareDecodingException($"Decoded {frames} of about {expectedFrames:0} frames. {decodeError.Trim()}");
                 }
                 CheckExit(decoder, decodeError, token);
                 if (frames == 0)
                     throw new InvalidDataException("The video did not contain any decodable frames.");
+                if (endedEarly)
+                    throw new InvalidDataException($"Video decoding ended early: received {frames} frames for a range of about {expectedFrames:0} frames. No output was saved.");
                 statusProgress?.Report(new(VideoExportPhase.Finalizing, Backend: backend));
                 stage?.Report("Finalizing MP4: finishing encoding and writing seek metadata...");
                 encodingPipe.Dispose();

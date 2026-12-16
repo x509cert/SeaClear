@@ -190,13 +190,7 @@ public sealed partial class EditorViewModel
             InvalidateReferenceMatch();
             settings = state.Settings;
             rotationDegrees = state.Rotation;
-            updatingCorrectionKeyframes = true;
-            try
-            {
-                correctionKeyframes.ReplaceAll(state.Keyframes);
-            }
-            finally { updatingCorrectionKeyframes = false; }
-            RebuildCorrectionTimeline();
+            RebuildCorrectionTimeline(state.Keyframes);
             bool trimChanged = video is not null
                 && (video.TrimStartSeconds != state.TrimStart || video.TrimEndSeconds != state.TrimEnd);
             if (trimChanged)

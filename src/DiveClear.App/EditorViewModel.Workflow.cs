@@ -176,7 +176,8 @@ public sealed partial class EditorViewModel
                     }
                 }
             }
-            reviewUndo.RemoveAt(reviewUndo.Count - 1);
+            // A background export can append another entry during any of the awaits above.
+            reviewUndo.RemoveAll(candidate => ReferenceEquals(candidate, entry));
             if (entry.Action == ReviewAction.Delete)
                 folderRecycledCount = Math.Max(0, folderRecycledCount - 1);
             else if (entry.Action == ReviewAction.KeepAsIs)

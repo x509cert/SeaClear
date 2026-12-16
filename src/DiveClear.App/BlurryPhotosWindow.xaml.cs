@@ -12,7 +12,8 @@ public partial class BlurryPhotosWindow : Window
     private readonly EditorViewModel editor;
     private readonly IReadOnlyList<BlurryPhotoCandidate> allCandidates;
     private IReadOnlyList<BlurryPhotoCandidate> visibleCandidates = [];
-    private readonly Dictionary<string, BitmapSource> fullResolutionCache = new(StringComparer.OrdinalIgnoreCase);
+    private BlurryPhotoCandidate? cachedCandidate;
+    private BitmapSource? cachedPreview;
     private CancellationTokenSource? hoverDecodeCancellation;
     private BlurryPhotoCandidate? hoveredCandidate;
     private bool deleting;
@@ -112,14 +113,11 @@ public partial class BlurryPhotosWindow : Window
         hoverDecodeCancellation = new CancellationTokenSource();
         var token = hoverDecodeCancellation.Token;
 
-        BitmapSource initial = fullResolutionCache.TryGetValue(candidate.Path, out var cached)
-            ? cached
-            : candidate.Thumbnail;
-        HoverPreviewImage.Source = initial;
+        HoverPreviewImage.Source = cachedCandidate == candidate ? cachedPreview : candidate.Thumbnail;
         HoverPreviewCaption.Text = $"{candidate.FileName}  ·  {candidate.SharpnessLabel}";
         HoverPreviewOverlay.Visibility = Visibility.Visible;
 
-        if (!fullResolutionCache.ContainsKey(candidate.Path))
+        if (cachedCandidate != candidate)
             _ = LoadHighResolutionHoverAsync(candidate, token);
     }
 
@@ -138,7 +136,8 @@ public partial class BlurryPhotosWindow : Window
             if (token.IsCancellationRequested || hoveredCandidate != candidate || HoverPreviewOverlay.Visibility != Visibility.Visible)
                 return;
 
-            fullResolutionCache[candidate.Path] = bitmap;
+            cachedCandidate = candidate;
+            cachedPreview = bitmap;
             HoverPreviewImage.Source = bitmap;
         }
         catch (OperationCanceledException)
@@ -146,7 +145,7 @@ public partial class BlurryPhotosWindow : Window
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidDataException or ArgumentException)
         {
-            // Keep the already-shown 800px thumbnail if high-res decode fails.
+            // Keep the tile if the original is no longer readable.
         }
     }
 
@@ -155,6 +154,7 @@ public partial class BlurryPhotosWindow : Window
         hoveredCandidate = null;
         hoverDecodeCancellation?.Cancel();
         HoverPreviewOverlay.Visibility = Visibility.Collapsed;
+        HoverPreviewImage.Source = null;
     }
 
     private void PhotoImage_MouseEnter(object sender, MouseEventArgs e)
@@ -211,6 +211,8 @@ public partial class BlurryPhotosWindow : Window
         HideFullscreenHover();
         hoverDecodeCancellation?.Dispose();
         hoverDecodeCancellation = null;
+        cachedCandidate = null;
+        cachedPreview = null;
         foreach (var candidate in allCandidates)
             candidate.PropertyChanged -= Candidate_PropertyChanged;
     }

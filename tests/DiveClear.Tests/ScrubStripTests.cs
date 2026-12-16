@@ -83,10 +83,38 @@ internal static partial class Program
             Check(shown.Count >= 3 && shown.All(frame => frame is >= 9 and <= 50),
                 $"Scrubbing did not follow the position with decoded frames: [{string.Join(", ", shown.Order())}].");
             await WaitForPreview(editor);
-            var exact = await VideoService.ReadFrameAsync(info, last, true);
-            Check(!editor.IsApproximateFrame && Math.Abs(editor.FramePosition - last) < 0.001
+            double snapped = Math.Round(last * info.FrameRate) / info.FrameRate;
+            var exact = await VideoService.ReadFrameAsync(info, snapped, true);
+            Check(!editor.IsApproximateFrame && Math.Abs(editor.FramePosition - snapped) < 0.001
                 && ReadPixels(editor.OriginalPreview!).SequenceEqual(exact.Pixels),
                 "The exact frame did not replace the scrub frame once the position rested.");
+        });
+
+        await TestAsync("Fractional seeks, keyframe replacement and trims agree on the displayed source frame", async () =>
+        {
+            using var editor = new EditorViewModel();
+            await editor.LoadAsync(source);
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            editor.VideoPosition = 0.51;
+            await WaitForPreview(editor);
+            Check(editor.VideoPosition == 0.5 && editor.FramePosition == 0.5 && FrameNumber(editor.OriginalPreview!) == 10,
+                "The nearest frame was not used for both the seek and the displayed timestamp.");
+            editor.VideoPosition = 0.05;
+            await WaitForPreview(editor);
+            editor.SetCorrectionKeyframe();
+            editor.VideoPosition = 0;
+            await WaitForPreview(editor);
+            editor.VideoPosition = 0.025;
+            await WaitForPreview(editor);
+            editor.Exposure = 1;
+            editor.SetCorrectionKeyframe();
+            Check(editor.CanRemoveCorrectionKeyframe && editor.CorrectionKeyframes.Count == 2
+                && editor.CorrectionKeyframes[1].Seconds == 0.05 && editor.CorrectionKeyframes[1].Settings.Exposure == 1,
+                "Half-frame seek failed to replace the existing keyframe.");
+            editor.TrimVideoLeft();
+            await WaitForPreview(editor);
+            Check(editor.VideoMinimum == 0.05 && editor.FramePosition == 0.05, "Trim did not retain the displayed frame.");
         });
 
         await TestAsync("Undo moves a reopened video back while its scrub strip is still decoding", async () =>

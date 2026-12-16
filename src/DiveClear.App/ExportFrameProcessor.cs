@@ -39,8 +39,8 @@ internal sealed class ExportFrameProcessor : IDisposable
 
     // Neutral frames are exact copies on the CPU; the GPU transform is not an identity at neutral settings.
     // Channel-table frames are three lookups per pixel there, which is faster than a round trip to the GPU.
-    private static bool UsesGpu(CorrectionSettings settings)
-        => !ColorProcessor.IsNeutral(settings) && !ColorProcessor.UsesChannelTables(settings);
+    private bool UsesGpu(CorrectionSettings settings)
+        => (gpuAvailable || gpu is not null) && !ColorProcessor.IsNeutral(settings) && !ColorProcessor.UsesChannelTables(settings);
 
     // Keyframed exports start the device at their first non-neutral frame; a failed start is not retried.
     private void StartGpu(CorrectionSettings initial)

@@ -14,7 +14,7 @@ public sealed class MediaItem(string path) : INotifyPropertyChanged
     private bool sceneFromPreview;
     public string Path { get; } = System.IO.Path.GetFullPath(path);
     public string FileName => System.IO.Path.GetFileName(Path);
-    public bool IsVideo => VideoService.IsVideo(Path);
+    public bool IsVideo { get; } = VideoService.IsVideo(path);
     public bool IsProcessed { get; } = ExportFileNames.IsProcessed(path);
     public string Kind => IsVideo ? "VIDEO" : "PHOTO";
     public BitmapSource? Thumbnail

@@ -269,19 +269,16 @@ public sealed partial class EditorViewModel
             .Concat(ClipAnalysis.BuildKeyframes(match.Samples, fits, preserveRequiredFits: true))
             .OrderBy(key => key.Seconds).ToArray();
         applyingReferenceMatch = true;
-        updatingCorrectionKeyframes = true;
         try
         {
-            correctionKeyframes.ReplaceAll(keys);
             var previous = settings;
             settings = match.PreviousSettings;
-            RebuildCorrectionTimeline();
+            RebuildCorrectionTimeline(keys);
             settings = correctionTimeline?.Evaluate(framePosition, settings) ?? settings;
             NotifySettingsChanged(previous);
         }
         finally
         {
-            updatingCorrectionKeyframes = false;
             applyingReferenceMatch = false;
         }
         if (ShowOriginal)
