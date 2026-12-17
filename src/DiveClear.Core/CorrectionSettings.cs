@@ -15,6 +15,7 @@ public sealed record CorrectionSettings
     public double Warmth { get; init; }
     public double Tint { get; init; }
     public double Exposure { get; init; }
+    public double LiftShadows { get; init; }
     public double Contrast { get; init; } = 0.08;
     public double Saturation { get; init; } = 0.10;
     public double Dehaze { get; init; } = 0.08;
@@ -58,6 +59,7 @@ public sealed record CorrectionSettings
         Check(Warmth, -1, 1, nameof(Warmth));
         Check(Tint, -1, 1, nameof(Tint));
         Check(Exposure, -3, 3, nameof(Exposure));
+        Check(LiftShadows, 0, 1, nameof(LiftShadows));
         Check(Contrast, -1, 1, nameof(Contrast));
         Check(Saturation, -1, 1, nameof(Saturation));
         Check(Dehaze, 0, 0.5, nameof(Dehaze));

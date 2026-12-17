@@ -331,6 +331,10 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel x:Name="MediaToolbar" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Margin="0,0,6,0" Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
+                            <ToggleButton x:Name="ShowClippingButton" Content="Show clipping" Style="{StaticResource ToolToggle}"
+                                          Height="28" Padding="7,2" Margin="0,0,8,0" FontSize="12"
+                                          AutomationProperties.AutomationId="ShowClipping"
+                                          ToolTip="Click to toggle clipping warnings, or hold J for a quick check."/>
                             <Label Content="_View" Target="{Binding ElementName=PreviewViewButton}" Padding="0" Margin="0,0,5,0"
                                    VerticalAlignment="Center" FontSize="12" Foreground="#9EB2BE"/>
                             <Button x:Name="PreviewViewButton" Content="{Binding PreviewViewName}" Click="PreviewView_Click"
@@ -358,10 +362,6 @@
                                 </Path.Style>
                             </Path>
                         </Button>
-                        <Button x:Name="PinReferenceButton" Click="PinReference_Click" Content="{Binding PinLabel}"
-                                FontSize="11" Height="28" Padding="6,2" Margin="4,0,0,0" IsEnabled="{Binding CanPinReference}"
-                                AutomationProperties.AutomationId="PinReference"
-                                ToolTip="Pin this edited photo or video frame on the left across files. Unpin to compare with the original again."/>
                         <Button x:Name="MetadataButton" Click="Metadata_Click" Style="{StaticResource PreviewToolButton}" IsEnabled="{Binding HasImage}"
                                 ToolTip="Show all metadata of this photo or video: EXIF, GPS, XMP, streams, and tags (Ctrl+Shift+M)"
                                 AutomationProperties.Name="Show metadata" AutomationProperties.AutomationId="ShowMetadata">
@@ -445,7 +445,7 @@
                             AutomationProperties.AutomationId="MissingRedNotice">
                         <Border.ToolTip>
                             <TextBlock MaxWidth="360" TextWrapping="Wrap"
-                                       Text="The source has very low or missing red. Click this notice to expand Underwater recovery and apply a 50% Apply Red Filter starting point (Ctrl+Z reverts). Shown when the displayed source averages at most 1/255 red (with green or blue at least 10/255), or at most 20/255 red and 12% of the stronger green/blue channel (when green or blue averages at least 25/255). Fully transparent pixels are ignored."/>
+                                       Text="Compare Auto RGB, gentle and stronger red recovery, and black and white on this frame. Choose a starting point or cancel without changing your edits."/>
                         </Border.ToolTip>
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -458,7 +458,7 @@
                                 <Path Stroke="#FF4D5A" StrokeThickness="2" Data="M 9,4 L 9,10 M 9,12 L 9,14"/>
                             </Grid>
                             <TextBlock x:Name="MissingRedMessage" Grid.Column="1" VerticalAlignment="Center"
-                                       Text="The source has almost no red. Consider using the Apply Red Filter option in the Adjustments menu — click here to start making updates"
+                                       Text="The source has almost no red. Click to compare recovery options."
                                        TextWrapping="Wrap" TextTrimming="WordEllipsis" Foreground="#E5D8FF" FontSize="11"/>
                         </Grid>
                     </Border>
@@ -502,15 +502,15 @@
                                 </ColumnDefinition>
                             </Grid.ColumnDefinitions>
                             <Grid x:Name="OriginalPane" Visibility="{Binding IsSplit, Converter={StaticResource BoolVisibility}}">
-                                <Image x:Name="OriginalPreviewImage" Source="{Binding ComparisonPreview}" Stretch="Uniform" Margin="12"
+                                <Image x:Name="OriginalPreviewImage" Source="{Binding OriginalPreview}" Stretch="Uniform" Margin="12"
                                        RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.AutomationId="OriginalPreview">
                                     <Image.LayoutTransform>
-                                        <RotateTransform Angle="{Binding ComparisonRotation}"/>
+                                        <RotateTransform Angle="{Binding RotationDegrees}"/>
                                     </Image.LayoutTransform>
                                 </Image>
                                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="23" Padding="9,5"
                                         Background="#CC14212A" CornerRadius="4" IsHitTestVisible="False">
-                                    <TextBlock Text="{Binding ComparisonLabel}" TextTrimming="CharacterEllipsis" FontSize="10" FontWeight="Bold" Foreground="#4DDCC3"/>
+                                    <TextBlock Text="ORIGINAL" FontSize="10" FontWeight="Bold" Foreground="#4DDCC3"/>
                                 </Border>
                             </Grid>
                             <Border x:Name="EditedPane">
@@ -527,7 +527,6 @@
                                 </Border.Style>
                                 <Grid>
                                     <Image x:Name="EditedPreviewImage" Stretch="Uniform" Margin="12" RenderOptions.BitmapScalingMode="HighQuality"
-                                           SizeChanged="SubjectOverlay_SizeChanged"
                                            AutomationProperties.AutomationId="PhotoPreview">
                                         <Image.LayoutTransform>
                                             <RotateTransform Angle="{Binding RotationDegrees}"/>
@@ -543,12 +542,7 @@
                                             </Style>
                                         </Image.Style>
                                     </Image>
-                                    <Canvas x:Name="SubjectOverlay" IsHitTestVisible="False" ClipToBounds="True"
-                                            Visibility="{Binding IsEditingSubject, Converter={StaticResource BoolVisibility}}"
-                                            SizeChanged="SubjectOverlay_SizeChanged">
-                                        <Ellipse x:Name="SubjectOutline" Stroke="#4DDCC3" StrokeThickness="2"/>
-                                        <Ellipse x:Name="SubjectInner" Stroke="White" StrokeDashArray="4,4"/>
-                                    </Canvas>
+                                    <local:ClippingOverlay x:Name="EditClipping" Margin="12" IsHitTestVisible="False"/>
                                     <Border VerticalAlignment="Top" Margin="23" Padding="9,5"
                                             Background="#CC14212A" CornerRadius="4" IsHitTestVisible="False"
                                             Visibility="{Binding HasImage, Converter={StaticResource BoolVisibility}}">
@@ -940,21 +934,15 @@
                                             AutomationProperties.AutomationId="VideoKeyframeMarkers"/>
                                 </Grid>
                             </Grid>
-                            <WrapPanel Margin="0,3,0,0">
+                            <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                                 <TextBlock Text="{Binding VideoTrimLabel}" Foreground="#4DDCC3" FontSize="11" VerticalAlignment="Center"
                                            AutomationProperties.AutomationId="VideoTrimRange"/>
-                                <Button x:Name="PreviewCutButton" Content="{Binding PreviewCutLabel}" Click="PreviewCut_Click"
-                                        IsEnabled="{Binding CanPlay}" Margin="10,0,0,0" Padding="8,2" FontSize="11"
-                                        AutomationProperties.AutomationId="PreviewCut"
-                                        ToolTip="Watch the first and last two seconds with your current export fades. Preview audio is muted."/>
-                                <TextBlock Text="{Binding ShuttleLabel}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="#F6C761" FontSize="11"
-                                           ToolTip="J reverse, K pause, L forward. Repeat J or L for 2x and 4x. Comma and period step one frame."/>
                                 <Button x:Name="RestoreVideoTrim" Content="Restore full video" Click="RestoreVideoCuts_Click"
                                         Visibility="{Binding IsVideoTrimmed, Converter={StaticResource BoolVisibility}}"
                                         IsEnabled="{Binding CanRestoreVideoCuts}" Margin="10,0,0,0" Padding="8,2" FontSize="11"
                                         AutomationProperties.AutomationId="RestoreVideoTrim"
                                         ToolTip="Undo both trims and keep the full video. The original file is never changed."/>
-                            </WrapPanel>
+                            </StackPanel>
                             <WrapPanel x:Name="VideoControlRow" HorizontalAlignment="Center" Margin="0,2,0,0">
                                 <local:VideoTransportBar x:Name="VideoTransportControls"
                                                          IsEnabled="{Binding CanPlay}" AutomationProperties.AutomationId="VideoTransportControls"/>
@@ -1328,6 +1316,8 @@
                                                         Visibility="{Binding IsChecked, ElementName=QuickAdjustmentsToggle, Converter={StaticResource BoolVisibility}}">
                                                 <local:AdjustmentControl Label="Exposure (EV)" Style="{StaticResource InlineAdjustment}" Value="{Binding Exposure}" Minimum="-3" Maximum="3" Step="0.1"
                                                     ToolTip="Brighten or darken in exposure stops."/>
+                                                <local:AdjustmentControl Label="Lift shadows (%)" Style="{StaticResource InlineAdjustment}" Value="{Binding LiftShadows}"
+                                                    ToolTip="Brighten dark areas and smooth color speckles there. Bright areas stay unchanged."/>
                                                 <local:AdjustmentControl Label="Warmth" Style="{StaticResource InlineAdjustment}" Value="{Binding Warmth}" Minimum="-100"
                                                     ToolTip="Left: cooler / blue. Right: warmer / red-orange."/>
                                                 <local:AdjustmentControl Label="Tint" Style="{StaticResource InlineAdjustment}" Value="{Binding Tint}" Minimum="-100"
@@ -1338,30 +1328,6 @@
                                                     ToolTip="Adjust tonal separation around the midtones."/>
                                                 <local:AdjustmentControl Label="Haze reduction (%)" Style="{StaticResource InlineAdjustment}" Value="{Binding Dehaze}" Maximum="50"
                                                     Margin="0" ToolTip="Reduce a blue-green veil. This does not remove individual backscatter particles."/>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border x:Name="SubjectGroup" Style="{StaticResource AdjustmentGroup}" IsEnabled="{Binding CanEdit}"
-                                            AutomationProperties.Name="Subject oval" AutomationProperties.AutomationId="SubjectGroup">
-                                        <StackPanel>
-                                            <WrapPanel>
-                                                <ToggleButton x:Name="SubjectToggle" Content="Edit subject oval" IsChecked="{Binding IsEditingSubject}"
-                                                              Style="{StaticResource ToolToggle}" IsVisibleChanged="SubjectToggle_IsVisibleChanged"
-                                                              Padding="8,4" FontSize="12" AutomationProperties.AutomationId="SubjectOval"
-                                                              ToolTip="Draw or move a soft oval on the edited image. The oval stays fixed throughout a video."/>
-                                                <Button Content="Remove" Click="RemoveSubject_Click" Margin="6,0,0,0" Padding="8,4" FontSize="11"
-                                                        Visibility="{Binding HasSubject, Converter={StaticResource BoolVisibility}}"/>
-                                            </WrapPanel>
-                                            <StackPanel Margin="0,6,0,0" Visibility="{Binding HasSubject, Converter={StaticResource BoolVisibility}}">
-                                                <TextBlock Text="Drag inside to move. Drag outside or Shift+drag to redraw. Esc hides the guides."
-                                                           TextWrapping="Wrap" FontSize="11" Foreground="#B6C9D4" Margin="0,0,0,6"
-                                                           Visibility="{Binding IsEditingSubject, Converter={StaticResource BoolVisibility}}"/>
-                                                <local:AdjustmentControl Label="Oval EV" Style="{StaticResource InlineAdjustment}"
-                                                                         Value="{Binding SubjectExposure}" Minimum="-3" Maximum="3" Step="0.1"/>
-                                                <local:AdjustmentControl Label="Oval warmth" Style="{StaticResource InlineAdjustment}"
-                                                                         Value="{Binding SubjectWarmth}" Minimum="-100"/>
-                                                <local:AdjustmentControl Label="Feather (%)" Style="{StaticResource InlineAdjustment}"
-                                                                         Value="{Binding SubjectFeather}" NeutralValue="40" Margin="0"/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
@@ -1444,6 +1410,41 @@
                     Visibility="{Binding HasFolder, Converter={StaticResource BoolVisibility}}">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <ToggleButton x:Name="RibbonHelpButton" DockPanel.Dock="Left" Content="?" Style="{StaticResource ToolToggle}"
+                                      Width="26" Height="26" Margin="0,0,8,0" FontSize="14" FontWeight="Bold"
+                                      ToolTip="What do the editing and file options mean?"
+                                      AutomationProperties.Name="Editing and file options" AutomationProperties.AutomationId="RibbonHelp"/>
+                        <Popup x:Name="RibbonHelpPopup" PlacementTarget="{Binding ElementName=RibbonHelpButton}" Placement="Top"
+                               IsOpen="{Binding IsChecked, ElementName=RibbonHelpButton, Mode=TwoWay}" StaysOpen="False"
+                               AllowsTransparency="True" VerticalOffset="-4">
+                            <Border Width="400" Background="#14212A" BorderBrush="#344A57" BorderThickness="1" CornerRadius="6"
+                                    Padding="14,10" TextElement.Foreground="#E8F0F4" TextElement.FontSize="13">
+                                <StackPanel>
+                                    <StackPanel.Resources>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="TextWrapping" Value="Wrap"/>
+                                            <Setter Property="Margin" Value="0,4"/>
+                                        </Style>
+                                    </StackPanel.Resources>
+                                    <TextBlock Text="Adjust the picture" Foreground="#4DDCC3" FontWeight="Bold"/>
+                                    <TextBlock><Bold>Auto RGB</Bold> balances the colors. Use <Bold>Pick neutral</Bold> on something that should look white or gray.</TextBlock>
+                                    <TextBlock><Bold>Scene</Bold> applies a starting look for the dive conditions. Lower <Bold>Correction amount</Bold> if the effect is too strong.</TextBlock>
+                                    <TextBlock><Bold>Exposure</Bold> changes brightness. <Bold>Warmth</Bold> shifts the balance between blue and red. <Bold>Tint</Bold> balances green and magenta.</TextBlock>
+                                    <TextBlock><Bold>Lift shadows</Bold> brightens dark areas and reduces color speckles. Click <Bold>Show clipping</Bold> or hold <Bold>J</Bold> to check highlights and shadows.</TextBlock>
+                                    <TextBlock><Bold>Saturation</Bold> changes color intensity. <Bold>Contrast</Bold> changes the difference between light and dark areas. <Bold>Haze reduction</Bold> clears the blue-green veil.</TextBlock>
+                                    <TextBlock x:Name="RibbonTrimHelp" Visibility="{Binding IsVideo, Converter={StaticResource BoolVisibility}}">
+                                        <Bold>Set start ([)</Bold> and <Bold>Set end (])</Bold> choose the first and last frames to keep. <Bold>Keeping</Bold> is the length of the saved clip. Trimming leaves the source intact.
+                                    </TextBlock>
+                                    <TextBlock Text="Decide what to keep" Foreground="#4DDCC3" FontWeight="Bold" Margin="0,10,0,4"/>
+                                    <TextBlock><Bold>Save edited (Enter)</Bold> saves a .corrected copy beside the source. Choose whether to keep editing or move on.</TextBlock>
+                                    <TextBlock><Bold>Save &amp; next (Ctrl+Enter)</Bold> saves the copy, renames the source .original and advances to the next file.</TextBlock>
+                                    <TextBlock><Bold>Keep original (Space)</Bold> skips your edits and marks the unchanged file .approved.</TextBlock>
+                                    <TextBlock><Bold>Recycle (Del)</Bold> moves the file to the Recycle Bin. <Bold>Show processed</Bold> reveals completed files in this ribbon.</TextBlock>
+                                    <TextBlock><Bold>Ctrl+Z</Bold> undoes an edit. <Bold>Ctrl+Shift+Z</Bold> undoes the last file action.</TextBlock>
+                                    <TextBlock Text="Esc to close   ·   F1 for the full guide" Foreground="#9EB2BE" FontSize="12"/>
+                                </StackPanel>
+                            </Border>
+                        </Popup>
                         <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
                             <Button x:Name="ViewBurstButton" Content="{Binding ViewBurstLabel}" Click="ViewBurst_Click"
                                     IsEnabled="{Binding CanViewBurst}" Padding="10,4" FontSize="12" Margin="0,0,16,0"

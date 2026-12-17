@@ -40,7 +40,7 @@
     <Button Click="Playback_Click" MinWidth="32"
             AutomationProperties.Name="{Binding PlaybackLabel}" AutomationProperties.AutomationId="VideoPlaybackToggle">
         <Button.ToolTip>
-            <TextBlock Text="{Binding PlaybackLabel, StringFormat='{}{0} (P). J/K/L: reverse, pause, forward (1x/2x/4x). Comma/period: step one frame. Preview audio is muted.'}"/>
+            <TextBlock Text="{Binding PlaybackLabel, StringFormat='{}{0} (P). Stop keeps the current frame. Comma/period: step one frame. Preview audio is muted.'}"/>
         </Button.ToolTip>
         <Path Margin="0">
             <Path.Style>

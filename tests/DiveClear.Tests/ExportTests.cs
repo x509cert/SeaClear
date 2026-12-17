@@ -469,6 +469,7 @@ internal static partial class Program
             [
                 first, new CorrectionSettings(), first with { Exposure = -1.5, Warmth = 0.4 },
                 CorrectionSettings.Neutral with { Contrast = 0.5, Water = WaterType.Green }, first with { KeepWaterBlue = true, Amount = 0.4 },
+                first with { LiftShadows = 0.75, Exposure = -1.5, Amount = 0.6 }, first with { LiftShadows = 1 },
                 first, new CorrectionSettings { Dehaze = 0.3, Amount = 0.75 }
             ];
             using var gpu = new DirectXColorProcessor(count, 1, first);

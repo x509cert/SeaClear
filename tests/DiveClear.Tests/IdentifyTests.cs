@@ -298,6 +298,63 @@ internal static partial class Program
         File.WriteAllText(template, File.ReadAllText(IdentifyPromptBuilder.FilePath) + "\nCustom identification instruction.\n");
         var prompt = IdentifyPromptBuilder.Build(still, "Palau", template);
 
+        await TestAsync("Gemini can pass the icon test and return an identification alongside a large image", async () =>
+        {
+            const string identification = "Reef shark. Position: center.";
+            int calls = 0;
+            using var client = new HttpClient(new LlmTestHandler((_, _) =>
+            {
+                string json = ++calls == 1
+                    ? """{"steps":[{"type":"model_output","content":[{"type":"text","text":"Icon recognized."}]}]}"""
+                    : JsonSerializer.Serialize(new
+                    {
+                        steps = new[] { new { type = "model_output", content = new object[] {
+                            new { type = "image", mime_type = "image/png", data = new string('A', 1024 * 1024) },
+                            new { type = "text", text = identification } } } }
+                    });
+                return Task.FromResult(LlmReply(json));
+            }))
+            { MaxResponseContentBufferSize = 1024 * 1024 };
+            var service = new LlmConnectionService(client);
+            var profile = new LlmConnectionProfile("https://vision.example.test/interactions", "gemini-2.5-flash-image", "demo-key");
+            Check(await service.TestAsync(LlmProvider.Gemini, profile, "Describe the icon.", default, includeImage: true) == "Icon recognized.",
+                "The connection test did not return the short icon description.");
+            Check(await service.IdentifyAsync(LlmProvider.Gemini, profile, prompt, default) == identification && calls == 2,
+                "The identification text was lost or the request was retried.");
+        });
+
+        await TestAsync("Marine Life distinguishes image-only and oversized Gemini replies from connection failures", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "marine gemini errors", "config.json"));
+            store.Save(new() { SelectedProvider = LlmProvider.Gemini, Gemini = new("https://vision.example.test/interactions", "gemini-2.5-flash-image", "demo-key") });
+            int calls = 0;
+            using var client = new HttpClient(new LlmTestHandler((_, _) =>
+            {
+                if (++calls == 3)
+                    throw new HttpRequestException(HttpRequestError.NameResolutionError, "Do not display demo-key.");
+                var response = LlmReply("""{"steps":[{"type":"model_output","content":[{"type":"image","data":"AAAA"}]}]}""");
+                if (calls == 2)
+                    response.Content.Headers.ContentLength = 17 * 1024 * 1024;
+                return Task.FromResult(response);
+            }));
+            var dialog = new IdentifyWindow(store, new LlmConnectionService(client));
+            try
+            {
+                dialog.ShowStill(still);
+                dialog.Show();
+                foreach (string expected in new[] { "image without text", "HTTP 200: Gemini responded", "No HTTP response was received from Gemini (NameResolutionError)" })
+                {
+                    dialog.BuildButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await dialog.IdentificationTask;
+                    Check(dialog.CopyStatus.Text.Contains(expected, StringComparison.Ordinal) && dialog.CopyStatusErrorPrefix.Text == "ERROR "
+                        && !dialog.CopyStatus.Text.Contains("demo-key", StringComparison.Ordinal) && dialog.BuildButton.IsEnabled,
+                        $"Expected '{expected}' in the identification error, got '{dialog.CopyStatus.Text}'.");
+                }
+                Check(calls == 3, "An unsuccessful identification was retried without a click.");
+            }
+            finally { dialog.Close(); }
+        });
+
         await TestAsync("All Marine Life providers receive the full edited prompt and the actual attached image", async () =>
         {
             foreach (var provider in Enum.GetValues<LlmProvider>())

@@ -50,7 +50,7 @@ public sealed class RgbParadeControl : FrameworkElement
         FillBehavior = FillBehavior.HoldEnd
     });
     // Warn above the protected rendering of linear white, without mistaking Auto RGB's normal target for overexposure.
-    private static readonly int ProtectedClippingLevel = Math.Min(255,
+    internal static readonly int ProtectedClippingLevel = Math.Min(255,
         ColorProcessor.Process([255, 255, 255, 255], 1, 1, CorrectionSettings.Neutral with { ProtectHighlights = true })[0] + 1);
     private readonly DispatcherTimer clippingTimer;
     private readonly long[] clippingSince = new long[3];

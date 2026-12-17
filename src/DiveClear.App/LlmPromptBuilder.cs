@@ -268,7 +268,7 @@ internal static class LlmPromptBuilder
     public static IReadOnlyList<PromptControl> Controls { get; } =
     [
         new("Correction amount (%)", "correction_amount", "0 to 100", "100",
-            "Blends the finished correction with the original pixel in linear light (step 9); 100 is the full correction, 0 the original.", 0, 100, 100),
+            "Blends the finished correction with the original pixel in linear light (step 10); 100 is the full correction, 0 the original.", 0, 100, 100),
         new("Depth", "depth_m", "0 to 60 m (a slider labeled in ft and m)", "none; no effect alone",
             "Shooting depth. With the scene's dive light and subject distance it sets the light path that scales Color recovery and Apply Red Filter."),
         new("Red (%)", "rgb_gain.r", "0 to 200", "100", "Red gain in linear light after grading (step 7).", 0, 200, 100),
@@ -293,6 +293,8 @@ internal static class LlmPromptBuilder
         new("Tint", "tint", "-100 to 100", "0", "Positive is magenta, negative green; keeps brightness (step 3).", -100, 100, 0),
         new("Saturation", "saturation", "-100 to 100", "0", "Color intensity around luma (step 5); -100 is grayscale.", -100, 100, 0),
         new("Exposure (EV)", "exposure_ev", "-3 to 3", "0", "Brightness in stops (step 6).", -3, 3, 0),
+        new("Lift shadows (%)", "lift_shadows", "0 to 100", "0",
+            "Brightens dark areas and reduces color noise there. Does not restore detail in solid black.", 0, 100, 0),
         new("Contrast", "contrast", "-100 to 100", "0", "Tonal separation around linear 0.18, mid gray (step 6).", -100, 100, 0),
         new("Haze reduction (%)", "haze_reduction", "0 to 50", "0",
             "Subtracts a blue-green veil and restretches each channel (step 4). Does not remove backscatter particles.", 0, 50, 0),
@@ -381,6 +383,7 @@ internal static class LlmPromptBuilder
             $"\"warmth\": {Number(settings.Warmth * 100, 1)}",
             $"\"tint\": {Number(settings.Tint * 100, 1)}",
             $"\"saturation\": {Number(settings.Saturation * 100, 1)}",
+            $"\"lift_shadows\": {Number(settings.LiftShadows * 100, 1)}",
             $"\"exposure_ev\": {Number(settings.Exposure, 2)}",
             $"\"contrast\": {Number(settings.Contrast * 100, 1)}",
             $"\"haze_reduction\": {Number(settings.Dehaze * 100, 1)}",

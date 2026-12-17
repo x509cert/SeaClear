@@ -412,8 +412,7 @@ public static partial class VideoService
     /// or null. The caller may keep the two most recent frames; decoding waits until an older one is released.
     /// </summary>
     internal static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackLeasedAsync(
-        VideoInfo video, double seconds, Func<byte[]?> releasePixels, [EnumeratorCancellation] CancellationToken token = default,
-        int speed = 1, bool previewCut = false)
+        VideoInfo video, double seconds, Func<byte[]?> releasePixels, [EnumeratorCancellation] CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
         video.ValidateTrim();
@@ -438,10 +437,7 @@ public static partial class VideoService
             bool queued = true;
             try
             {
-                var playback = speed == 1 && !previewCut
-                    ? ReadLoopingPlaybackAsync(video, seconds, () => pixels, cancellation.Token)
-                    : ReadReviewPlaybackAsync(video, seconds, speed, previewCut, () => pixels, cancellation.Token);
-                await using var reader = playback.GetAsyncEnumerator();
+                await using var reader = ReadLoopingPlaybackAsync(video, seconds, () => pixels, cancellation.Token).GetAsyncEnumerator();
                 int count = 0;
                 while (true)
                 {
@@ -567,10 +563,9 @@ public static partial class VideoService
     }
 
     private static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackCoreAsync(
-        VideoInfo video, double seconds, Func<byte[]>? acquirePixels, [EnumeratorCancellation] CancellationToken token,
-        ReviewSegment? segment = null)
+        VideoInfo video, double seconds, Func<byte[]>? acquirePixels, [EnumeratorCancellation] CancellationToken token)
     {
-        var attempt = ReadPlaybackAttemptAsync(video, seconds, acquirePixels, CanDecodePlaybackInHardware(video), token, segment)
+        var attempt = ReadPlaybackAttemptAsync(video, seconds, acquirePixels, CanDecodePlaybackInHardware(video), token)
             .GetAsyncEnumerator(token);
         try
         {
@@ -582,7 +577,7 @@ public static partial class VideoService
                 token.ThrowIfCancellationRequested();
                 Trace.TraceWarning($"Hardware video decoding failed; using software decoding: {ex.Message}");
                 await attempt.DisposeAsync().ConfigureAwait(false);
-                attempt = ReadPlaybackAttemptAsync(video, seconds, acquirePixels, false, token, segment).GetAsyncEnumerator(token);
+                attempt = ReadPlaybackAttemptAsync(video, seconds, acquirePixels, false, token).GetAsyncEnumerator(token);
                 ready = await attempt.MoveNextAsync().ConfigureAwait(false);
                 HardwareDecodingFailed = true;
             }
@@ -596,8 +591,7 @@ public static partial class VideoService
     }
 
     private static async IAsyncEnumerable<(PhotoFrame Frame, double Position)> ReadPlaybackAttemptAsync(VideoInfo video,
-        double seconds, Func<byte[]>? acquirePixels, bool hardware, [EnumeratorCancellation] CancellationToken token,
-        ReviewSegment? segment)
+        double seconds, Func<byte[]>? acquirePixels, bool hardware, [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         video.ValidateTrim();
@@ -611,16 +605,12 @@ public static partial class VideoService
         if (hardware)
             arguments.AddRange(HardwareDecodingArguments);
         arguments.AddRange(["-ss", Seconds(seconds), "-i", video.Path]);
-        if (segment is null && video.IsTrimmed)
+        if (video.IsTrimmed)
             arguments.AddRange(["-t", Seconds(video.EndSeconds - seconds)]);
-        string filter = segment?.Filter(video)
-            ?? $"fps={rate}{(video.IsTrimmed ? ":eof_action=pass" : "")},scale={width}:{height}";
-        if (segment is not null)
-            arguments.AddRange(["-fps_mode", "passthrough"]);
         arguments.AddRange(
         [
             "-map", "0:v:0", "-an", "-sn", "-dn",
-            "-vf", $"{DecodedFormat(video, hardware)}setpts=PTS-STARTPTS,{filter},setsar=1",
+            "-vf", $"{DecodedFormat(video, hardware)}setpts=PTS-STARTPTS,fps={rate}{(video.IsTrimmed ? ":eof_action=pass" : "")},scale={width}:{height},setsar=1",
             "-pix_fmt", "bgra", "-f", "rawvideo", pipe.Url
         ]);
         using var process = Start("ffmpeg", arguments);
@@ -639,8 +629,7 @@ public static partial class VideoService
                     throw new ArgumentException("The pixel buffer must match the playback frame size.", nameof(acquirePixels));
                 if (!await ReadPixelsAsync(pipe.Stream, pixels, token).ConfigureAwait(false))
                     break;
-                double position = seconds + (segment?.Offset(index) / video.FrameRate ?? index / video.PlaybackRate);
-                index++;
+                double position = seconds + index++ / video.PlaybackRate;
                 yield return (new(pixels, width, height, 96, 96), Math.Min(video.LastFrameSeconds, position));
             }
             await process.WaitForExitAsync(token).ConfigureAwait(false);
@@ -662,7 +651,6 @@ public static partial class VideoService
         video.ValidateTrim();
         settings.Validate();
         options ??= new();
-        options.Subject?.Validate();
         if (!Enum.IsDefined(options.Format) || !Enum.IsDefined(options.Resolution))
             throw new ArgumentOutOfRangeException(nameof(options));
         if (rotationDegrees is not (0 or 90 or 180 or 270))
@@ -912,7 +900,6 @@ public static partial class VideoService
                         var frameSettings = options.Corrections?.Evaluate(video.TrimStartSeconds + corrected / video.FrameRate, settings)
                             ?? settings;
                         processor.ProcessInto(source, target, frameSettings, stageToken);
-                        ColorProcessor.ApplySubject(target, video.Width, video.Height, options.Subject, frameSettings.Amount, stageToken);
                         if (HasTransparency(target))
                             throw new NotSupportedException("MP4 video export cannot preserve transparency. The original is unchanged.");
                         VideoFade.Apply(target, VideoFade.Factor(corrected, video.FrameRate, video.EditedDurationSeconds,

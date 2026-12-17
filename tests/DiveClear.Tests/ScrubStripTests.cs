@@ -3,7 +3,6 @@ using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using DiveClear.App;
-using DiveClear.Core;
 
 namespace DiveClear.Tests;
 
@@ -28,31 +27,7 @@ internal static partial class Program
             return (int)Math.Round(pixel[2] / 4.0);
         }
 
-        await TestAsync("Reverse shuttle crosses chunk boundaries and fast forward keeps source times", async () =>
-        {
-            async Task<List<int>> Read(int speed)
-            {
-                var frames = new List<int>();
-                byte[]? previous = null;
-                await foreach (var (frame, position) in VideoService.ReadPlaybackLeasedAsync(info, speed < 0 ? info.LastFrameSeconds : 0,
-                    () => previous, speed: speed))
-                {
-                    previous = frame.Pixels;
-                    int index = (int)Math.Round(position * info.FrameRate);
-                    Check(Math.Abs(FrameNumber(frame.ToBitmap()) - index) <= 1, $"Displayed the wrong frame at {position}.");
-                    frames.Add(index);
-                }
-                return frames;
-            }
-            var reverse = await Read(-1);
-            var forward = await Read(4);
-            var fastReverse = await Read(-4);
-            Check(reverse.SequenceEqual(Enumerable.Range(0, 60).Reverse()) && forward.First() == 0 && forward.Last() == 59
-                && fastReverse.First() == 59 && fastReverse.Last() == 0 && fastReverse.SequenceEqual(fastReverse.OrderDescending())
-                && forward.Count < 30 && forward.SequenceEqual(forward.Order()), "Reverse or accelerated frame order was incorrect.");
-        });
-
-        await TestAsync("JKL, frame stepping and cut preview respect the trim and export fades", async () =>
+        await TestAsync("Frame stepping respects the trim and advances one source frame per keypress", async () =>
         {
             var window = new MainWindow();
             try
@@ -78,63 +53,8 @@ internal static partial class Program
                 await WaitForPreview(editor);
                 Check(Math.Abs(editor.FramePosition - 0.6) < 1e-6 && FrameNumber(editor.OriginalPreview!) == 12,
                     "Stepping twice did not advance two source frames.");
-                Press(Key.L);
-                Press(Key.L);
-                Press(Key.L);
-                Check(editor.ShuttleLabel == "Forward 4x", "Repeated L did not advance through the speeds.");
-                Press(Key.J);
-                Check(editor.ShuttleLabel == "Reverse 1x", "Changing direction did not reset the speed.");
-                Press(Key.K);
-                await WaitForPreview(editor);
-                Check(!editor.IsPlaying, "K did not stop the shuttle.");
-                editor.ExportFade = new(true, 0.5, true, 0.5);
-                var shown = new List<(double Time, byte Green)>();
-                editor.PropertyChanged += (_, e) =>
-                {
-                    if (e.PropertyName == nameof(editor.PreviewVersion) && editor.IsPreviewingCut)
-                        shown.Add((editor.FramePosition, ReadPixels(editor.EditedPreview!)[1]));
-                };
-                editor.ToggleCutPreview();
-                await WaitUntil(() => !editor.IsPlaying, "The cut preview did not finish.", 12);
-                await WaitForPreview(editor);
-                Check(shown.Count == 50 && shown.First() == (0.5, 0) && shown.Last() == (2.95, 0)
-                    && shown[20].Green > 0 && ReadPixels(editor.EditedPreview!)[1] > 0,
-                    $"The short cut overlapped or left a fade on the edit: {shown.Count} frames, {editor.Status}.");
             }
             finally { window.Close(); }
-        });
-
-        await TestAsync("Cut preview skips the middle and a stationary oval renders in a lossless video", async () =>
-        {
-            string clip = Path.Combine(TemporaryDirectory, "review-cut.mp4");
-            await RunVideoToolAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=gray:s=96x64:r=5:d=8",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", clip]);
-            var video = await VideoService.ProbeAsync(clip);
-            var times = new List<int>();
-            byte[]? previous = null;
-            await foreach (var (frame, position) in VideoService.ReadPlaybackLeasedAsync(video, 0, () => previous, previewCut: true))
-            {
-                previous = frame.Pixels;
-                times.Add((int)Math.Round(position * 5));
-            }
-            Check(times.SequenceEqual(Enumerable.Range(0, 10).Concat(Enumerable.Range(30, 10))), "The middle of the cut was not skipped.");
-            using var editor = new EditorViewModel
-            {
-                ExportFormat = VideoExportFormat.Lossless,
-                UseHardwareEncoding = false,
-                ExportFade = new(false, FadeOut: false)
-            };
-            await editor.LoadAsync(clip);
-            editor.PausePlayback();
-            editor.Reset();
-            editor.SetSubject(new SubjectAdjustment(0, 0, 0.5, 1, Warmth: 1));
-            await WaitForPreview(editor);
-            var expected = ReadPixels(editor.EditedPreview!);
-            string output = Path.Combine(TemporaryDirectory, "review-oval.mp4");
-            await editor.ExportAsync(output);
-            var actual = await VideoService.ReadFrameAsync(await VideoService.ProbeAsync(output), 4, false);
-            Check(actual.Pixels.SequenceEqual(expected) && expected[(32 * 96 + 24) * 4 + 2] > expected[(32 * 96 + 72) * 4 + 2],
-                "The local video grade differed between preview and export.");
         });
 
         await TestAsync("Scrub strips decode every sampled frame once, match exact frames, and stay within their memory budget", async () =>

@@ -135,6 +135,7 @@ public partial class MainWindow : Window
         PixelInspector = new PixelInspector(this, Editor);
         PixelInspector.Attach(OriginalPreviewImage, () => true);
         PixelInspector.Attach(EditedPreviewImage, () => !Editor.IsSplit && Editor.ShowOriginal);
+        EditClipping.AttachToggle(ShowClippingButton);
         Editor.PropertyChanged += Editor_TimelineChanged;
         ((INotifyCollectionChanged)Editor.CorrectionKeyframes).CollectionChanged += Editor_CorrectionKeyframesChanged;
         Editor.AutoRgbApplied += Editor_AutoRgbApplied;
@@ -730,16 +731,28 @@ public partial class MainWindow : Window
 
     private void MissingRedNotice_Click(object sender, MouseButtonEventArgs e)
     {
-        if (!Editor.CanEdit || !Editor.HasMissingRed)
+        if (!Editor.CanAutoFitRgb || !Editor.HasMissingRed || Editor.OriginalFrame is not { } frame)
             return;
+        e.Handled = true;
+        Editor.PausePlayback();
+        var path = Editor.SourcePath;
+        double position = Editor.FramePosition;
+        var settings = Editor.CurrentCorrection;
+        var dialog = new RecoveryWindow(frame with { Pixels = (byte[])frame.Pixels.Clone() }, settings, Editor.RotationDegrees)
+        { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.Selection is not { } choice)
+            return;
+        if (!Editor.CanEdit || Editor.SourcePath != path || Editor.FramePosition != position || Editor.CurrentCorrection != settings)
+        {
+            Editor.ReportStatus("The frame or edits changed. Open recovery options again.");
+            return;
+        }
+        Editor.ApplyRecovery(choice.Settings, choice.Name);
         if (AdjustmentsHost.Visibility != Visibility.Visible && adjustmentsWindow is null)
             ToggleAdjustments_Click(this, new RoutedEventArgs());
         AdvancedAdjustmentsToggle.IsChecked = true;
         ColorCorrectionToggle.IsChecked = true;
-        if (Editor.RedReconstruction <= 0)
-            Editor.RedReconstruction = 50;
         ColorCorrectionGroup.BringIntoView();
-        e.Handled = true;
     }
 
     private IReadOnlyList<BlurryPhotoCandidate>? cachedBlurryCandidates;
@@ -1510,13 +1523,6 @@ public partial class MainWindow : Window
         double scale = Math.Max(0, Math.Min((size.Width - margin.Left - margin.Right) / w,
             (size.Height - margin.Top - margin.Bottom) / h));
         double width = w * scale, height = h * scale;
-        if (Editor.HasPinnedReference && Editor.ComparisonPreview is { } reference)
-        {
-            double referenceScale = Math.Max(0, Math.Min((size.Width - margin.Left - margin.Right) / reference.Width,
-                (size.Height - margin.Top - margin.Bottom) / reference.Height));
-            width = Math.Max(width, reference.Width * referenceScale);
-            height = Math.Max(height, reference.Height * referenceScale);
-        }
         double left = (size.Width - width) / 2, top = (size.Height - height) / 2;
         // The native track reserves half a thumb at each end. Its center must reach both image edges.
         Canvas.SetLeft(SplitPosition, left - SplitHandleWidth / 2);
@@ -1533,16 +1539,8 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.IsVideo))
             UpdateCompactPlayback();
-        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(EditorViewModel.Comparison)
-            or nameof(EditorViewModel.RotationDegrees) or nameof(EditorViewModel.HasPinnedReference))
+        if (e.PropertyName is nameof(EditorViewModel.Comparison) or nameof(EditorViewModel.RotationDegrees))
             UpdateSplitSlider();
-        if (e.PropertyName == nameof(EditorViewModel.Subject))
-            UpdateSubjectOverlay();
-        else if (Editor.IsEditingSubject && (string.IsNullOrEmpty(e.PropertyName)
-            || e.PropertyName is nameof(EditorViewModel.RotationDegrees) or nameof(EditorViewModel.Comparison) or nameof(EditorViewModel.IsEditingSubject)))
-            Dispatcher.InvokeAsync(UpdateSubjectOverlay, System.Windows.Threading.DispatcherPriority.Loaded);
-        else if (!Editor.IsEditingSubject && dragSubject is not null)
-            PreviewSurface.ReleaseMouseCapture();
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.IsPickingNeutral))
             UpdatePickNeutralCursor();
         if ((string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(EditorViewModel.FileName))
@@ -1805,11 +1803,6 @@ public partial class MainWindow : Window
 
     private void Preview_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (Editor.IsEditingSubject)
-        {
-            BeginSubjectDrag(e);
-            return;
-        }
         if (!Editor.IsPickingNeutral)
             return;
         // Pick mode owns the click so it never starts a scrub.
@@ -1824,8 +1817,7 @@ public partial class MainWindow : Window
         if (!Editor.IsPickingNeutral)
             return false;
         foreach (var image in new[] { EditedPreviewImage, OriginalPreviewImage })
-            if (image.IsVisible && !(Editor.HasPinnedReference && image == OriginalPreviewImage)
-                && (image != EditedPreviewImage || EditedPane.Clip is null || EditedPane.Clip.FillContains(TranslatePoint(windowPoint, EditedPane)))
+            if (image.IsVisible
                 && PixelInspector.TryGetBitmapPosition(image, TranslatePoint(windowPoint, image), out double u, out double v))
                 return Editor.PickNeutral(u, v);
         return false;
@@ -1863,8 +1855,6 @@ public partial class MainWindow : Window
             Editor.CancelLlmPrompt();
         else if (Editor.IsPickingNeutral)
             Editor.IsPickingNeutral = false;
-        else if (Editor.IsEditingSubject)
-            Editor.IsEditingSubject = false;
         else
             return false;
         e.Handled = true;
@@ -1886,8 +1876,6 @@ public partial class MainWindow : Window
 
     private void Preview_MouseMove(object sender, MouseEventArgs e)
     {
-        if (dragSubject is not null)
-            MoveSubject(e.GetPosition(EditedPreviewImage));
         if (scrubbing && Editor.CanScrub && PreviewSurface.ActualWidth > 0)
             Editor.ScrubFromDrag(scrubStartSeconds,
                 (e.GetPosition(PreviewSurface).X - scrubStartX) / PreviewSurface.ActualWidth);
@@ -1895,7 +1883,7 @@ public partial class MainWindow : Window
 
     private void Preview_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (!scrubbing && dragSubject is null)
+        if (!scrubbing)
             return;
         Preview_MouseMove(sender, e);
         scrubbing = false;
@@ -1903,17 +1891,7 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void Preview_LostMouseCapture(object sender, MouseEventArgs e)
-    {
-        scrubbing = false;
-        if (dragSubject is not null)
-        {
-            dragSubject = null;
-            Editor.EndEdit();
-        }
-    }
-
-    private void PreviewCut_Click(object sender, RoutedEventArgs e) => Editor.ToggleCutPreview();
+    private void Preview_LostMouseCapture(object sender, MouseEventArgs e) => scrubbing = false;
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
@@ -1929,10 +1907,19 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (VideoTimeline.ContextMenu.IsOpen || CancelEditorTool(e) || VideoTransportBar.HandleReviewKey(Editor, e)
+        if (RibbonHelpPopup.IsOpen && e.Key is Key.Escape or Key.F1)
+        {
+            RibbonHelpButton.IsChecked = false;
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+        if (VideoTimeline.ContextMenu.IsOpen || CancelEditorTool(e) || VideoTransportBar.HandleFrameStep(Editor, e)
             || Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Enter or Key.Space
-                && (WorkingFolderLink.IsKeyboardFocused || PreviewViewButton.IsKeyboardFocused || PinReferenceButton.IsKeyboardFocused
-                    || PreviewCutButton.IsKeyboardFocused || ScenePresets.IsKeyboardFocusWithin))
+                && (WorkingFolderLink.IsKeyboardFocused || PreviewViewButton.IsKeyboardFocused || ShowClippingButton.IsKeyboardFocused
+                    || RibbonHelpButton.IsKeyboardFocused || ScenePresets.IsKeyboardFocusWithin))
             return;
         if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
         {

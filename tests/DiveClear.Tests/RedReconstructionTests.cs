@@ -268,6 +268,55 @@ internal static partial class Program
 
     private static async Task RunRedReconstructionEditorTests()
     {
+        await TestAsync("Holding J only overlays the displayed edit and releasing it restores the view", async () =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                await editor.LoadAsync(CreateFixture("clipping-overlay.png", 64, 48));
+                editor.Reset();
+                editor.Exposure = 3;
+                editor.LiftShadows = 45;
+                editor.RotateRight();
+                await WaitForPreview(editor);
+                var before = ReadPixels(editor.EditedPreview!);
+                void KeyEvent(RoutedEvent routedEvent) => window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window)!, Environment.TickCount, Key.J)
+                { RoutedEvent = routedEvent });
+                KeyEvent(Keyboard.PreviewKeyDownEvent);
+                await WaitUntil(() => window.EditClipping.Mask.Source is not null, "J did not show clipping.");
+                Check(window.EditClipping.Overlay.IsVisible && window.EditClipping.Mask.LayoutTransform.Value.M12 == 1
+                    && ReadPixels((System.Windows.Media.Imaging.BitmapSource)window.EditClipping.Mask.Source)[3] > 0,
+                    "Clipping did not follow the rotated, overexposed edit.");
+                Check(before.SequenceEqual(ReadPixels(editor.EditedPreview!)), "The overlay changed edited pixels.");
+                editor.ProtectHighlights = true;
+                await WaitForPreview(editor);
+                await WaitUntil(() => window.EditClipping.Overlay.IsVisible
+                    && window.EditClipping.Mask.Source is System.Windows.Media.Imaging.BitmapSource mask
+                    && ReadPixels(mask).AsSpan(0, 4).SequenceEqual(new byte[] { 0, 170, 255, 255 }),
+                    "The clipping overlay did not switch from red to amber for protected highlights.");
+                KeyEvent(Keyboard.PreviewKeyUpEvent);
+                Check(!window.EditClipping.Overlay.IsVisible && window.EditClipping.Mask.Source is null,
+                    "Releasing J left the overlay visible.");
+                editor.PreviewViewIndex = 2;
+                var toggle = (IToggleProvider)new ToggleButtonAutomationPeer(window.ShowClippingButton).GetPattern(PatternInterface.Toggle)!;
+                toggle.Toggle();
+                await WaitUntil(() => window.EditClipping.Overlay.IsVisible, "Show clipping did not reveal the corrected image.");
+                KeyEvent(Keyboard.PreviewKeyDownEvent);
+                KeyEvent(Keyboard.PreviewKeyUpEvent);
+                Check(!editor.ShowOriginal && window.EditClipping.Overlay.IsVisible && window.ShowClippingButton.IsChecked == true,
+                    "Releasing J dismissed a clipping overlay selected with the button.");
+                toggle.Toggle();
+                Check(!window.EditClipping.Overlay.IsVisible, "Clicking Show clipping twice left it on.");
+                toggle.Toggle();
+                editor.ShowOriginal = true;
+                Check(window.ShowClippingButton.IsChecked == false && !window.EditClipping.Overlay.IsVisible,
+                    "Switching to the original left clipping on.");
+            }
+            finally { window.Close(); }
+        });
         await TestAsync("Missing-red notice is centered in the title strip without moving the preview, uses source colors, and excludes dark and transparent images", async () =>
         {
             string Source(string name, byte[] pixels)
@@ -337,7 +386,7 @@ internal static partial class Program
                 var color = ((System.Windows.Media.SolidColorBrush)FindVisuals<System.Windows.Shapes.Path>(icon).Single().Stroke).Color;
                 Check(icon.IsVisible && color.R > 200 && color.G < 120 && color.B < 120
                     && icon.TranslatePoint(new Point(icon.ActualWidth, 0), notice).X <= message.TranslatePoint(new Point(), notice).X
-                    && message.Text == "The source has almost no red. Consider using the Apply Red Filter option in the Adjustments menu — click here to start making updates"
+                    && message.Text == "The source has almost no red. Click to compare recovery options."
                     && !FindVisuals<Button>(notice).Any() && editor.RedReconstruction == 0,
                     "The notice did not show a red exclamation icon to the left of the requested advice, retained a button, or enabled reconstruction.");
                 editor.RedReconstruction = 80;
@@ -404,8 +453,8 @@ internal static partial class Program
                 Check(groups.All(group => group.BorderThickness.Left > 0 && group.Background is not null)
                     && advanced.Header is ToggleButton { Content: "Advanced" } && !groups[0].IsDescendantOf(advanced)
                     && ((StackPanel)advanced.Content).Children.Cast<UIElement>().SequenceEqual(
-                        new UIElement[] { window.QuickAdjustmentsGroup, window.SubjectGroup, groups[2], groups[1] }),
-                    "Advanced should group Quick adjustments, Subject oval, Underwater recovery, and RGB channel luminosity in that order, without gain.");
+                        new UIElement[] { window.QuickAdjustmentsGroup, groups[2], groups[1] }),
+                    "Advanced should group Quick adjustments, Underwater recovery, and RGB channel luminosity in that order, without gain.");
                 Check(window.FindName("DiveConditionsGroup") is null
                     && window.FindName("VideoExportGroup") is null
                     && FindVisuals<ComboBox>(groups[2]).Contains(depthUnit)
@@ -415,10 +464,8 @@ internal static partial class Program
                         .SequenceEqual(new[] { "Red luminosity (%)", "Green luminosity (%)", "Blue luminosity (%)" })
                     && FindVisuals<AdjustmentControl>(groups[2]).Select(value => value.Label)
                         .SequenceEqual(new[] { "Color recovery (%)", "Apply Red Filter (%)" })
-                    && FindVisuals<AdjustmentControl>(window.SubjectGroup).Select(value => value.Label)
-                        .SequenceEqual(new[] { "Oval EV", "Oval warmth", "Feather (%)" })
                     && FindVisuals<AdjustmentControl>((Border)window.FindName("QuickAdjustmentsGroup")).Select(value => value.Label)
-                        .SequenceEqual(new[] { "Exposure (EV)", "Warmth", "Tint", "Saturation", "Contrast", "Haze reduction (%)" }),
+                        .SequenceEqual(new[] { "Exposure (EV)", "Lift shadows (%)", "Warmth", "Tint", "Saturation", "Contrast", "Haze reduction (%)" }),
                     "The adjustment groups separated related settings or included unrelated controls.");
                 ((Button)window.FindName("FloatAdjustmentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(groups.All(group => ReferenceEquals(Window.GetWindow(group), window.FloatingAdjustmentsWindow)),
@@ -663,6 +710,14 @@ internal static partial class Program
                 "Live reconstruction stopped playback or failed to estimate visible red.");
             editor.PausePlayback();
             await WaitForPreview(editor);
+            editor.Exposure = -2;
+            await WaitForPreview(editor);
+            var dark = ReadPixels(editor.EditedPreview!);
+            editor.LiftShadows = 75;
+            await WaitForPreview(editor);
+            expected = ReadPixels(editor.EditedPreview!);
+            Check(expected[1] > dark[1] && editor.GetUnsavedMediaChanges().Any(change => change.Label == "Lift shadows"),
+                "Shadow lift did not brighten the paused video or appear in edit history.");
             editor.ExportFormat = VideoExportFormat.Lossless;
             editor.UseHardwareEncoding = false;
             editor.ExportFade = new VideoFadeSettings(FadeIn: false, FadeOut: false);
@@ -670,7 +725,7 @@ internal static partial class Program
             await editor.ExportAsync(output);
             var info = await VideoService.ProbeAsync(output);
             var saved = await VideoService.ReadFrameAsync(info, 0.5, false);
-            Check(saved.Pixels.SequenceEqual(expected), "Lossless export did not preserve reconstructed red.");
+            Check(saved.Pixels.SequenceEqual(expected), "Lossless export did not preserve reconstructed red and shadow lift.");
             byte[] after = await File.ReadAllBytesAsync(source);
             Check(after.SequenceEqual(original), "Reconstruction changed the original video.");
         });

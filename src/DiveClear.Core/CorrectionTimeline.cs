@@ -52,6 +52,7 @@ public sealed class CorrectionTimeline
                 Warmth = Blend(a.Warmth, b.Warmth),
                 Tint = Blend(a.Tint, b.Tint),
                 Exposure = Blend(a.Exposure, b.Exposure),
+                LiftShadows = Blend(a.LiftShadows, b.LiftShadows),
                 Contrast = Blend(a.Contrast, b.Contrast),
                 Saturation = Blend(a.Saturation, b.Saturation),
                 Dehaze = Blend(a.Dehaze, b.Dehaze),

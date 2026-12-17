@@ -267,7 +267,7 @@ internal static partial class Program
                     && string.Equals(recorded[1].Path, Path.GetFullPath(folder2), StringComparison.OrdinalIgnoreCase),
                     "Recent folders store did not record opened folders most-recent-first.");
 
-                // Clickable low-red banner expands Color and detail and applies a 50% Apply Red Filter starting point.
+                // Opening the comparison must not commit a correction.
                 var colorToggle = (System.Windows.Controls.Primitives.ToggleButton)window.FindName("ColorCorrectionToggle");
                 window.AdvancedAdjustmentsToggle.IsChecked = false;
                 colorToggle.IsChecked = false;
@@ -275,13 +275,46 @@ internal static partial class Program
                 window.UpdateLayout();
                 Check(window.Editor.HasMissingRed && notice.Visibility == Visibility.Visible && window.Editor.RedReconstruction == 0,
                     "Low-red photo did not show MissingRedNotice before clicking.");
-                var click = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                void ClickNotice() => notice.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
                 {
                     RoutedEvent = UIElement.MouseLeftButtonUpEvent
-                };
-                notice.RaiseEvent(click);
-                Check(colorToggle.IsVisible && colorToggle.IsChecked == true && Math.Abs(window.Editor.RedReconstruction - 50) < 0.1,
-                    $"Clicking MissingRedNotice did not expand Color & detail and set Apply Red Filter to 50% (got {window.Editor.RedReconstruction}).");
+                });
+                async Task Compare(bool cancel)
+                {
+                    await WaitUntil(() => window.OwnedWindows.OfType<RecoveryWindow>().Any(w => w.IsVisible),
+                        "Clicking the low-red warning did not open the comparison.");
+                    var dialog = window.OwnedWindows.OfType<RecoveryWindow>().Single(w => w.IsVisible);
+                    try
+                    {
+                        await WaitUntil(() => dialog.Choices.Items.Count == 4, "Recovery previews did not load.");
+                        dialog.UpdateLayout();
+                        var buttons = FindVisuals<Button>(dialog.Choices).ToArray();
+                        Check(buttons.Length == 4 && buttons.All(b => b.IsVisible && b.ActualHeight > 50)
+                            && window.Editor.RedReconstruction == 0, "Recovery opened without four usable previews or changed the edit.");
+                        var mono = ReadPixels(((RecoveryWindow.Choice)buttons[3].DataContext).Preview);
+                        Check(mono[0] == mono[1] && mono[1] == mono[2], "The monochrome option has a color cast.");
+                        if (!cancel)
+                            buttons[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
+                    finally { if (dialog.IsVisible) dialog.Close(); }
+                }
+                var before = window.Editor.CurrentCorrection;
+                var cancel = Compare(true);
+                ClickNotice();
+                await cancel;
+                Check(window.Editor.CurrentCorrection == before, "Cancel changed the current grade.");
+                var choose = Compare(false);
+                ClickNotice();
+                await choose;
+                window.UpdateLayout();
+                Check(colorToggle.IsVisible && colorToggle.IsChecked == true && window.Editor.RedReconstruction == 80
+                    && window.Editor.KeepWaterBlue, $"Stronger recovery: visible={colorToggle.IsVisible}, expanded={colorToggle.IsChecked}, "
+                    + $"red={window.Editor.RedReconstruction}, keep blue={window.Editor.KeepWaterBlue}, status={window.Editor.Status}.");
+                window.Editor.UndoEdit();
+                Check(window.Editor.CurrentCorrection == before, "One undo did not restore the pre-comparison settings.");
+                window.Editor.RedoEdit();
+                await WaitForPreview(window.Editor);
 
                 // Quick Save (Ctrl+Enter) saves beside the original and advances without a modal.
                 await window.QuickSaveAsync();

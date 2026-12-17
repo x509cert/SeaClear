@@ -23,6 +23,7 @@
                 <RotateTransform Angle="{Binding RotationDegrees}"/>
             </Image.LayoutTransform>
         </Image>
+        <local:ClippingOverlay x:Name="FullscreenClipping" IsHitTestVisible="False"/>
         <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="20" Orientation="Horizontal">
             <Border x:Name="FullscreenViewBadge" HorizontalAlignment="Left" VerticalAlignment="Top"
                     Background="#B314212A" CornerRadius="6" Padding="12,6" BorderThickness="1" IsHitTestVisible="False"

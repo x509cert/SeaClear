@@ -252,6 +252,7 @@ internal sealed class DirectXColorProcessor : IExportGpuProcessor
         }
         finally { Method<Unmap>(context, 15)(context, staging, 0); }
         token.ThrowIfCancellationRequested();
+        ColorProcessor.ApplyShadowLift(source, destination, width, height, frameSettings, token);
     }
 
     public void Dispose()

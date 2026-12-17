@@ -25,7 +25,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-Write-Host "Build started: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
+$buildStarted = Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'
+$buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
+Write-Host "Build started: $buildStarted"
 
 if (-not [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
     [System.Runtime.InteropServices.OSPlatform]::Windows)) {
@@ -240,3 +242,5 @@ Third-party licenses and notices are included alongside the runtime and in tools
 if ($Run) {
     Write-Host "SeaClear launched (PID $($appProcess.Id)). Build script finished; the editor remains open."
 }
+
+Write-Host "Build started: $buildStarted | Total elapsed: $($buildTimer.Elapsed.ToString('hh\:mm\:ss'))"

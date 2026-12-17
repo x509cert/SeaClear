@@ -164,15 +164,13 @@ public static class PhotoService
             converted.DpiX > 0 ? converted.DpiX : 96, converted.DpiY > 0 ? converted.DpiY : 96);
     }
 
-    public static PhotoFrame Correct(PhotoFrame frame, CorrectionSettings settings, CancellationToken token = default,
-        SubjectAdjustment? subject = null)
-        => CorrectInto(frame, GC.AllocateUninitializedArray<byte>(frame.Pixels.Length), settings, token, subject);
+    public static PhotoFrame Correct(PhotoFrame frame, CorrectionSettings settings, CancellationToken token = default)
+        => frame with { Pixels = ColorProcessor.Process(frame.Pixels, frame.Width, frame.Height, settings, token) };
 
     internal static PhotoFrame CorrectInto(PhotoFrame frame, byte[] destination, CorrectionSettings settings,
-        CancellationToken token = default, SubjectAdjustment? subject = null)
+        CancellationToken token = default)
     {
         ColorProcessor.ProcessInto(frame.Pixels, destination, frame.Width, frame.Height, settings, token);
-        ColorProcessor.ApplySubject(destination, frame.Width, frame.Height, subject, settings.Amount, token);
         return frame with { Pixels = destination };
     }
 
@@ -283,13 +281,13 @@ public static class PhotoService
     }
 
     public static void Export(string sourcePath, string destinationPath, CorrectionSettings settings,
-        CancellationToken token = default, int rotationDegrees = 0, SubjectAdjustment? subject = null)
+        CancellationToken token = default, int rotationDegrees = 0)
     {
         if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destinationPath), StringComparison.OrdinalIgnoreCase))
             throw new IOException("Choose a different file name to keep your original photo unchanged.");
         token.ThrowIfCancellationRequested();
         var frame = Load(sourcePath, preview: false);
-        frame = Correct(frame, settings, token, subject);
+        frame = Correct(frame, settings, token);
         // Encode next to the destination and replace only after a successful write.
         string temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

@@ -145,8 +145,7 @@ internal sealed class PixelInspector : IDisposable
 
     internal bool Inspect(Image image, Point ownerPoint, bool average)
     {
-        if (disposed || !editor.ShowPixelInspector || !image.IsVisible || editor.IsBusy || editor.IsEditingSubject
-            || (editor.HasPinnedReference && ReferenceEquals(image.Source, editor.ComparisonPreview)) || !images.TryGetValue(image, out var original)
+        if (disposed || !editor.ShowPixelInspector || !image.IsVisible || editor.IsBusy || !images.TryGetValue(image, out var original)
             || editor.OriginalFrame is not { } source || editor.EditedPreview is not { } edited
             || !TryGetBitmapPosition(image, owner.TranslatePoint(ownerPoint, image), out double u, out double v))
         {
@@ -195,22 +194,17 @@ internal sealed class PixelInspector : IDisposable
     internal static bool TryGetBitmapPosition(Image image, Point point, out double u, out double v)
     {
         u = v = 0;
-        var bounds = BitmapBounds(image);
-        if (!bounds.Contains(point) || point.X >= bounds.Right || point.Y >= bounds.Bottom)
-            return false;
-        u = (point.X - bounds.Left) / bounds.Width;
-        v = (point.Y - bounds.Top) / bounds.Height;
-        return true;
-    }
-
-    internal static Rect BitmapBounds(Image image)
-    {
         if (image.Source is not BitmapSource displayed)
-            return Rect.Empty;
+            return false;
         double scale = Math.Min(image.ActualWidth / displayed.Width, image.ActualHeight / displayed.Height);
         double width = displayed.Width * scale, height = displayed.Height * scale;
         double left = (image.ActualWidth - width) / 2, top = (image.ActualHeight - height) / 2;
-        return width > 0 && height > 0 ? new Rect(left, top, width, height) : Rect.Empty;
+        if (!(width > 0 && height > 0) || point.X < left || point.Y < top
+            || point.X >= left + width || point.Y >= top + height)
+            return false;
+        u = (point.X - left) / width;
+        v = (point.Y - top) / height;
+        return true;
     }
 
     internal static byte[] CreateSightCursorData()

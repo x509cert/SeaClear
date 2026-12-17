@@ -11,7 +11,7 @@ internal static partial class Program
 {
     private static async Task RunWorkspaceTests()
     {
-        await TestAsync("A pinned rotated edit stays fixed across files; the subject oval belongs only to its source", async () =>
+        await TestAsync("Switching photos keeps the split view but resets rotation and replaces the original", async () =>
         {
             var window = new MainWindow();
             try
@@ -19,43 +19,17 @@ internal static partial class Program
                 await ShowLinkedRgbWindowAsync(window);
                 var editor = window.Editor;
                 editor.ConfirmMediaSwitch = () => true;
-                await editor.LoadAsync(CreateFixture("subject-photo.png", 120, 80));
-                editor.Reset();
+                await editor.LoadAsync(CreateFixture("split-photo.png", 120, 80));
                 editor.RotateRight();
-                window.AdvancedAdjustmentsToggle.IsChecked = true;
-                window.SubjectToggle.IsChecked = true;
-                editor.SubjectExposure = 1;
-                editor.SubjectWarmth = 35;
-                editor.BeginEdit();
-                editor.SetSubject(editor.Subject! with { X = 0.1 });
-                editor.SetSubject(editor.Subject! with { X = 0.05 });
-                editor.EndEdit();
-                editor.UndoEdit();
-                Check(editor.Subject?.X == 0.25, "Moving the oval was not a single undoable edit.");
-                editor.RedoEdit();
-                await WaitForPreview(editor);
-                window.UpdateLayout();
-                Check(window.SubjectOutline.IsVisible && window.SubjectOutline.Width > 0
-                    && editor.GetUnsavedMediaChanges().Any(change => change.Label == "Subject oval"),
-                    "The oval was missing from the preview or edit history.");
-                string output = Path.Combine(TemporaryDirectory, "subject-output.png");
-                await editor.ExportAsync(output);
-                var saved = PhotoService.Load(output, preview: false);
-                Check(saved.Width == 80 && saved.Height == 120 && saved.Pixels[(30 * 80 + 40) * 4 + 2] > 65
-                    && saved.Pixels[(105 * 80 + 40) * 4 + 2] == 65, "Export lost or misplaced the rotated oval.");
-                window.PinReferenceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var reference = editor.ComparisonPreview!;
-                Check(editor.HasPinnedReference && reference.IsFrozen && ReadPixels(reference).SequenceEqual(saved.Pixels),
-                    "The pin did not capture the corrected, rotated pixels.");
                 editor.PreviewViewIndex = 1;
-                await editor.LoadAsync(CreateFixture("reference-next.png", 120, 80));
-                editor.Exposure = -1;
+                await WaitForPreview(editor);
+                await editor.LoadAsync(CreateFixture("split-next.png", 80, 60));
                 await WaitForPreview(editor);
                 window.UpdateLayout();
-                Check(!editor.HasSubject && editor.IsSliderSplit && ReferenceEquals(window.OriginalPreviewImage.Source, reference)
-                    && ReadPixels(reference).SequenceEqual(saved.Pixels), "The next file overwrote the reference or inherited the oval.");
-                editor.TogglePinnedReference();
-                Check(ReferenceEquals(editor.ComparisonPreview, editor.OriginalPreview), "Unpin did not restore the original.");
+                Check(editor.IsVerticalSplit && editor.RotationDegrees == 0
+                    && editor.OriginalPreview is { PixelWidth: 80, PixelHeight: 60 }
+                    && ReferenceEquals(window.OriginalPreviewImage.Source, editor.OriginalPreview),
+                    "The next file inherited the previous edit or did not show its own original.");
             }
             finally { window.Close(); }
         });
@@ -161,10 +135,20 @@ internal static partial class Program
                 editor.RotateRight();
                 var reset = FindVisuals<Button>(window).Single(button =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "ResetCorrection");
-                window.ConfirmResetAllEdits = () => false;
+                bool confirm = false;
+                window.ConfirmResetAllEdits = () =>
+                {
+                    var dialog = new ResetEditsWindow(editor.FileName, editor.IsVideo) { Owner = window };
+                    Check(dialog.KeepEditingButton.IsDefault && dialog.KeepEditingButton.IsCancel
+                        && dialog.MediaName.Text == "workspace-compare.png" && !dialog.ResetDescription.Text.Contains("video"),
+                        "Reset did not identify the photo or default to keeping edits.");
+                    dialog.ContentRendered += (_, _) => (confirm ? dialog.ResetButton : dialog.KeepEditingButton)
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    return dialog.ShowDialog() == true;
+                };
                 reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(editor.CurrentCorrection == correction && editor.RotationDegrees == 90, "Canceling Reset discarded edits.");
-                window.ConfirmResetAllEdits = () => true;
+                confirm = true;
                 reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(editor.RotationDegrees == 0 && editor.Exposure == 0, "Confirmed Reset did not clear edits.");
                 editor.UndoEdit();

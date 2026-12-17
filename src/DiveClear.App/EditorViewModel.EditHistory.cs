@@ -7,7 +7,7 @@ internal sealed record UnsavedEditChange(string Label, string Before, string Aft
 public sealed partial class EditorViewModel
 {
     private sealed record EditState(CorrectionSettings Settings, int Rotation, double TrimStart, double? TrimEnd,
-        CorrectionKeyframe[] Keyframes, SubjectAdjustment? Subject = null);
+        CorrectionKeyframe[] Keyframes);
     private sealed record EditEntry(EditState Before, EditState After);
     private readonly List<EditEntry> undoEdits = [];
     private readonly List<EditEntry> redoEdits = [];
@@ -25,8 +25,7 @@ public sealed partial class EditorViewModel
 
     internal IReadOnlyList<UnsavedEditChange> GetUnsavedMediaChanges()
     {
-        if (!HasImage || (rotationDegrees == 0 && !IsVideoTrimmed && correctionKeyframes.Count == 0 && settings == loadedCorrection
-            && Subject is null && exportedEdit?.Subject is null))
+        if (!HasImage || (rotationDegrees == 0 && !IsVideoTrimmed && correctionKeyframes.Count == 0 && settings == loadedCorrection))
             return [];
         var saved = exportedEdit ?? new EditState(loadedCorrection, 0, 0, null, []);
         // A displayed keyframe interpolation isn't a separate slider edit. Compare drafts to the displayed timeline,
@@ -34,12 +33,6 @@ public sealed partial class EditorViewModel
         var before = correctionTimeline?.Evaluate(timelineSettingsPosition, saved.Settings) ?? saved.Settings;
         var changes = new List<UnsavedEditChange>();
         DescribeCorrection(before, settings);
-        if (saved.Subject != Subject)
-        {
-            static string DescribeSubject(SubjectAdjustment? oval) => oval is null ? "Off"
-                : $"{oval.X:P1}, {oval.Y:P1} · {oval.Width:P1} x {oval.Height:P1} · {oval.Exposure:0.##} EV · warmth {oval.Warmth:P0} · feather {oval.Feather:P0}";
-            changes.Add(new("Subject oval", DescribeSubject(saved.Subject), DescribeSubject(Subject)));
-        }
         if (saved.Rotation != rotationDegrees)
             changes.Add(new("Rotation", $"{saved.Rotation}°", $"{rotationDegrees}°"));
         if (video is not null)
@@ -83,6 +76,7 @@ public sealed partial class EditorViewModel
             Number("Saturation", a.Saturation, b.Saturation);
             Number("Contrast", a.Contrast, b.Contrast);
             Number("Haze reduction", a.Dehaze, b.Dehaze, unit: "%");
+            Number("Lift shadows", a.LiftShadows, b.LiftShadows, unit: "%");
             Number("Color recovery", a.Strength, b.Strength, unit: "%");
             Number("Apply Red Filter", a.RedReconstruction, b.RedReconstruction, unit: "%");
             Toggle("Keep water blue", a.KeepWaterBlue, b.KeepWaterBlue);
@@ -143,10 +137,10 @@ public sealed partial class EditorViewModel
     }
 
     private EditState CaptureEditState() => new(settings, rotationDegrees,
-        video?.TrimStartSeconds ?? 0, video?.TrimEndSeconds, correctionKeyframes.ToArray(), Subject);
+        video?.TrimStartSeconds ?? 0, video?.TrimEndSeconds, correctionKeyframes.ToArray());
 
     private static bool SameEditState(EditState left, EditState right) =>
-        left.Settings == right.Settings && left.Rotation == right.Rotation && left.Subject == right.Subject
+        left.Settings == right.Settings && left.Rotation == right.Rotation
         && left.TrimStart == right.TrimStart && left.TrimEnd == right.TrimEnd
         && left.Keyframes.SequenceEqual(right.Keyframes);
 
@@ -196,9 +190,6 @@ public sealed partial class EditorViewModel
             CancelPreview();
             InvalidateReferenceMatch();
             settings = state.Settings;
-            Subject = state.Subject;
-            if (Subject is null)
-                IsEditingSubject = false;
             rotationDegrees = state.Rotation;
             RebuildCorrectionTimeline(state.Keyframes);
             bool trimChanged = video is not null

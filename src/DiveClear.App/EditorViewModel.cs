@@ -389,8 +389,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             if (!Enum.IsDefined(value))
                 throw new ArgumentOutOfRangeException(nameof(value));
             comparison = value;
-            if (IsSliderSplit)
-                IsEditingSubject = false;
             if (IsSplit)
                 ShowOriginal = false;
             RefreshShownOriginal();
@@ -508,7 +506,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             resumeAfterSeek = IsPlaying || restartClip;
             playbackCancellation?.Cancel();
             playbackCancellation = null;
-            SetTransport(0);
             CancelPreview();
             videoPosition = value;
             Notify();
@@ -559,8 +556,8 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
     }
     public bool IsBusy { get => busy; private set { busy = value; if (value) IsPickingNeutral = false; Notify(); Notify(nameof(CanEdit)); Notify(nameof(CanReview)); Notify(nameof(CanOpen)); Notify(nameof(CanExport)); Notify(nameof(CanAutoFitRgb)); Notify(nameof(CanScrub)); Notify(nameof(CanPlay)); Notify(nameof(CanFirst)); Notify(nameof(CanPrevious)); Notify(nameof(CanNext)); Notify(nameof(CanPasteCorrection)); Notify(nameof(CanUndoReview)); Notify(nameof(CanViewBurst)); Notify(nameof(CanViewBlurryPhotos)); NotifyKeyframeControls(); if (!value) ShowExactFrame(); } }
-    public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); Notify(nameof(CanPinReference)); } }
-    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; if (value) IsEditingSubject = false; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); Notify(nameof(PreviewViewIndex)); Notify(nameof(PreviewViewName)); } }
+    public bool IsRendering { get => rendering; private set { rendering = value; Notify(); Notify(nameof(IsUpdating)); } }
+    public bool ShowOriginal { get => showOriginal; set { showOriginal = value; RefreshShownOriginal(); Notify(); Notify(nameof(Preview)); Notify(nameof(Histogram)); Notify(nameof(VisibleHistogram)); Notify(nameof(PreviewLabel)); Notify(nameof(PreviewViewIndex)); Notify(nameof(PreviewViewName)); } }
     public string PreviewLabel => ShowOriginal ? "ORIGINAL" : "CORRECTED";
     public int UnitIndex
     {
@@ -610,6 +607,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     public double Contrast { get => settings.Contrast * 100; set => Update(settings with { Contrast = value / 100 }); }
     public double Saturation { get => settings.Saturation * 100; set => Update(settings with { Saturation = value / 100 }); }
     public double Dehaze { get => settings.Dehaze * 100; set => Update(settings with { Dehaze = value / 100 }); }
+    public double LiftShadows { get => settings.LiftShadows * 100; set => Update(settings with { LiftShadows = value / 100 }); }
     public bool LinkRgbGains { get => linkRgbGains; set { linkRgbGains = value; Notify(); } }
     public bool LinkRgbLuminosity { get => linkRgbLuminosity; set { linkRgbLuminosity = value; Notify(); } }
     public double RedGain { get => settings.RedGain * 100; set => UpdateRgbChannel(0, value, luminosity: false); }
@@ -1024,8 +1022,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             hasLoadedMedia = true;
             approximateFrame = false;
             settings = loaded.Settings;
-            Subject = null;
-            IsEditingSubject = false;
             loadedCorrection = loaded.Settings;
             startingCorrectionLabel = openAsSaved ? "AI copy as saved" : carried is not null ? "Using previous item’s correction" : "Auto RGB applied";
             ClearCorrectionKeyframes();
@@ -1035,7 +1031,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             UploadOriginal(loaded.Frame);
             originalBitmapStale = false;
             originalHistogram = loaded.Histogram;
-            UploadCorrected(loaded.Corrected, ref correctedPixels);
+            UploadCorrected(loaded.Corrected, ref correctedPixels, loaded.Settings.ProtectHighlights);
             correctedHistogram = loaded.CorrectedHistogram;
             ImageChange = loaded.ImageChange;
             metadata = loaded.Metadata;
@@ -1052,8 +1048,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             ClearEditHistory();
             Notify(nameof(RotationDegrees));
             sourcePath = Path.GetFullPath(path);
-            Comparison = HasPinnedReference && IsSliderSplit ? ComparisonMode.Slider
-                : openAsSaved && !HasPinnedReference ? ComparisonMode.Single : ComparisonMode.Vertical;
+            Comparison = openAsSaved ? ComparisonMode.Single : ComparisonMode.Vertical;
             ShowOriginal = false;
             Notify(nameof(HasImage)); Notify(nameof(IsEmpty)); Notify(nameof(FileName)); Notify(nameof(WorkingFolder)); Notify(nameof(ImageInfo)); NotifyFrames();
             NotifyFolderComplete();
@@ -1121,7 +1116,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             return;
         double position = framePosition;
         var correction = settings;
-        var subject = Subject;
         int rotation = rotationDegrees;
         bool wasPlaying = IsPlaying;
         PausePlayback();
@@ -1145,7 +1139,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             {
                 var frame = await VideoService.ReadFrameAsync(sourceVideo, position, preview: false, token);
                 if (applyCorrection)
-                    frame = PhotoService.Correct(frame, correction, token, subject);
+                    frame = PhotoService.Correct(frame, correction, token);
                 var bitmap = frame.ToBitmap(applyCorrection ? rotation : 0);
                 var thumbnail = FileActivityLog.Snapshot(bitmap, 0);
                 string temporary = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
@@ -1187,7 +1181,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         => new(UseDirectXExport, UseHardwareEncoding, ExportFormat, ExportResolution)
         {
             Corrections = correctionTimeline,
-            Subject = Subject,
             FadeInSeconds = exportFade.InSeconds,
             FadeOutSeconds = exportFade.OutSeconds
         };
@@ -1225,7 +1218,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 renderDestination = Path.Combine(directory, Guid.NewGuid().ToString("N") + Path.GetExtension(destination));
             }
             if (sourceVideo is null)
-                await Task.Run(() => PhotoService.Export(source, renderDestination, snapshot, cancellation.Token, rotation, editToExport.Subject));
+                await Task.Run(() => PhotoService.Export(source, renderDestination, snapshot, cancellation.Token, rotation));
             else
             {
                 var progress = ExportProgress(cancellation);
@@ -1445,7 +1438,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 try
                 {
                     if (sourceVideo is null)
-                        await Task.Run(() => PhotoService.Export(source, temporary, snapshot, cancellation.Token, rotation, exportOptions.Subject));
+                        await Task.Run(() => PhotoService.Export(source, temporary, snapshot, cancellation.Token, rotation));
                     else
                     {
                         var progress = ExportProgress(cancellation);
@@ -1668,8 +1661,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         ClearEditHistory();
         ClearCorrectionKeyframes();
         loadedCorrection = CorrectionSettings.Neutral;
-        Subject = null;
-        IsEditingSubject = false;
         startingCorrectionLabel = "";
         original = null;
         ReturnPreviewBuffer(displayedCorrection);
@@ -1693,6 +1684,16 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
 
     public void ScrubFromDrag(double startSeconds, double horizontalFraction)
         => VideoPosition = startSeconds + horizontalFraction * VideoDuration;
+
+    public void StepFrame(bool forward)
+    {
+        if (!CanScrub || disposed)
+            return;
+        double from = IsSeeking ? VideoPosition : FramePosition;
+        PausePlayback();
+        VideoPosition = Math.Clamp(SnapFramePosition(from) + (forward ? VideoFrameStep : -VideoFrameStep),
+            VideoMinimum, VideoMaximum);
+    }
 
     public void ToggleOriginal()
     {
@@ -1756,7 +1757,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         resumeAfterSeek = false;
         playbackCancellation?.Cancel();
         playbackCancellation = null;
-        SetTransport(0);
         IsPlaying = false;
         if (!wasPlaying || waitingForSeek)
             return;
@@ -1774,20 +1774,22 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         }
     }
 
-    private async Task PlayAsync(Task previous, int speed, bool previewCut)
+    private void BeginPlayback()
+    {
+        playbackCancellation?.Cancel();
+        playbackTask = PlayAsync(playbackTask);
+    }
+
+    private async Task PlayAsync(Task previous)
     {
         if (video is null)
             return;
         CancelSeek();
         CancelPreview();
-        bool reviewing = speed != 1 || previewCut;
-        var sourceVideo = reviewing ? video : PreviewVideo(video);
-        var fade = ExportFade;
-        double start = speed < 0 ? (videoPosition <= VideoMinimum ? VideoMaximum : videoPosition)
-            : videoPosition >= VideoMaximum || previewCut ? VideoMinimum : videoPosition;
+        var sourceVideo = PreviewVideo(video);
+        double start = videoPosition >= VideoMaximum ? VideoMinimum : videoPosition;
         var cancellation = new CancellationTokenSource();
         playbackCancellation = cancellation;
-        SetTransport(speed, previewCut);
         IsPlaying = true;
         var clock = new Stopwatch();
         var (width, height) = sourceVideo.PlaybackSize;
@@ -1797,9 +1799,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         byte[]? correctedPixels = null;
         long lastHistogram = 0;
         long lastImageChange = 0;
-        double frameInterval = reviewing
-            ? VideoService.ReviewStride(sourceVideo, speed) / (sourceVideo.FrameRate * Math.Abs(speed))
-            : 1 / sourceVideo.PlaybackRate;
+        double frameInterval = 1 / sourceVideo.PlaybackRate;
         double nextFrameDue = 0;
         int diagnosticsRun = PlaybackDiagnostics.Start(frameInterval * 1000);
         try
@@ -1808,7 +1808,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             await previous;
             cancellation.Token.ThrowIfCancellationRequested();
             await using var reader = VideoService.ReadPlaybackLeasedAsync(sourceVideo, start,
-                () => Interlocked.Exchange(ref releasedPixels, null), cancellation.Token, speed, previewCut).GetAsyncEnumerator();
+                () => Interlocked.Exchange(ref releasedPixels, null), cancellation.Token).GetAsyncEnumerator();
             while (true)
             {
                 long readStarted = Stopwatch.GetTimestamp();
@@ -1834,12 +1834,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 }
                 var timelineSnapshot = correctionTimeline;
                 var snapshot = timelineSnapshot?.Evaluate(position, settings) ?? settings;
-                var subject = Subject;
-                double fadeFactor = previewCut
-                    ? VideoFade.Factor((long)Math.Round((position - sourceVideo.TrimStartSeconds) * sourceVideo.FrameRate),
-                        sourceVideo.FrameRate, sourceVideo.EditedDurationSeconds,
-                        Math.Min(fade.InSeconds, sourceVideo.EditedDurationSeconds), Math.Min(fade.OutSeconds, sourceVideo.EditedDurationSeconds))
-                    : 1;
                 bool sampleHistogram = IsHistogramActive
                     && (lastHistogram == 0 || Stopwatch.GetElapsedTime(lastHistogram).TotalMilliseconds >= 100);
                 bool sampleOriginal = sampleHistogram && ShowOriginal;
@@ -1851,9 +1845,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 var result = await Task.Run(() =>
                 {
                     long workStarted = Stopwatch.GetTimestamp();
-                    var corrected = PhotoService.CorrectInto(frame, destination, snapshot, cancellation.Token, subject);
-                    if (fadeFactor < 1)
-                        VideoFade.Apply(corrected.Pixels, fadeFactor);
+                    var corrected = PhotoService.CorrectInto(frame, destination, snapshot, cancellation.Token);
                     var sourceHistogram = sampleOriginal ? CalculateHistogram(frame.Pixels, cancellation.Token) : null;
                     var editedHistogram = sampleHistogram && !sampleOriginal ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null;
                     return (Corrected: corrected,
@@ -1874,7 +1866,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 if (!originalBitmapStale)
                     UploadOriginal(frame);
                 long editedUploadStarted = Stopwatch.GetTimestamp();
-                UploadCorrected(result.Corrected, ref correctedPixels);
+                UploadCorrected(result.Corrected, ref correctedPixels, snapshot.ProtectHighlights);
                 long presentedAt = Stopwatch.GetTimestamp();
                 approximateFrame = false;
                 originalHistogram = result.OriginalHistogram;
@@ -1927,12 +1919,11 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             if (ReferenceEquals(playbackCancellation, cancellation))
             {
                 playbackCancellation = null;
-                SetTransport(0);
                 IsPlaying = false;
                 EnsureOriginalPreview();
                 if (!IsBusy && !disposed)
                 {
-                    if (original is not null && (reviewing || (original.Width, original.Height) != sourceVideo.PreviewSize))
+                    if (original is not null && (original.Width, original.Height) != sourceVideo.PreviewSize)
                     {
                         videoPosition = SnapFramePosition(framePosition);
                         Notify(nameof(VideoPosition));
@@ -1998,7 +1989,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 pickingNeutral = next;
                 if (next)
                 {
-                    IsEditingSubject = false;
                     PausePlayback();
                     Status = PickNeutralPrompt;
                 }
@@ -2051,8 +2041,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         using var edit = TrackEdit();
         ClearCorrectionKeyframes();
         settings = CorrectionSettings.Neutral;
-        Subject = null;
-        IsEditingSubject = false;
         rotationDegrees = 0;
         RestoreVideoCuts();
         Notify(string.Empty);
@@ -2067,8 +2055,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         PausePlayback();
         ClearCorrectionKeyframes();
         settings = loadedCorrection;
-        Subject = null;
-        IsEditingSubject = false;
         Notify(string.Empty);
         QueuePreview();
         Status = "Restored the correction applied when this asset loaded. Correction keyframes cleared; trims and rotation unchanged.";
@@ -2371,6 +2357,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         if (previous.Contrast != settings.Contrast) Notify(nameof(Contrast));
         if (previous.Saturation != settings.Saturation) Notify(nameof(Saturation));
         if (previous.Dehaze != settings.Dehaze) Notify(nameof(Dehaze));
+        if (previous.LiftShadows != settings.LiftShadows) Notify(nameof(LiftShadows));
         if (previous.RedGain != settings.RedGain) Notify(nameof(RedGain));
         if (previous.GreenGain != settings.GreenGain) Notify(nameof(GreenGain));
         if (previous.BlueGain != settings.BlueGain) Notify(nameof(BlueGain));
@@ -2394,7 +2381,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         Notify(nameof(CanToggleLlmPrompt));
         Notify(nameof(CanIdentify));
         Notify(nameof(CanRebalancePhoto));
-        Notify(nameof(CanPinReference));
         NotifyTrimControls();
     }
 
@@ -2468,7 +2454,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         bool resume = IsPlaying;
         playbackCancellation?.Cancel();
         playbackCancellation = null;
-        SetTransport(0);
         CancelSeek();
         CancelPreview();
         video = next;
@@ -2491,7 +2476,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         using var edit = TrackEdit();
         rotationDegrees = (rotationDegrees + degrees + 360) % 360;
         Notify(nameof(RotationDegrees));
-        Notify(nameof(ComparisonRotation));
         Notify(nameof(ImageInfo));
     }
 
@@ -2611,18 +2595,17 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 previewPending = false;
                 var frame = original;
                 var snapshot = settings;
-                var subject = Subject;
                 byte[] destination = GetWorkingBuffer(ref correctedPixels, frame.Pixels.Length);
                 bool needHistogram = IsHistogramActive && !ShowOriginal;
                 var corrected = await Task.Run(() =>
                 {
-                    var result = PhotoService.CorrectInto(frame, destination, snapshot, cancellation.Token, subject);
+                    var result = PhotoService.CorrectInto(frame, destination, snapshot, cancellation.Token);
                     return (Frame: result, Histogram: needHistogram ? CalculateHistogram(result.Pixels, cancellation.Token) : null,
                         ImageChange: CalculateImageChange(frame.Pixels, result.Pixels, cancellation.Token));
                 }, cancellation.Token);
                 if (cancellation.IsCancellationRequested || disposed)
                     return;
-                UploadCorrected(corrected.Frame, ref correctedPixels);
+                UploadCorrected(corrected.Frame, ref correctedPixels, snapshot.ProtectHighlights);
                 correctedHistogram = corrected.Histogram;
                 ImageChange = corrected.ImageChange;
                 NotifyFrames();
@@ -2700,7 +2683,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 bool keyframeFirst = moving && stripPixels is null;
                 ApplyCorrectionTimeline(position);
                 var snapshot = settings;
-                var subject = Subject;
                 byte[] pixels;
                 int stripWidth = strip?.Width ?? 0, stripHeight = strip?.Height ?? 0;
                 if (stripPixels is not null)
@@ -2750,7 +2732,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                         }
                         bool exact = source is null;
                         source ??= await VideoService.ReadFrameIntoAsync(sourceVideo, position, pixels, readToken);
-                        var corrected = PhotoService.CorrectInto(source, destination, snapshot, cancellation.Token, subject);
+                        var corrected = PhotoService.CorrectInto(source, destination, snapshot, cancellation.Token);
                         return (Source: source, Exact: exact, FromStrip: stripPixels is not null, Corrected: corrected,
                             OriginalHistogram: needOriginalHistogram ? CalculateHistogram(source.Pixels, cancellation.Token) : null,
                             CorrectedHistogram: needCorrectedHistogram ? CalculateHistogram(corrected.Pixels, cancellation.Token) : null,
@@ -2777,7 +2759,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 original = result.Source;
                 UploadOriginal(result.Source);
                 originalBitmapStale = false;
-                UploadCorrected(result.Corrected, ref correctedPixels);
+                UploadCorrected(result.Corrected, ref correctedPixels, snapshot.ProtectHighlights);
                 originalHistogram = result.OriginalHistogram;
                 correctedHistogram = result.CorrectedHistogram;
                 ImageChange = result.ImageChange;
@@ -2793,7 +2775,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 NotifyFrames();
                 Notify(nameof(FramePosition)); Notify(nameof(VideoTimeLabel));
                 NotifyTrimControls();
-                if (snapshot != settings || subject != Subject)
+                if (snapshot != settings)
                     QueuePreview();
                 succeeded = true;
             }
@@ -2875,8 +2857,6 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
     {
         previewVersion++;
         Notify(nameof(Preview)); Notify(nameof(OriginalPreview)); Notify(nameof(EditedPreview)); Notify(nameof(OriginalVersion));
-        if (!HasPinnedReference)
-            Notify(nameof(ComparisonPreview));
         Notify(nameof(PreviewVersion));
         if (updateHistogram)
         {

@@ -25,8 +25,7 @@ public partial class HelpWindow : Window
                 "Each item opens with Auto RGB already applied: SeaClear measures the red, green, and blue channels and balances them. Often that is all a shot needs.",
                 [
                     "Click the View button to switch between Side by side, Split slider, Original, and Color corrected. F12 opens fullscreen.",
-                    "Pin reference keeps this corrected photo or video frame on the left in both split views while you open other files. Unpin brings back the original. No settings are copied.",
-                    "Channel controls comes first, with Pick neutral, Auto RGB, and the RGB gains. Advanced, collapsed when SeaClear starts, holds Quick adjustments (Exposure, Warmth, Tint, Saturation, Contrast, and Haze, one per row) and Underwater recovery, the dive-aware tools. Collapse scopes or use Panels to make more room; section choices other than Advanced are remembered.",
+                    "Channel controls comes first, with Pick neutral, Auto RGB, and the RGB gains. Advanced holds Quick adjustments and Underwater recovery. Collapse scopes or use Panels to make more room.",
                     "Not enough? The Scene buttons at the top of Adjustments set the underwater controls for a kind of dive, such as Reef or Green water, then rerun Auto RGB. The highlighted button is SeaClear's suggestion for this shot; thumbnails show it too. Lower Correction amount if a result looks overdone.",
                     "Undo edit (Ctrl+Z) reverses one edit, including a complete slider drag; Redo (Ctrl+Y) reapplies it. Restore starting correction returns to the opening correction without changing rotation or trims. Reset all edits asks before clearing everything.",
                     "The restoration outlook estimates how much color a shot can get back before you spend time on it.",
@@ -50,7 +49,9 @@ public partial class HelpWindow : Window
                 "You will rarely need these extra settings. Auto RGB and small RGB gain adjustments are usually enough. Leave depth, water, strobe, and Apply Red Filter alone unless a difficult shot still needs help.",
                 [
                     "Try one small change at a time and compare with the original. If it does not help, put it back; more correction is not always better.",
-                    "Advanced > Edit subject oval lets you brighten or warm just the subject. Drag inside to move it or Shift+drag to redraw it. Feather softens the edge. Esc hides the guides. The oval stays fixed throughout a video.",
+                    "Click the almost no red warning to compare four starting corrections. Choose the one you prefer or cancel to keep your edits.",
+                    "For a dark foreground, try Lift shadows under Advanced > Quick adjustments. It also reduces color speckles in shadows.",
+                    "Click Show clipping beside View or hold J. Amber warns of high exposure. Red marks clipped highlights and blue marks clipped shadows.",
                     "If Apply Red Filter turns open water purple or gray, turn on Keep water blue: subjects keep their extra red while the background stays blue.",
                 ],
                 Load("03-fine-tune", "Step 3", 292, StepSize,
@@ -60,7 +61,6 @@ public partial class HelpWindow : Window
                 [
                     "The top line shows source resolution, frame rate, duration, capture date, format, and file size. The right-hand time is the current position / full source duration. Drag the turquoise timeline to seek; Start returns to the retained beginning, -5s/-10s and +5s/+10s jump through the clip, and Play pauses or resumes.",
                     "Set start ([): pause on the first frame you want to keep, then discard the lead-in. Set end (]): pause on the last frame you want to keep, then discard the tail. Both boundary frames stay; the summary shows start, end, and the duration you are keeping.",
-                    "Preview cut plays the first and last two seconds with the current picture fades, or the whole cut once if it is shorter than four seconds.",
                     "Cuts affect only the edited preview and saved video, including its audio; the source stays untouched. Discarded sections are marked on the full-length timeline. Restore full video restores both ends without changing color corrections.",
                     "Use correction keyframes only when color changes during the video, for example as depth or lighting changes or the camera suddenly shifts white balance. A steady-looking clip usually needs just one correction, not keyframes.",
                     "For an easier way to keep a color you like, pause on that frame and open Match color beside the main review commands. Choose Use this frame as reference, then Match clip. SeaClear creates editable color keyframes for the retained range. Strength updates the match without reanalyzing; 0% restores your pre-match edits. Best for similar scenes with a changing cast; gain limits or changing subjects can need manual refinement.",
@@ -100,8 +100,8 @@ public partial class HelpWindow : Window
             new(["Ctrl+Shift+F9"], "Open recording setup. Press again to start with the selected settings. During recording, press the same shortcut to stop and save."),
             new(["[", "]"], "Trim a video's start or end"),
             new(["P"], "Play or pause a video"),
-            new(["J", "K", "L"], "Reverse, pause, forward. Repeat J or L for 2x and 4x."),
             new([",", "."], "Step back or forward one frame"),
+            new(["J"], "Hold to see clipping introduced by the edit"),
             new(["F1"], "Open this guide"),
         ];
         InitializeComponent();

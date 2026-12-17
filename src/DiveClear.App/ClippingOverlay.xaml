@@ -1,0 +1,17 @@
+<UserControl x:Class="DiveClear.App.ClippingOverlay"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Overlay" Visibility="Collapsed">
+        <Image x:Name="Mask" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor">
+            <Image.LayoutTransform>
+                <RotateTransform Angle="{Binding RotationDegrees}"/>
+            </Image.LayoutTransform>
+        </Image>
+        <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Background="#E6091219" Padding="10,6"
+                CornerRadius="4" Margin="4,4,4,12">
+            <TextBlock Foreground="White" FontSize="12" TextWrapping="Wrap">
+                <Run Foreground="#FFBB44">High exposure</Run> · <Run Foreground="#FF6565">Highlights</Run> · <Run Foreground="#62ADFF">Shadows</Run>
+            </TextBlock>
+        </Border>
+    </Grid>
+</UserControl>

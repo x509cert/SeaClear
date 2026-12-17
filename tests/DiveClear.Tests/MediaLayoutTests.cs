@@ -41,6 +41,23 @@ internal static partial class Program
                 Check(buttons.All(button => !button.IsEnabled), "File navigation was enabled without a folder.");
                 await editor.OpenFolderAsync(folder);
                 await editor.ThumbnailsLoaded;
+                void CheckRibbonHelp()
+                {
+                    var help = window.RibbonHelpButton;
+                    int selected = editor.SelectedMediaIndex;
+                    var settings = EditorSettings(editor);
+                    Check(help.IsVisible && help.Focus(), "The file ribbon help button was not accessible.");
+                    help.IsChecked = true;
+                    window.RibbonHelpPopup.Child.UpdateLayout();
+                    Check(window.RibbonHelpPopup.IsOpen && window.RibbonHelpPopup.PlacementTarget == help
+                        && window.RibbonTrimHelp.IsVisible == editor.IsVideo, "The ribbon guide did not match the current media.");
+                    var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(help), Environment.TickCount, Key.Escape)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                    help.RaiseEvent(escape);
+                    Check(escape.Handled && !window.RibbonHelpPopup.IsOpen && editor.SelectedMediaIndex == selected
+                        && EditorSettings(editor) == settings, "Closing ribbon help changed the selection or edits.");
+                }
+                CheckRibbonHelp();
                 async Task Click(Button button)
                 {
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -98,6 +115,7 @@ internal static partial class Program
                 }
                 await Click(last);
                 editor.PausePlayback();
+                CheckRibbonHelp();
                 editor.ShowPhotos = false;
                 window.FloatingMediaRibbonWindow!.UpdateLayout();
                 Check(editor.MediaItems.Count == 1 && buttons.All(button => !button.IsEnabled),

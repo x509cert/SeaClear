@@ -56,6 +56,7 @@ public partial class FullscreenWindow : Window
 
     private void ToggleOriginal_Click(object sender, RoutedEventArgs e)
     {
+        FullscreenClipping.Stop(sender, e);
         // Refresh a skipped original upload before the image binding switches to it.
         editor.SetFullscreenOriginal(!ShowOriginal);
         ShowOriginal = !ShowOriginal;
@@ -65,7 +66,7 @@ public partial class FullscreenWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (VideoTransportBar.HandleReviewKey(editor, e))
+        if (VideoTransportBar.HandleFrameStep(editor, e))
             return;
         if (e.Key is Key.Z or Key.Y && Keyboard.Modifiers == ModifierKeys.Control)
         {

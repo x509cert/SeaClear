@@ -49,6 +49,16 @@ public sealed partial class EditorViewModel
         return folderItems.Find(item => string.Equals(item.Path, full, StringComparison.OrdinalIgnoreCase));
     }
 
+    internal void ApplyRecovery(CorrectionSettings correction, string name)
+    {
+        var previous = settings;
+        Update(correction, nameof(RedReconstruction));
+        NotifySettingsChanged(previous);
+        ShowOriginal = false;
+        Status = $"{name} applied. Ctrl+Z reverts."
+            + (correctionKeyframes.Count > 0 ? " Set keyframe to keep it at this frame." : "");
+    }
+
     /// <summary>
     /// Replaces the grading with <paramref name="scene"/>'s preset, then fits Auto RGB to the current frame, as one undoable
     /// edit. Depth, Correction amount, rotation, trims, and keyframes are kept.

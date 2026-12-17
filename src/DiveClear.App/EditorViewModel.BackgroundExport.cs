@@ -12,7 +12,7 @@ public sealed partial class EditorViewModel
     {
         /// <summary>The corrected, rotated first frame of the exported range; null if it cannot be read.</summary>
         public Task<BitmapSource?> OpeningFrame { get; } = Task.Run(() =>
-            ReadOpeningFrameAsync(Video, Settings, Options, Rotation, Cancellation.Token));
+            ReadOpeningFrameAsync(Video, Settings, Options.Corrections, Rotation, Cancellation.Token));
     }
 
     private readonly Queue<BackgroundExportJob> backgroundQueue = new();
@@ -63,13 +63,12 @@ public sealed partial class EditorViewModel
     }
 
     private static async Task<BitmapSource?> ReadOpeningFrameAsync(VideoInfo video, CorrectionSettings settings,
-        VideoExportOptions options, int rotation, CancellationToken token)
+        CorrectionTimeline? timeline, int rotation, CancellationToken token)
     {
         try
         {
             var frame = await VideoService.ReadThumbnailAsync(video, video.TrimStartSeconds, token);
-            var corrected = PhotoService.Correct(frame, options.Corrections?.Evaluate(video.TrimStartSeconds, settings) ?? settings,
-                token, options.Subject);
+            var corrected = PhotoService.Correct(frame, timeline?.Evaluate(video.TrimStartSeconds, settings) ?? settings, token);
             return corrected.ToBitmap(rotation);
         }
         catch (Exception ex) when (IsPhotoError(ex) || ex is OperationCanceledException)

@@ -5,6 +5,7 @@ namespace DiveClear.App;
 public sealed partial class EditorViewModel
 {
     private byte[]? displayedCorrection;
+    internal bool PreviewProtectsHighlights { get; private set; }
     private readonly Dictionary<byte[], (int Readers, bool Retired)> previewReaders = [];
 
     // Acquire and release on the dispatcher. Only the pixel array crosses to the scope worker.
@@ -24,6 +25,13 @@ public sealed partial class EditorViewModel
     {
         byte[]? pixels = ReferenceEquals(bitmap, correctedBitmap) ? displayedCorrection
             : ReferenceEquals(bitmap, originalBitmap) && !originalBitmapStale ? original?.Pixels : null;
+        return AcquirePixels(pixels);
+    }
+
+    internal PreviewPixelLease? AcquireSourcePixels() => AcquirePixels(original?.Pixels);
+
+    private PreviewPixelLease? AcquirePixels(byte[]? pixels)
+    {
         if (pixels is null || disposed)
             return null;
         var entry = previewReaders.GetValueOrDefault(pixels);
@@ -73,11 +81,12 @@ public sealed partial class EditorViewModel
         return working;
     }
 
-    private void UploadCorrected(PhotoFrame frame, ref byte[]? working)
+    private void UploadCorrected(PhotoFrame frame, ref byte[]? working, bool protectHighlights)
     {
         correctedBitmap = frame.UpdateBitmap(correctedBitmap);
         // Swap rather than passing every frame through the cache, even at full-screen resolutions above its limit.
         working = displayedCorrection is { } previous && !DeferPixelReuse(previous) ? previous : null;
         displayedCorrection = frame.Pixels;
+        PreviewProtectsHighlights = protectHighlights;
     }
 }

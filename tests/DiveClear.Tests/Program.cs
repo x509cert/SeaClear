@@ -820,21 +820,53 @@ internal static partial class Program
     private static void RunCoreTests()
     {
         RunReferenceColorCoreTests();
-        Test("The subject oval feathers in linear light without changing alpha or the surrounding water", () =>
+        Test("Lift shadows smooths dark color speckles without lifting black, highlights or transparent neighbors", () =>
         {
-            var input = Enumerable.Range(0, 121).SelectMany(i => new byte[] { 96, 96, 96, (byte)i }).ToArray();
-            var frame = new PhotoFrame(input, 11, 11, 96, 96);
-            var oval = new SubjectAdjustment(0, 0, 1, 1, Exposure: 1, Warmth: 1, Feather: 0.5);
-            var output = PhotoService.Correct(frame, CorrectionSettings.Neutral, subject: oval).Pixels;
-            int center = 60 * 4;
-            Check(output.AsSpan(0, 4).SequenceEqual(input.AsSpan(0, 4))
-                && output[center + 2] > output[center + 1] && output[center + 1] > output[center]
-                && output[center] > 96 && output[center + 18] > 96 && output[center + 18] < output[center + 2]
-                && Enumerable.Range(0, 121).All(i => output[i * 4 + 3] == i),
-                "Local warmth, falloff, or transparency changed unexpectedly.");
-            Check(PhotoService.Correct(frame, CorrectionSettings.Neutral with { Amount = 0 }, subject: oval).Pixels.SequenceEqual(input),
-                "Zero correction amount did not bypass the local edit.");
-            Throws<ArgumentOutOfRangeException>(() => (oval with { Feather = double.NaN }).Validate());
+            var lift = CorrectionSettings.Neutral with { LiftShadows = 1 };
+            byte[] input = [0, 0, 0, 255, 40, 40, 40, 255, 40, 40, 50, 83, 40, 40, 40, 255, 230, 190, 160, 255];
+            var output = ColorProcessor.Process(input, 5, 1, lift);
+            Check(output[4] > 40 && output[8] > 40 && output[10] - output[8] < 10 && output[11] == 83
+                && output.AsSpan(0, 4).SequenceEqual(input.AsSpan(0, 4)) && output.AsSpan(16).SequenceEqual(input.AsSpan(16)),
+                "Shadow smoothing lost alpha, dark detail or highlight protection.");
+            var transparent = ColorProcessor.Process([40, 40, 50, 0, 40, 40, 40, 255], 1, 2, lift);
+            Check(transparent[4] == transparent[6] && transparent[3] == 0, "Invisible color bled into a shadow.");
+            Check(ColorProcessor.Process(input, 5, 1, lift with { Amount = 0 }).SequenceEqual(input),
+                "Correction amount zero failed to bypass shadow lift.");
+            var bright = CorrectionSettings.Neutral with { Exposure = 1, Amount = 0.25 };
+            var originalBlend = ColorProcessor.Process(input, 5, 1, bright);
+            var liftedBlend = ColorProcessor.Process(input, 5, 1, bright with { LiftShadows = 1 });
+            Check(liftedBlend[4] > originalBlend[4] && originalBlend.AsSpan(16).SequenceEqual(liftedBlend.AsSpan(16)),
+                "Lifting shadows at a reduced Correction amount changed highlights or lost shadow detail.");
+            var timeline = new CorrectionTimeline([new(0, CorrectionSettings.Neutral), new(2, lift)]);
+            var middle = timeline.Evaluate(1, lift);
+            var partial = ColorProcessor.Process(input, 5, 1, middle);
+            Check(middle.LiftShadows == 0.5 && partial[4] > 40 && partial[4] < output[4], "Shadow keyframes did not blend.");
+            Throws<ArgumentOutOfRangeException>(() => (lift with { LiftShadows = double.NaN }).Validate());
+        });
+        Test("New clipping is channel-specific and excludes source limits and transparent pixels", () =>
+        {
+            byte[] source = [255, 0, 25, 255, 255, 120, 30, 255, 22, 20, 0, 255, 42, 25, 33, 127, 15, 44, 75, 0];
+            byte[] edited = [255, 0, 40, 255, 255, 255, 30, 255, 0, 20, 0, 255, 0, 255, 33, 127, 0, 255, 75, 0];
+            byte[] mask = new byte[source.Length];
+            ClippingOverlay.Mark(source, edited, mask, protectHighlights: false);
+            Check(mask[3] == 0 && mask[6] == 255 && mask[4] == 0 && mask[8] == 255 && mask[10] == 0
+                && mask[12] == 0 && mask[13] == 0 && mask[14] == 255 && mask[15] == 127 && mask[19] == 0,
+                "Clipping overlay did not distinguish highlights and shadows or prioritize highlights at mixed limits.");
+        });
+        Test("High exposure warns before hard clipping and respects the protected white level", () =>
+        {
+            byte[] source = [100, 120, 130, 127, 200, 200, 200, 255, 250, 255, 170, 255, 10, 20, 30, 0];
+            byte[] edited = [238, 247, 250, 127, 238, 246, 249, 255, 250, 248, 170, 255, 250, 250, 250, 0];
+            byte[] mask = new byte[source.Length];
+            ClippingOverlay.Mark(source, edited, mask, protectHighlights: true);
+            Check(mask.AsSpan(0, 8).SequenceEqual(new byte[] { 0, 170, 255, 127, 0, 170, 255, 255 })
+                && mask[11] == 0 && mask[15] == 0, "Protected highlights were missed or unchanged or invisible highlights warned.");
+            ClippingOverlay.Mark(source, edited, mask, protectHighlights: false);
+            Check(mask[3] == 127 && mask[7] == 0, "Unprotected highlights did not warn at 250.");
+            var settings = CorrectionSettings.Neutral with { ProtectHighlights = true };
+            byte[] white = ColorProcessor.Process([255, 255, 255, 255], 1, 1, settings);
+            ClippingOverlay.Mark([200, 200, 200, 255], white, mask, protectHighlights: true);
+            Check(mask[3] == 0, "Normally protected white warned about excess exposure.");
         });
         Test("Neutral correction is byte-exact and non-mutating", () =>
         {
@@ -3075,8 +3107,6 @@ internal static partial class Program
             });
             await TestAsync("Double-clicking slider handles restores only their neutral setting and preserves bindings", async () =>
             {
-                editor.IsEditingSubject = true;
-                window.UpdateLayout();
                 var adjustments = FindVisuals<AdjustmentControl>(window).ToArray();
                 var depth = FindVisuals<Slider>(window).Single(control =>
                     System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "DepthSlider");
@@ -3186,7 +3216,7 @@ internal static partial class Program
             {
                 listener.Flush();
                 Check(string.IsNullOrWhiteSpace(errors.ToString()), errors.ToString());
-                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 21,
+                Check(FindVisuals<Slider>(window).Count(control => control.IsHitTestVisible) == 19,
                     "Not all interactive adjustment, comparison, and timeline sliders were rendered.");
             });
             Test("RGB chart renders all three channels and handles an empty histogram", () =>
@@ -3334,8 +3364,6 @@ internal static partial class Program
             });
             await TestAsync("Adjustment pane scrolls and dropdown labels have readable contrast", async () =>
             {
-                editor.IsEditingSubject = true;
-                window.UpdateLayout();
                 var viewer = FindVisuals<ScrollViewer>(window).Single(control => control.ScrollableHeight > 0);
                 viewer.ScrollToEnd();
                 await Task.Delay(40);
@@ -3363,7 +3391,7 @@ internal static partial class Program
                 Check(rgb.Length == 6 && rgb.All(control => control.IsCompact && control.ActualHeight <= 22),
                     "RGB controls did not use compact single-row layouts.");
                 var quick = FindVisuals<AdjustmentControl>((FrameworkElement)window.FindName("QuickAdjustmentsContent")).ToArray();
-                Check(quick.Length == 6 && quick.All(control => control.IsCompact && control.CompactLabel == control.Label
+                Check(quick.Length == 7 && quick.All(control => control.IsCompact && control.CompactLabel == control.Label
                     && control.ActualHeight is > 0 and <= 22),
                     "Quick adjustments did not show each setting on one row.");
                 foreach (var control in rgb)
@@ -3413,7 +3441,6 @@ internal static partial class Program
                         "A dropdown label has light text on a light background.");
                 }
             });
-            editor.SetSubject(null);
             await RunVideoEditorTests(editor, window);
             Test("Video UI bindings resolve without errors", () =>
             {

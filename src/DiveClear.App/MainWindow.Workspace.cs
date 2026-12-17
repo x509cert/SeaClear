@@ -37,9 +37,7 @@ public partial class MainWindow
         AdjustmentsPanel.AddHandler(LostMouseCaptureEvent,
             new MouseEventHandler(AdjustmentEdit_LostCapture), true);
         if (App.IsInteractive)
-            ConfirmResetAllEdits = () => MessageBox.Show(this,
-                "Remove all corrections and keyframes, restore rotation, and restore the full video range?\n\nThe original file stays unchanged. Undo edit can recover these edits.",
-                "Reset all edits", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+            ConfirmResetAllEdits = () => new ResetEditsWindow(Editor.FileName, Editor.IsVideo) { Owner = this }.ShowDialog() == true;
     }
 
     private void LoadWorkspace()

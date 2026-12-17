@@ -81,6 +81,7 @@ internal static partial class Program
         Contrast = editor.Contrast / 100,
         Saturation = editor.Saturation / 100,
         Dehaze = editor.Dehaze / 100,
+        LiftShadows = editor.LiftShadows / 100,
         RedGain = editor.RedGain / 100,
         GreenGain = editor.GreenGain / 100,
         BlueGain = editor.BlueGain / 100,

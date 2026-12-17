@@ -13,21 +13,13 @@ public partial class VideoTransportBar : WrapPanel
 
     private EditorViewModel? Editor => DataContext as EditorViewModel;
 
-    internal static bool HandleReviewKey(EditorViewModel editor, KeyEventArgs e)
+    internal static bool HandleFrameStep(EditorViewModel editor, KeyEventArgs e)
     {
-        if (!editor.CanPlay || Keyboard.Modifiers != ModifierKeys.None
+        if (!editor.CanScrub || Keyboard.Modifiers != ModifierKeys.None
             || Keyboard.FocusedElement is TextBoxBase or ComboBox or ComboBoxItem
-            || e.Key is not (Key.J or Key.K or Key.L or Key.OemComma or Key.OemPeriod))
+            || e.Key is not (Key.OemComma or Key.OemPeriod))
             return false;
-        if (e.Key is Key.OemComma or Key.OemPeriod)
-            editor.StepFrame(e.Key == Key.OemPeriod);
-        else if (!e.IsRepeat)
-        {
-            if (e.Key == Key.K)
-                editor.PausePlayback();
-            else
-                editor.Shuttle(e.Key == Key.J);
-        }
+        editor.StepFrame(e.Key == Key.OemPeriod);
         e.Handled = true;
         return true;
     }

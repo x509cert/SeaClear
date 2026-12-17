@@ -20,6 +20,8 @@ Open a folder or drop it onto SeaClear, then use the thumbnail ribbon or **Left 
 
 Use the mouse wheel or two-finger trackpad scrolling over the ribbon to browse thumbnails without opening files. Click a thumbnail to open it; **Left / Right** opens the previous or next file and keeps its thumbnail visible. Scrolling works with the ribbon docked or floating.
 
+Click **?** at the left of the ribbon for a quick guide to color controls, video trims, and what each file action keeps. Press **Esc** to close it.
+
 **Save edited** writes `Reef.corrected.jpg` beside the source. **Mark as processed and move on** renames the unchanged source `Reef.original.jpg` after the save succeeds. **Continue editing** leaves the source name and adjustments alone. **Keep original** renames an already-good shot `Reef.approved.jpg` without changing its contents. Video names include the actual resolution, for example `Reef.1080p.corrected.mp4` or `Reef.2160p.approved.mov`. If a name is taken, SeaClear adds a number, such as `Reef (1).corrected.jpg`.
 
 The bottom ribbon hides processed files by default. Select **Show processed** beside **Photos** and **Videos** to include corrected copies, their originals, and approved shots. **Delete** sends the selected file to the Windows Recycle Bin. **Undo** (**Ctrl+Shift+Z**) reverses the last review action and reopens the item.
@@ -50,11 +52,15 @@ To get through a large folder faster:
 
 - **Help for weak or missing red.** Apply Red Filter can estimate missing red from green and blue detail, weighted by water type. It is an adjustable approximation, not recovery of color information the camera never captured. **Keep water blue** fades the estimate out in open water, so the background stays blue instead of turning purple while subjects still gain red.
 
-- **Everyday color and tone tools.** Adjust warmth, tint, saturation, exposure, contrast, haze reduction, and highlight protection. Rotate photos and videos in 90-degree steps without changing the source pixels.
+- **Compare recovery options.** Click the **almost no red** warning to see Auto RGB, Gentle red, Stronger red with Keep water blue, and Black and white. For video, SeaClear pauses on the current frame. Click a preview to replace the current correction, or cancel to keep it. **Ctrl+Z** undoes the choice.
+
+- **Everyday color and tone tools.** Adjust warmth, tint, saturation, exposure, contrast, haze reduction, and highlight protection. For a dark foreground against bright water, try **Advanced > Quick adjustments > Lift shadows (%)**. It brightens dark areas and reduces color speckles there. Rotate photos and videos in 90-degree steps without changing the source pixels.
 
 - **Live original-versus-edited comparison.** Check the untouched source beside the correction, or switch between original and edited full-frame views. Video comparisons stay on the same frame so you judge the correction rather than a change in the scene.
 
 - **RGB parade, histogram, and clipping warnings.** A band above each affected channel identifies sustained highlight problems without covering the trace. **CLIP** means the channel has reached 255; **HIGH** means Protect highlights is compressing overexposed values. The band fades when the condition clears.
+
+- **Check what the edit clips.** Click **Show clipping** beside **View** above the preview. Amber warns of high exposure, even when **Protect highlights** keeps the image below pure white. Red marks newly clipped highlights and blue marks newly clipped shadows. Click again to hide it. For a quick check, hold **J** in the editor or fullscreen. The overlay never appears in saved files.
 
 - **Pixel-level inspection.** Hover over a photo or video to compare original and corrected RGB values and luminosity at the same point. Hold Shift to average a small area instead of sampling one pixel. To hide the popup in both the editor and fullscreen, clear **Configure > General > Show pixel inspector on hover** and select **Save general preferences**.
 
@@ -88,17 +94,13 @@ SeaClear is a **Windows desktop application** (tested on Windows 11). For a port
 
 ### Optional LLM connection setup
 
-The **Scene** section at the top of the adjustment pane is always visible. It holds the six scene presets, the suggested scene for the open item, and **Correction amount (%)**. **Channel controls: gain (%)** and **Advanced** start collapsed in a new workspace. **Pick neutral** and **Auto RGB** remain visible above the hidden gain sliders. Click **Advanced** to show or hide **Quick adjustments**, **Edit subject oval**, **Underwater recovery**, and **RGB channel luminosity (%)**. Closing it keeps your edits and remembers which sections were open. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions, except **Advanced**, which always starts collapsed.
+The **Scene** section at the top of the adjustment pane is always visible. It holds the six scene presets, the suggested scene for the open item, and **Correction amount (%)**. **Channel controls: gain (%)** and **Advanced** start collapsed in a new workspace. **Pick neutral** and **Auto RGB** remain visible above the hidden gain sliders. Click **Advanced** to show or hide **Quick adjustments**, **Underwater recovery**, and **RGB channel luminosity (%)**. Closing it keeps your edits and remembers which sections were open. Gain fields always display editable percentages; original-to-edited channel averages are available under **Measured changes** in **Diagnostics** (Alt+D), not in the adjustment pane. Section expansion and the collapsible scopes are remembered between sessions, except **Advanced**, which always starts collapsed.
 
 For a larger preview, choose **Panels > Controls > Hide**. For video, a small playback bar appears centered just above the preview. Drag its left grip to move it. The triangle plays the clip; the square stops it on the current frame. Choose **Show** to restore the full controls, or **Float** to move the timeline and review buttons into a separate window. **Dock** or closing that window returns them below the preview.
 
 Drag across a video, or along its timeline, to scrub. The picture follows the pointer, using small frames that SeaClear decodes in the background after the video opens. When you stop, the exact full-quality frame replaces them.
 
-**Find the cut.** Press **J** for reverse, **K** to pause, and **L** for forward. Tap the same direction again for 2x and 4x. Use **comma** or **period** to step one source frame back or forward, then **[** and **]** to keep the first and last frames you want. **Preview cut** plays the first and last two seconds of the retained video with your current picture fades. Short clips play once. The preview is muted.
-
-**Compare shots across a dive.** Click **Pin reference** above the preview to freeze the current corrected photo or video frame, including its rotation. Open another file. **Side by side** and **Split slider** now show the pin on the left and your current edit on the right. **Unpin** brings back the current original. Pinning is visual only: it never copies settings or runs Match color.
-
-**Brighten a subject without changing the water.** Choose **Advanced > Edit subject oval**. On the edited image, drag inside the oval to move it, or Shift+drag from corner to corner to redraw it. Adjust **Oval EV**, **Oval warmth**, and **Feather**. The effect fades between the dashed and solid outlines. **Esc** hides the guides; **Remove** clears the adjustment. The oval stays fixed throughout a video and does not carry to other files.
+**Find the cut.** Use **comma** or **period** to step one source frame back or forward, then **[** and **]** to keep the first and last frames you want.
 
 Click the folder path beneath the filename to open it in File Explorer with the current photo or video selected.
 
@@ -112,7 +114,7 @@ To choose how SeaClear encodes exported videos, open **Configure > General > Vid
 
 After opening a folder, SeaClear remembers up to five **Recent folders** and scans photos in the background for possible blur. Findings appear as a **Review blurry photos** count without interrupting editing. Click to open the review dialog, adjust **Sensitivity**, and deliberately select photos before recycling them; none start checked.
 
-During folder review, click **Save & next** or press **Ctrl+Enter** to quick-save with default naming, mark the source as processed, and move on without opening the Save dialog. **Save edited** still offers naming and export options. The screen confirms completed actions. A starting-state label identifies Auto RGB or a carried correction, and an amber notice highlights carry-forward mode. Click the **almost no red** warning to expand **Underwater recovery** and apply a 50% **Apply Red Filter** starting point (`Ctrl+Z` reverts). After the last item, a **Folder complete!** card shows counts and actions for YouTube, the media folder, Activity, or another folder.
+During folder review, click **Save & next** or press **Ctrl+Enter** to quick-save with default naming, mark the source as processed, and move on without opening the Save dialog. **Save edited** still offers naming and export options. The screen confirms completed actions. A starting-state label identifies Auto RGB or a carried correction, and an amber notice highlights carry-forward mode. After the last item, a **Folder complete!** card shows counts and actions for YouTube, the media folder, Activity, or another folder.
 
 Open **Configure > AI Provider** (**Ctrl+Shift+K**) and select a provider. You can always paste an API key. The browser options work as follows:
 

@@ -395,7 +395,7 @@ public static partial class ColorProcessor
     internal static bool IsNeutral(CorrectionSettings settings)
         => settings.Amount == 0
             || settings.Strength == 0 && settings.Warmth == 0 && settings.Tint == 0 && settings.Exposure == 0
-            && settings.RedReconstruction == 0
+            && settings.RedReconstruction == 0 && settings.LiftShadows == 0
             && settings.Contrast == 0 && settings.Saturation == 0 && settings.Dehaze == 0
             && settings.RedGain == 1 && settings.GreenGain == 1 && settings.BlueGain == 1
             && settings.RedLuminosity == 0 && settings.GreenLuminosity == 0 && settings.BlueLuminosity == 0
@@ -410,6 +410,13 @@ public static partial class ColorProcessor
             cancellationToken.ThrowIfCancellationRequested();
             return;
         }
+        ProcessGrade(source, destination, width, height, settings, cancellationToken);
+        ApplyShadowLift(source, destination, width, height, settings, cancellationToken);
+    }
+
+    private static void ProcessGrade(byte[] source, byte[] destination, int width, int height, CorrectionSettings settings,
+        CancellationToken cancellationToken)
+    {
         var transform = new Transform(settings);
         Span<byte> tables = stackalloc byte[ChannelTables.Length];
         if (transform.TryCreateChannelTables(tables))
@@ -432,7 +439,7 @@ public static partial class ColorProcessor
     internal static bool UsesChannelTables(CorrectionSettings settings)
     {
         settings.Validate();
-        return !IsNeutral(settings) && new Transform(settings).CanUseChannelTables;
+        return settings.LiftShadows == 0 && !IsNeutral(settings) && new Transform(settings).CanUseChannelTables;
     }
 
     // Blue, green, then red output tables in BGRA byte order, each followed by flags for its inexact entries.
@@ -486,11 +493,11 @@ public static partial class ColorProcessor
         return new Transform(settings).ExportConstants();
     }
 
-    /// <summary>Identifies the optional reconstruction and highlight paths that both CPU and shader take.</summary>
+    /// <summary>Identifies the shader branches and the optional shared shadow pass for export verification.</summary>
     internal static int ExportBranches(CorrectionSettings settings)
     {
         settings.Validate();
-        return new Transform(settings).Branches;
+        return new Transform(settings).Branches | (settings.LiftShadows > 0 ? 16 : 0);
     }
 
     internal static void Validate(byte[] source, int width, int height, CorrectionSettings settings, CancellationToken token)

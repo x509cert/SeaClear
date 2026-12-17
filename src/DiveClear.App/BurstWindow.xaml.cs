@@ -291,13 +291,12 @@ public partial class BurstWindow : Window
             try
             {
                 sources.TryGetValue(item.Path, out var cached);
-                var subject = string.Equals(item.Path, editor.SourcePath, StringComparison.OrdinalIgnoreCase) ? editor.Subject : null;
                 var (source, bitmap) = await Task.Run(() =>
                 {
                     var frame = cached ?? PhotoService.Load(item.Path, preview: true, TileEdge);
                     token.ThrowIfCancellationRequested();
                     var shown = correction is null ? frame
-                        : PhotoService.CorrectInto(frame, GC.AllocateUninitializedArray<byte>(frame.Pixels.Length), correction, token, subject);
+                        : PhotoService.CorrectInto(frame, GC.AllocateUninitializedArray<byte>(frame.Pixels.Length), correction, token);
                     return (frame, shown.ToBitmap());
                 }, token);
                 if (token.IsCancellationRequested)

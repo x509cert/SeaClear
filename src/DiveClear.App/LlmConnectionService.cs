@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -213,23 +214,36 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
                 throw new ArgumentOutOfRangeException(nameof(provider));
         }
 
+        HttpStatusCode? receivedStatus = null;
         try
         {
-            using var response = await http.SendAsync(request,
-                chatPlan ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, limit.Token);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+            receivedStatus = response.StatusCode;
             if (chatPlan && response.IsSuccessStatusCode)
                 return Redact(await ChatGptSignIn.ReadReplyAsync(response.Content, limit.Token), key);
-            if (chatPlan)
-                await response.Content.LoadIntoBufferAsync(1024 * 1024, limit.Token);
-            string body = await response.Content.ReadAsStringAsync(limit.Token);
+
+            // Gemini image models can interleave the text we need with a multi-megabyte inline image.
+            bool allowImageReply = provider == LlmProvider.Gemini && image is not null && response.IsSuccessStatusCode;
+            int replyLimitMiB = allowImageReply ? 16 : 1;
+            try
+            {
+                await response.Content.LoadIntoBufferAsync(replyLimitMiB * 1024 * 1024, limit.Token).ConfigureAwait(false);
+            }
+            catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+            {
+                throw new InvalidDataException($"HTTP {(int)response.StatusCode}: {provider} responded, but its reply exceeded SeaClear's {replyLimitMiB} MiB limit."
+                    + (allowImageReply ? " Choose a Gemini model for image understanding rather than image generation in Configure > AI Provider." : ""), ex);
+            }
+            using var body = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 string message = response.StatusCode switch
                 {
-                    System.Net.HttpStatusCode.Unauthorized => profile.Account is null ? "The access key was rejected." : "The provider rejected this sign-in. Reconnect your account.",
-                    System.Net.HttpStatusCode.Forbidden => "This key cannot access the requested model or endpoint.",
-                    System.Net.HttpStatusCode.NotFound => "Check the API URI and model ID.",
-                    System.Net.HttpStatusCode.TooManyRequests => "Rate limit or API quota reached. Check billing and try later.",
+                    HttpStatusCode.Unauthorized => profile.Account is null ? "The access key was rejected." : "The provider rejected this sign-in. Reconnect your account.",
+                    HttpStatusCode.Forbidden => "This key cannot access the requested model or endpoint.",
+                    HttpStatusCode.NotFound => "Check the API URI and model ID.",
+                    HttpStatusCode.RequestEntityTooLarge => "The request was too large for this endpoint.",
+                    HttpStatusCode.TooManyRequests => "Rate limit or API quota reached. Check billing and try later.",
                     _ => "The provider rejected the request."
                 };
                 try
@@ -249,15 +263,21 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
             if (json.RootElement.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("The API did not return the expected response format. Check the endpoint.");
             var texts = new List<string>();
+            bool returnedImage = false;
             void ReadText(JsonElement content, string type)
             {
                 if (content.ValueKind != JsonValueKind.Array)
                     return;
                 foreach (var block in content.EnumerateArray())
-                    if (block.ValueKind == JsonValueKind.Object
-                        && block.TryGetProperty("type", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == type
-                        && block.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
+                {
+                    if (block.ValueKind != JsonValueKind.Object
+                        || !block.TryGetProperty("type", out var kind) || kind.ValueKind != JsonValueKind.String)
+                        continue;
+                    if (kind.ValueEquals(type) && block.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
                         texts.Add(text.GetString()!);
+                    else if (provider == LlmProvider.Gemini && kind.ValueEquals("image"))
+                        returnedImage = true;
+                }
             }
             switch (provider)
             {
@@ -289,6 +309,8 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
             string result = string.Join(Environment.NewLine, texts).Trim();
             if (result.Length == 0)
             {
+                if (returnedImage)
+                    throw new InvalidDataException("Gemini returned an image without text. In Configure > AI Provider, choose and save a Gemini model for image understanding rather than image generation.");
                 string? detail = null;
                 if (json.RootElement.TryGetProperty("incomplete_details", out var incomplete)
                     && incomplete.ValueKind == JsonValueKind.Object
@@ -311,6 +333,18 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
             throw new TimeoutException(image is null
                 ? "The LLM did not respond within the connection timeout. Check the URI and try again."
                 : "The LLM did not finish its reply within 5 minutes. Try again, or choose a faster model in Configure > LLM.");
+        }
+        catch (HttpRequestException ex)
+        {
+            string reason = ex.GetBaseException() switch
+            {
+                System.Net.Sockets.SocketException socket => socket.SocketErrorCode.ToString(),
+                HttpIOException io => io.HttpRequestError.ToString(),
+                _ => ex.HttpRequestError.ToString()
+            };
+            throw new InvalidOperationException(receivedStatus is { } status
+                ? $"HTTP {(int)status}: {provider} responded, but its reply could not be read ({reason})."
+                : $"No HTTP response was received from {provider} ({reason}).", ex);
         }
     }
 
