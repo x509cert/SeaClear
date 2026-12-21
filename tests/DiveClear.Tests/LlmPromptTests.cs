@@ -34,6 +34,158 @@ internal static partial class Program
 
     private static async Task RunLlmPromptTests()
     {
+        await TestAsync("Critique previews an edited photo locally, shows upload progress and ignores canceled replies", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "critique", "config.json"));
+            store.Save(new LlmConnectionSettings { OpenAI = new("https://example.test/responses", "photo-test", "test-key") });
+            int calls = 0;
+            string? sent = null;
+            var reply = new TaskCompletionSource<HttpResponseMessage>();
+            using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
+            {
+                calls++;
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
+                var parts = body.RootElement.GetProperty("input")[0].GetProperty("content");
+                sent = parts[0].GetProperty("text").GetString();
+                var photo = Decode(Convert.FromBase64String(parts[1].GetProperty("image_url").GetString()!.Split(',')[1]));
+                Check(parts.GetArrayLength() == 2 && photo.PixelWidth == 48 && photo.PixelHeight == 64,
+                    "The photo request did not include one rotated image.");
+                return await reply.Task;
+            }));
+            var owner = new MainWindow { ConnectionStore = store, IdentificationService = new LlmConnectionService(client) };
+            var sink = LlmPromptClipboard.Sink;
+            var copies = new List<IDataObject>();
+            LlmPromptClipboard.Sink = copies.Add;
+            try
+            {
+                await ShowLinkedRgbWindowAsync(owner);
+                Check(!owner.CritiqueButton.IsEnabled, "Critique was enabled without an image.");
+                var editor = owner.Editor;
+                await editor.LoadAsync(CreateFixture("critique.png", 64, 48));
+                editor.RotateRight();
+                editor.Exposure = 0.5;
+                await WaitForPreview(editor);
+                var before = EditorSettings(editor);
+                var inspect = owner.Dispatcher.InvokeAsync(async () =>
+                {
+                    var dialog = owner.OwnedWindows.OfType<CritiqueWindow>().Single();
+                    try
+                    {
+                        await dialog.PreparationTask;
+                        Check(!dialog.FrameOptions.IsVisible && dialog.Preview.Source is BitmapSource { PixelWidth: 48, PixelHeight: 64 }
+                            && dialog.SendButton.IsEnabled && calls == 0 && copies.Count == 0, dialog.Status.Text);
+                        dialog.IntentText.Text = "Keep the silhouette.";
+                        dialog.ViewPrompt.IsChecked = true;
+                        string prompt = dialog.PromptText.Text;
+                        CheckContains(prompt, "photo critique", "Keep the silhouette.", "Critique the attached edited photo", "**Reframe:**", "**Next dive:**");
+                        Check(!prompt.Contains("Video direction") && !prompt.Contains(TemporaryDirectory), "Photo prompt leaked a path or video instructions.");
+                        dialog.CopyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Check(calls == 0 && copies.Single().GetDataPresent("PNG"), "Copy sent a request or missed the preview.");
+                        dialog.SendButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await WaitUntil(() => dialog.SendProgress.Value == 100, "The upload did not report its byte progress.");
+                        Check(dialog.SendProgress.IsVisible && dialog.SendProgress.IsIndeterminate && dialog.CancelButton.IsEnabled
+                            && sent?.ReplaceLineEndings(Environment.NewLine) == prompt, "The dialog did not wait for the displayed request.");
+                        dialog.CancelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        reply.SetResult(LlmReply("""{"output":[{"content":[{"type":"output_text","text":"Late answer"}]}]}"""));
+                        await dialog.RequestTask;
+                        string Advice() => new TextRange(dialog.Advice.Document.ContentStart, dialog.Advice.Document.ContentEnd).Text;
+                        Check(!Advice().Contains("Late answer") && dialog.SendButton.IsEnabled && !dialog.SendProgress.IsVisible,
+                            "Cancellation published a stale response or left progress running.");
+                        reply = new TaskCompletionSource<HttpResponseMessage>();
+                        dialog.SendButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        reply.SetResult(LlmReply("""{"output":[{"content":[{"type":"output_text","text":"**Reframe:** Keep more lead room."}]}]}"""));
+                        await dialog.RequestTask;
+                        Check(Advice().Contains("Keep more lead room.") && calls == 2 && !dialog.SendProgress.IsVisible, dialog.Status.Text);
+                    }
+                    finally { dialog.Close(); }
+                }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                owner.CritiqueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await inspect.Task.Unwrap();
+                Check(EditorSettings(editor) == before && editor.RotationDegrees == 90, "Critique changed the photo.");
+            }
+            finally { LlmPromptClipboard.Sink = sink; owner.Close(); }
+        });
+
+        const string presetSettings = """
+            {"scene_preset":"Close-up / night","color_recovery":30,"depth_m":8,"apply_red_filter":15,
+             "keep_water_blue":true,"warmth":4,"tint":-7,"saturation":-35,"lift_shadows":23,"exposure_ev":0.3,"contrast":10,
+             "haze_reduction":8,"rgb_gain":{"r":125,"g":85,"b":140},"rgb_luminosity":{"r":0.25,"g":0,"b":-1},
+             "protect_highlights":false,"correction_amount":75}
+            """;
+        await TestAsync("Restoration reviews the JSON before applying a single undoable photo edit", async () =>
+        {
+            var store = new LlmConnectionStore(Path.Combine(TemporaryDirectory, "apply restoration", "config.json"));
+            store.Save(new LlmConnectionSettings
+            {
+                SelectedProvider = LlmProvider.Claude,
+                Claude = new("https://claude.example.test/messages", "claude-test", "demo-claude-key")
+            });
+            string reply = $$"""
+                ## Advice
+                Try these changes. The values in {braces} below are absolute.
+                ```json
+                {"keyframes":[{"timestamp_s":0,"scene":{"water_type":"green"},"seaclear_settings":{{presetSettings}}}],
+                 "seaclear_steps":["Choose Close-up / night.","Reduce saturation."]}
+                ```
+                """;
+            using var client = new HttpClient(new LlmTestHandler((_, _) => Task.FromResult(
+                LlmReply(JsonSerializer.Serialize(new { content = new[] { new { type = "text", text = reply } } })))));
+            var window = new MainWindow { ConnectionStore = store, IdentificationService = new LlmConnectionService(client) };
+            try
+            {
+                await ShowLinkedRgbWindowAsync(window);
+                var editor = window.Editor;
+                await editor.LoadAsync(CreateFixture("apply-restoration.png", 32, 24));
+                editor.RotateRight();
+                editor.LinkRgbGains = editor.LinkRgbLuminosity = true;
+                await WaitForPreview(editor);
+                var before = EditorSettings(editor);
+                ((Button)window.FindName("LlmPromptButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var dialog = window.PromptWindow!;
+                Check(!dialog.ApplyButton.IsEnabled, "Apply was enabled without a response.");
+                dialog.RequestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await dialog.RequestTask;
+                Check(dialog.ApplyButton.IsEnabled && EditorSettings(editor) == before, dialog.CopyStatus.Text);
+                foreach (bool confirm in new[] { false, true })
+                {
+                    var inspect = dialog.Dispatcher.InvokeAsync(() =>
+                    {
+                        var review = dialog.OwnedWindows.OfType<RestorationReviewWindow>().Single();
+                        try
+                        {
+                            review.UpdateLayout();
+                            var labels = FindVisuals<TextBlock>(review).Select(block => block.Text).ToArray();
+                            Check(review.StepsList.Items.Count == 2 && labels.Contains("Reduce saturation.")
+                                && labels.Contains("Lift shadows") && labels.Contains("23%")
+                                && labels.Any(label => label.Contains("125%")) && EditorSettings(editor) == before,
+                                "Review did not show the steps and gains before editing.");
+                            if (confirm)
+                                review.OkButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        }
+                        finally { if (review.IsVisible) review.Close(); }
+                    }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    dialog.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await inspect.Task;
+                    if (!confirm)
+                        Check(dialog.IsVisible && dialog.ApplyButton.IsEnabled && EditorSettings(editor) == before,
+                            "Cancel changed the photo or discarded the response.");
+                }
+                await WaitForPreview(editor);
+                var applied = EditorSettings(editor);
+                Check(!dialog.IsVisible && editor.RotationDegrees == 90 && applied is
+                {
+                    Water: WaterType.Green, ArtificialLight: 0.8, DistanceMeters: 0.5, DepthMeters: 8, Strength: 0.3,
+                    RedReconstruction: 0.15, KeepWaterBlue: true, Warmth: 0.04, Tint: -0.07, Saturation: -0.35,
+                    LiftShadows: 0.23, Exposure: 0.3, Contrast: 0.1, Dehaze: 0.08, RedGain: 1.25, GreenGain: 0.85, BlueGain: 1.4,
+                    RedLuminosity: 0.0025, GreenLuminosity: 0, BlueLuminosity: -0.01, ProtectHighlights: false, Amount: 0.75
+                },
+                    $"Confirmed settings did not match the review: {applied}");
+                editor.UndoEdit();
+                Check(EditorSettings(editor) == before && editor.RotationDegrees == 90, "Undo did not restore just the correction.");
+            }
+            finally { window.Close(); }
+        });
+
         foreach (var defaultProvider in new[] { LlmProvider.Claude, LlmProvider.xAI, LlmProvider.Gemini })
             await TestAsync($"Restoration uses the saved {defaultProvider} default, sends complete text and both images, and supports clipboard and cancellation", async () =>
         {
@@ -188,7 +340,7 @@ internal static partial class Program
                 Check(calls.SequenceEqual(new[] { defaultProvider }) && copies.Count == 2
                     && new TextRange(dialog.ResponseView.Document.ContentStart, dialog.ResponseView.Document.ContentEnd).Text.Contains("small", StringComparison.Ordinal)
                     && !dialog.WaitingProgress.IsIndeterminate, "The reply did not render or the wrong provider was called.");
-                Check(dialog.RawResponseChoice.IsEnabled && dialog.ResponseView.IsVisible && !dialog.ResponseText.IsVisible
+                Check(!dialog.ApplyButton.IsEnabled && dialog.RawResponseChoice.IsEnabled && dialog.ResponseView.IsVisible && !dialog.ResponseText.IsVisible
                     && !dialog.PromptDetails.IsExpanded, "Restoration did not default to the readable response with collapsed details.");
                 dialog.RawResponseChoice.IsChecked = true;
                 Check(dialog.ResponseText.IsVisible && !dialog.ResponseView.IsVisible && dialog.ResponseText.Text == reply && calls.Count == 1,
@@ -936,6 +1088,181 @@ internal static partial class Program
             "color=c=0x406080:size=64x48:rate=10:duration=1[a];color=c=0x806040:size=64x48:rate=10:duration=1[b];[a][b]concat=n=2:v=1:a=0[v]",
             "-map", "[v]", "-c:v", "ffv1", videoPath
         ]);
+        await TestAsync("Video critique samples the retained edit and sends every frame in order across providers", async () =>
+        {
+            var video = (await VideoService.ProbeAsync(videoPath)) with { TrimStartSeconds = 0.2, TrimEndSeconds = 1.8 };
+            var request = new LlmPromptRequest
+            {
+                Path = videoPath,
+                Video = video,
+                VideoSeconds = 0.43,
+                RotationDegrees = 90,
+                SourceWidth = video.Width,
+                SourceHeight = video.Height,
+                Settings = CorrectionSettings.Neutral,
+                Loaded = CorrectionSettings.Neutral,
+                Keyframes = [new(0.2, CorrectionSettings.Neutral with { RedGain = 0 }), new(1.7, CorrectionSettings.Neutral)]
+            };
+            var progress = new List<int>();
+            var media = await CritiquePrompt.GatherAsync(request, new SyncProgress<int>(progress.Add), CancellationToken.None);
+            var times = media.Frames.Select(frame => frame.Seconds).ToArray();
+            Check(times.Length == 16 && times.SequenceEqual(times.Distinct().Order())
+                && times[0] == 0.2 && times[^1] == 1.7 && times.Contains(0.9) && times.Contains(1)
+                && progress.Last() == times.Length, "Incorrect source-time coverage: " + string.Join(", ", times));
+            Check(times.Contains(0.4) && times.Contains(0.43) && !times.Contains(0.5),
+                "A seek between frames should replace the next frame, not duplicate it or replace the previous one.");
+            Check(media.Frames.All(frame => frame.Image.PixelWidth == 48 && frame.Image.PixelHeight == 64)
+                && ReadPixels(media.Frames[0].Image)[2] == 0 && ReadPixels(media.Frames[^1].Image)[2] > 120,
+                "Video critique missed the rotation or the correction timeline.");
+            var sink = LlmPromptClipboard.Sink;
+            IDataObject? copy = null;
+            LlmPromptClipboard.Sink = data => copy = data;
+            var dialog = new CritiqueWindow(request,
+                new LlmConnectionStore(Path.Combine(TemporaryDirectory, "critique offline", "config.json")), new LlmConnectionService());
+            try
+            {
+                dialog.Show();
+                await dialog.PreparationTask;
+                dialog.UpdateLayout();
+                Check(!dialog.SendButton.IsEnabled && dialog.CopyButton.IsEnabled && dialog.FrameScroll.IsVisible
+                    && dialog.FrameOptions.IsVisible && Equals(dialog.FrameCount.SelectedItem, times.Length)
+                    && FindVisuals<Image>(dialog.VideoFrames).Count() == times.Length
+                    && FindVisuals<TextBlock>(dialog.VideoFrames).Any(block => block.Text == "00:00:01.700"),
+                    "Offline critique did not show the video gallery with timestamps: " + dialog.Status.Text);
+                dialog.CopyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(copy?.GetData(DataFormats.Bitmap) is BitmapSource sheet
+                    && sheet.PixelWidth > media.Frames[0].Image.PixelWidth && sheet.PixelHeight > media.Frames[0].Image.PixelHeight
+                    && Regex.Matches((string)copy.GetData(DataFormats.Html), "<img ").Count == times.Length,
+                    "The clipboard did not contain the video contact sheet and separate frames.");
+                dialog.ViewPrompt.IsChecked = true;
+                dialog.FrameCount.SelectedItem = 1;
+                Check(dialog.VideoFrames.Items.Count == 1 && dialog.VideoFrames.Items[0] is CritiqueFrame { Seconds: 0.43, IsSelected: true }
+                    && dialog.SelectionNote.Text.Contains("00:00:00.430") && !dialog.PromptText.Text.Contains("00:00:01.700: R"),
+                    "Selecting one frame did not isolate the editor selection in the preview and prompt.");
+                dialog.FrameCount.SelectedItem = 4;
+                var subset = dialog.VideoFrames.Items.Cast<CritiqueFrame>().ToArray();
+                Check(subset.Length == 4 && subset[1] is { IsSelected: true, Seconds: 0.43 }
+                    && subset.Select(frame => frame.Seconds).SequenceEqual(subset.Select(frame => frame.Seconds).Distinct().Order())
+                    && dialog.SelectionNote.Text.Contains("image 2 of 4")
+                    && dialog.PromptText.Text.Contains("2. 00:00:00.430 (selected):"),
+                    "Changing quantity lost, duplicated or misplaced the selected frame.");
+                dialog.CopyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(Regex.Matches((string)copy!.GetData(DataFormats.Html), "<img ").Count == 4,
+                    "The clipboard ignored the chosen quantity.");
+            }
+            finally { LlmPromptClipboard.Sink = sink; dialog.Close(); }
+            media = media.WithFrameCount(5);
+            var prompt = media.Build("").ToMarkdown();
+            CheckContains(prompt, "video critique", "Video direction", "00:00:00.200", "00:00:01.700", "audio cannot be fully judged");
+            string template = Path.Combine(TemporaryDirectory, "critique.md");
+            File.WriteAllText(template, "First version");
+            Check(media.Build("", template).ToMarkdown().Contains("First version"), "External instructions were not loaded.");
+            File.WriteAllText(template, "Second version");
+            Check(media.Build("", template).ToMarkdown().Contains("Second version"), "External instructions were cached.");
+            foreach (var provider in Enum.GetValues<LlmProvider>())
+            {
+                using var client = new HttpClient(new LlmTestHandler(async (request, token) =>
+                {
+                    using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                    var root = body.RootElement;
+                    var parts = root.GetProperty(provider == LlmProvider.Claude ? "messages" : "input")[0].GetProperty("content");
+                    var images = parts.EnumerateArray().Where(p => p.GetProperty("type").GetString() is "image" or "input_image")
+                        .Select(p => provider switch
+                        {
+                            LlmProvider.Claude => p.GetProperty("source").GetProperty("data").GetBytesFromBase64(),
+                            LlmProvider.Gemini => p.GetProperty("data").GetBytesFromBase64(),
+                            _ => Convert.FromBase64String(p.GetProperty("image_url").GetString()!.Split(',')[1])
+                        }).ToArray();
+                    Check(images.Length == 5 && images.Select((bytes, i) => bytes.SequenceEqual(media.Frames[i].Jpeg)).All(match => match),
+                        $"{provider} omitted or reordered video samples.");
+                    return LlmReply("""{"content":[{"type":"text","text":"OK"}],"outputs":[{"type":"text","text":"OK"}],"output":[{"content":[{"type":"output_text","text":"OK"}]}]}""");
+                }));
+                var service = new LlmConnectionService(client);
+                var uploads = new List<int>();
+                await service.CritiqueAsync(provider, new("https://example.test/messages", "test", "demo-key"),
+                    prompt + new string(' ', 128 * 1024), media, new SyncProgress<int>(uploads.Add), CancellationToken.None);
+                Check(uploads.Any(percent => percent is > 0 and < 100) && uploads[^1] == 100 && uploads.SequenceEqual(uploads.Order()),
+                    $"{provider} did not report upload progress before completion.");
+            }
+        });
+
+        await TestAsync("Video critique defaults to 20 distinct frames even when the selection is an endpoint", async () =>
+        {
+            var video = await VideoService.ProbeAsync(videoPath);
+            var request = new LlmPromptRequest
+            {
+                Path = videoPath,
+                Video = video,
+                VideoSeconds = video.LastFrameSeconds,
+                SourceWidth = video.Width,
+                SourceHeight = video.Height,
+                Settings = CorrectionSettings.Neutral,
+                Loaded = CorrectionSettings.Neutral
+            };
+            var media = await CritiquePrompt.GatherAsync(request, new SyncProgress<int>(_ => { }), CancellationToken.None);
+            Check(media.Frames.Length == 20 && media.Frames.Single(frame => frame.IsSelected) == media.Frames[^1]
+                && media.Frames[^1].Seconds == video.LastFrameSeconds,
+                "The selected endpoint was missing, repeated or out of order.");
+            for (int count = 1; count <= 20; count++)
+            {
+                var frames = media.WithFrameCount(count).Frames;
+                Check(frames.Length == count && frames[^1].IsSelected
+                    && frames.Zip(frames.Skip(1)).All(pair => pair.First.Seconds < pair.Second.Seconds),
+                    $"The {count}-frame selection was not chronological and unique.");
+            }
+        });
+
+        await TestAsync("Restoration validates all video keyframes, fits Auto RGB at source time and rejects stale advice", async () =>
+        {
+            using var editor = new EditorViewModel();
+            await editor.LoadAsync(videoPath);
+            editor.PausePlayback();
+            await WaitForPreview(editor);
+            editor.SetCorrectionKeyframe();
+            var before = editor.CorrectionKeyframes.ToArray();
+            var source = editor.RestorationSource;
+            const string json = $$"""
+                {"keyframes":[
+                    {"timestamp_s":0.2,"seaclear_settings":{
+                        "color_recovery":0,"depth_m":8,"water_type":"green","subject_distance_m":1,"dive_light":0,
+                        "apply_red_filter":0,"red_source_green":null,"warmth":0,"tint":0,"saturation":-35,
+                        "exposure_ev":0,"contrast":10,"haze_reduction":0,"rgb_gain":{"r":110,"g":85,"b":140},
+                        "rgb_luminosity":{"r":0,"g":0,"b":0},"protect_highlights":true}
+                    },
+                    {"timestamp_s":1.2,"seaclear_settings":{{presetSettings}},"click_auto_rgb_last":true}
+                ]}
+                """;
+            Throws<ArgumentOutOfRangeException>(() => editor.ReadRestoration(json.Replace("\"r\":125", "\"r\":201"), source));
+            Throws<InvalidDataException>(() => editor.ReadRestoration(json.Replace("1.2,", "0.2,"), source));
+            Throws<InvalidDataException>(() => editor.ReadRestoration(json.Replace("1.2,", "2.2,"), source));
+            Throws<JsonException>(() => editor.ReadRestoration(json.Replace("\"g\":85,", ""), source));
+            Throws<InvalidDataException>(() => editor.ReadRestoration(json.Replace("1.2,", "0.201,"), source));
+            var plan = editor.ReadRestoration(json.Replace("1.2,", "1.201,"), source);
+            var ready = await editor.PrepareRestorationAsync(plan, CancellationToken.None);
+            var sample = await VideoService.ReadFrameAsync(source.Video!, 1.2, preview: true, CancellationToken.None);
+            var fit = ColorProcessor.AutoFitRgb(sample.Pixels, sample.Width, sample.Height, plan.Frames[1].Settings);
+            Check(before.SequenceEqual(editor.CorrectionKeyframes), "Preparation changed the existing timeline.");
+            editor.ApplyRestoration(ready);
+            await WaitForPreview(editor);
+            Check(editor.CorrectionKeyframes is [
+            {
+                Seconds: 0.2, Settings:
+                {
+                    Water: WaterType.Green, DistanceMeters: 1, RedSourceGreen: null,
+                    RedGain: 1.1, GreenGain: 0.85, BlueGain: 1.4, Saturation: -0.35
+                }
+            },
+            { Seconds: 1.2, Settings: var fitted }] && fitted == fit && editor.Saturation == -35,
+                "The timeline did not use the explicit settings and source-time Auto RGB fit.");
+            editor.UndoEdit();
+            Check(before.SequenceEqual(editor.CorrectionKeyframes), "Undo did not restore the prior keyframes.");
+            await editor.LoadAsync(CreateFixture("restoration-other.png", 32, 24));
+            await WaitForPreview(editor);
+            var photo = EditorSettings(editor);
+            Throws<InvalidOperationException>(() => editor.ApplyRestoration(ready));
+            Check(EditorSettings(editor) == photo && !editor.CanUndoEdit, "Old advice modified the new photo.");
+        });
+
         await TestAsync("LLM prompt keeps the selected unedited video frame, samples the clip, follows keyframes, and cancels cleanly", async () =>
         {
             var copies = new List<IDataObject>();

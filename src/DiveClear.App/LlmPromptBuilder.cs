@@ -452,7 +452,7 @@ internal static class LlmPromptBuilder
             "</metadata>")));
 
         var details = new List<string>();
-        string summary = Summary(input);
+        string summary = Summary(input.MediaSummary);
         if (summary.Length > 0)
             details.Add($"SeaClear's media summary: `{summary}`");
         if (input.Video is { } video)
@@ -583,10 +583,10 @@ internal static class LlmPromptBuilder
 
     }
 
-    private static string Summary(LlmPromptInput input)
+    internal static string Summary(string mediaSummary)
     {
         // The capture date does not help color advice, so it stays out of the prompt.
-        var parts = Clean(input.MediaSummary).Replace('`', '\'').Split(" | ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        var parts = Clean(mediaSummary).Replace('`', '\'').Split(" | ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(part => !CaptureTime.IsLabel(part));
         return string.Join(" | ", parts);
     }

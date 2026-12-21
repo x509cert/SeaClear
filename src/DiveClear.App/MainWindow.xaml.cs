@@ -480,8 +480,8 @@ public partial class MainWindow : Window
     private void Header_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         bool compact = HeaderGrid.ActualWidth < 1200;
-        RestoreActions.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
-        AiPhotoButton.Margin = compact ? new Thickness(0, 2, 0, 0) : new Thickness(4, 0, 0, 0);
+        AdviceActions.Orientation = RestoreActions.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
+        CritiqueButton.Margin = AiPhotoButton.Margin = compact ? new Thickness(0, 2, 0, 0) : new Thickness(4, 0, 0, 0);
         BrandText.Visibility = Visibility.Visible;
         BrandText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double room = HeaderGrid.ActualWidth - HeaderActions.ActualWidth - 52 - 16;
@@ -1318,7 +1318,7 @@ public partial class MainWindow : Window
                 var task = Editor.GatherLlmPromptAsync(details, token, path, selectedVideoSeconds);
                 LlmPromptTask = task;
                 return task;
-            });
+            }, Editor);
         promptWindow.Show();
         promptWindow.Activate();
     }
@@ -1327,6 +1327,12 @@ public partial class MainWindow : Window
     internal MetadataWindow? MetadataWindow { get; private set; }
 
     private void Identify_Click(object sender, RoutedEventArgs e) => ShowIdentify();
+
+    private void Critique_Click(object sender, RoutedEventArgs e)
+    {
+        if (Editor.CanGatherLlmPrompt)
+            new CritiqueWindow(Editor.CapturePromptRequest(), ConnectionStore, IdentificationService) { Owner = this }.ShowDialog();
+    }
 
     private void AiPhoto_Click(object sender, RoutedEventArgs e)
     {

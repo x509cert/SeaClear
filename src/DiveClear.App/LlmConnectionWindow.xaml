@@ -262,7 +262,7 @@
                     </Grid>
                     <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
                         <Button x:Name="MakeDefaultButton" Content="Make Default" Click="MakeDefault_Click" Margin="0,0,6,0"
-                                ToolTip="Save this provider and model as the default for Restoration and Marine Life. No API request is made."
+                                ToolTip="Save this provider and model as the default for Critique, Restoration and Marine Life. No API request is made."
                                 AutomationProperties.AutomationId="LlmMakeDefault"/>
                         <Button x:Name="SaveButton" Content="Save settings" IsDefault="{Binding IsSelected, ElementName=LlmTab}" Click="Save_Click"
                                 ToolTip="Save all profiles without changing the default provider." AutomationProperties.AutomationId="LlmSave"/>

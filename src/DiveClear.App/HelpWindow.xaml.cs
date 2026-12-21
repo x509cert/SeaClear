@@ -79,7 +79,8 @@ public partial class HelpWindow : Window
                 "Press S to star a keeper as you go. Later, View Starred gathers every starred photo and video from the folder and its subfolders in one window.",
                 [
                     "Activity lists every file saved, moved, or recycled this session, with a thumbnail.",
-                    "The AI box contains Identify Marine Life. Its Restore section groups Restoration Advice and AI photo balance. Identify Marine Life and Restoration Advice can use the configured LLM or copy a prompt to the clipboard. AI photo balance compares a generated photo with the original and current edit. None changes your editing settings.",
+                    "AI > Critique offers framing, lighting and next-dive tips for your edited photo or video. For video, choose 1 to 20 frames. Your selected frame counts toward the total and appears in time order. Choose Get critique to send or Copy prompt to stay offline.",
+                    "AI > Restore groups Restoration Advice and AI photo balance. In Restoration Advice, choose Apply to review the steps and settings, then OK to apply them. Ctrl+Z undoes the whole edit. AI photo balance compares a generated photo with the original and current edit.",
                 ],
                 Load("05-starred", "Step 5", 292, StepSize,
                     "The View Starred window showing several starred photos and videos.")),

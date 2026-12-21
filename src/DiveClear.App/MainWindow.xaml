@@ -212,10 +212,16 @@
                     <Border x:Name="AiGroup" Style="{StaticResource HeaderGroup}" AutomationProperties.AutomationId="AiGroup">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="AI" Style="{StaticResource HeaderGroupLabel}"/>
-                            <Button x:Name="IdentifyButton" Content="Identify Marine Life" Click="Identify_Click"
-                                    Padding="6,5" FontSize="11" VerticalAlignment="Center" IsEnabled="{Binding CanIdentify}"
-                                    ToolTip="Identify marine life and its position in this photo or video still using your configured LLM, or build a prompt to copy (Ctrl+Shift+I)"
-                                    AutomationProperties.Name="Identify Marine Life" AutomationProperties.AutomationId="Identify"/>
+                            <StackPanel x:Name="AdviceActions" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="IdentifyButton" Content="Identify Marine Life" Click="Identify_Click"
+                                        Padding="6,4" FontSize="11" IsEnabled="{Binding CanIdentify}"
+                                        ToolTip="Identify marine life and its position in this photo or video still using your configured LLM, or build a prompt to copy (Ctrl+Shift+I)"
+                                        AutomationProperties.Name="Identify Marine Life" AutomationProperties.AutomationId="Identify"/>
+                                <Button x:Name="CritiqueButton" Content="Critique" Click="Critique_Click" Margin="4,0,0,0"
+                                        Padding="6,4" FontSize="11" IsEnabled="{Binding CanGatherLlmPrompt}"
+                                        ToolTip="Get an underwater photographer's advice on composition, lighting and your next dive. Preview the edited photo or video frames before sending."
+                                        AutomationProperties.Name="Photo and video critique" AutomationProperties.AutomationId="Critique"/>
+                            </StackPanel>
                             <Border x:Name="RestoreGroup" BorderThickness="1,0,0,0" BorderBrush="#344A57" Margin="6,0,0,0" Padding="6,0,0,0"
                                     AutomationProperties.Name="Restore">
                                 <StackPanel Orientation="Horizontal">

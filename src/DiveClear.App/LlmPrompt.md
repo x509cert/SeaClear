@@ -20,7 +20,7 @@ This request is for a photo.
 This request is for a video. Image A is the original, uncorrected frame selected in the editor when Restoration opened. Inputs has statistics for {{frame_count}} {{frame_word}}, including the selected frame and samples across the retained range. Only image A is attached; use statistics for any other sampled frames.
 {{/video}}
 
-That program is SeaClear, and a person types your values into it. Express every value in SeaClear's own controls and units, described in What SeaClear can do and Response format, and list the clicks and values in `seaclear_steps`.
+That program is SeaClear. A person can review and apply your JSON settings or enter them manually. Express every value in SeaClear's own controls and units, described in What SeaClear can do and Response format. Give each step as a separate plain-text entry in `seaclear_steps`, without numbering. Keep the steps consistent with the JSON settings.
 
 Background you should reason from:
 
@@ -201,7 +201,7 @@ Rules:
 - For this photo, return exactly one keyframe with `timestamp_s` 0.
 {{/photo}}
 {{#video}}
-- For this video, return one keyframe per frame in `<channel_stats>` ({{frame_count}}), in the same order and with the same `timestamp_s`. Keep values identical across keyframes unless the scene really changed. The user sets a keyframe at each `timestamp_s` with Set keyframe.
+- For this video, return one keyframe per frame in `<channel_stats>` ({{frame_count}}), in the same order and with the same `timestamp_s`. Keep values identical across keyframes unless the scene really changed. SeaClear can apply all these keyframes together after the user confirms.
 {{/video}}
 - If the image is not underwater or needs no correction, return SeaClear's no-change values with a rationale saying so.
 - When evidence is thin, prefer a conservative correction and lower the confidence rather than guessing aggressively.

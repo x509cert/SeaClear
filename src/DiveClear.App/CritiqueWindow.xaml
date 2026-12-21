@@ -1,0 +1,109 @@
+<Window x:Class="DiveClear.App.CritiqueWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SeaClear | Underwater critique" Icon="Assets/SeaClear.ico"
+        Width="1100" Height="820" MinWidth="720" MinHeight="540"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width}"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
+        Background="#14232D" Foreground="#E8F0F5" FontFamily="Segoe UI" FontSize="14"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <DockPanel Margin="22">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock x:Name="Heading" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Text="Get specific advice on framing, light, what to edit now and what to try next dive. Your edits won't change."
+                       Foreground="#B8CAD5" Margin="0,4,0,14" TextWrapping="Wrap"/>
+            <DockPanel x:Name="FrameOptions" Margin="0,0,0,14" Visibility="Collapsed">
+                <Label Content="_Frames to send" Target="{Binding ElementName=FrameCount}" Padding="0"
+                       Foreground="#E8F0F5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <ComboBox x:Name="FrameCount" Width="76" Margin="10,0,14,0" MaxDropDownHeight="280"
+                          AutomationProperties.Name="Frames to send" AutomationProperties.AutomationId="CritiqueFrameCount"/>
+                <TextBlock x:Name="SelectionNote" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#B8CAD5"/>
+            </DockPanel>
+            <Label Content="Photographer's _intent or question (optional)" Target="{Binding ElementName=IntentText}"
+                   Padding="0" Foreground="#E8F0F5" FontWeight="SemiBold"/>
+            <TextBox x:Name="IntentText" Background="#102029" Foreground="#E8F0F5" CaretBrush="#E8F0F5"
+                     BorderBrush="#3A5566" Padding="8,6" Margin="0,6,0,14" TextChanged="Intent_Changed"
+                     ToolTip="For example: I wanted a silhouette. How could I make the diver stand out?"
+                     AutomationProperties.Name="Photographer's intent or question" AutomationProperties.AutomationId="CritiqueIntent"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <TextBlock x:Name="ProviderNote" Foreground="#B8CAD5" FontSize="13" TextWrapping="Wrap"/>
+            <ProgressBar x:Name="SendProgress" Height="6" Margin="0,10,0,0" Visibility="Collapsed" Maximum="100"
+                         Background="#293C48" Foreground="{StaticResource AccentBrush}"
+                         AutomationProperties.Name="Critique progress" AutomationProperties.AutomationId="CritiqueProgress"/>
+            <DockPanel Margin="0,10,0,0">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="CopyButton" Content="Copy prompt" Click="Copy_Click" IsEnabled="False"
+                            ToolTip="Copy the prompt and images for an AI chat, without sending anything"/>
+                    <Button x:Name="SendButton" Content="Get critique" Click="Send_Click" IsEnabled="False" Margin="8,0,0,0"
+                            Background="{StaticResource AccentBrush}" Foreground="#10252B" AutomationProperties.AutomationId="CritiqueSend"/>
+                    <Button x:Name="CancelButton" Content="Cancel (Esc)" Click="Cancel_Click" Margin="8,0,0,0" Visibility="Collapsed"/>
+                    <Button Content="Close" Click="Close_Click" Margin="8,0,0,0"/>
+                </StackPanel>
+                <ScrollViewer MaxHeight="76" VerticalScrollBarVisibility="Auto" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock x:Name="Status" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap"
+                               AutomationProperties.AutomationId="CritiqueStatus"/>
+                </ScrollViewer>
+            </DockPanel>
+        </StackPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="5*"/>
+                <ColumnDefinition Width="6*"/>
+            </Grid.ColumnDefinitions>
+            <DockPanel Margin="0,0,16,0">
+                <TextBlock x:Name="ImageHeading" DockPanel.Dock="Top" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                <Border Background="#0C171F" BorderBrush="#293C48" BorderThickness="1">
+                    <Grid>
+                        <Image x:Name="Preview" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+                               AutomationProperties.Name="Edited photo"/>
+                        <ScrollViewer x:Name="FrameScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl x:Name="VideoFrames" AutomationProperties.Name="Sampled video frames">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="5">
+                                            <Image Source="{Binding Image}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock Text="{Binding Caption}" FontSize="13" Margin="0,4,0,0"
+                                                       TextWrapping="Wrap" TextAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#B8CAD5"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </DockPanel>
+            <DockPanel Grid.Column="1">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <CheckBox x:Name="ViewPrompt" DockPanel.Dock="Right" Content="View prompt" Checked="View_Changed" Unchecked="View_Changed"/>
+                    <TextBlock Text="Underwater critique" FontWeight="SemiBold"/>
+                </DockPanel>
+                <Grid>
+                    <RichTextBox x:Name="Advice" IsReadOnly="True" IsUndoEnabled="False" Padding="14"
+                                 Background="#102029" Foreground="#E8F0F5" BorderBrush="#293C48"
+                                 VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Photographer's advice"/>
+                    <TextBox x:Name="PromptText" IsReadOnly="True" IsUndoEnabled="False" Padding="14" TextWrapping="Wrap"
+                             Background="#102029" Foreground="#E8F0F5" BorderBrush="#293C48" Visibility="Collapsed"
+                             VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Critique prompt"/>
+                </Grid>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

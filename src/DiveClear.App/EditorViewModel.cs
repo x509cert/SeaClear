@@ -1020,6 +1020,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             if (disposed)
                 return false;
             hasLoadedMedia = true;
+            mediaVersion++;
             approximateFrame = false;
             settings = loaded.Settings;
             loadedCorrection = loaded.Settings;
@@ -2106,8 +2107,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             return;
         PausePlayback();
         var source = video with { FullResolutionPreview = false };
-        double first = VideoMinimum, last = VideoMaximum, halfFrame = 0.5 / source.FrameRate;
-        bool InRange(CorrectionKeyframe keyframe) => keyframe.Seconds >= first - halfFrame && keyframe.Seconds <= last + halfFrame;
+        double first = VideoMinimum, last = VideoMaximum;
         var timeline = correctionTimeline;
         var current = settings;
         using var cancellation = new CancellationTokenSource();
@@ -2118,7 +2118,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         {
             // Existing keyframe times stay required so keyframed depth, water, and grading keep their timing.
             var samples = ClipAnalysis.PlanSamples(first, last, source.FrameRate,
-                correctionKeyframes.Where(InRange).Select(keyframe => keyframe.Seconds));
+                correctionKeyframes.Where(InRetainedRange).Select(keyframe => keyframe.Seconds));
             var bases = Array.ConvertAll(samples, sample => timeline?.Evaluate(sample.Seconds, current) ?? current);
             var fits = new CorrectionSettings[samples.Length];
             string ProgressStatus(int done) => $"Analyzing clip: {done} of {samples.Length} frames fitted. Esc cancels.";
@@ -2155,10 +2155,7 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
                 return;
             var keyframes = ClipAnalysis.BuildKeyframes(samples, fits);
             using var edit = TrackEdit();
-            var replacement = correctionKeyframes.Where(keyframe => !InRange(keyframe)).Concat(keyframes)
-                .OrderBy(keyframe => keyframe.Seconds).ToArray();
-            RebuildCorrectionTimeline(replacement);
-            ApplyCorrectionTimeline(framePosition);
+            ReplaceRetainedKeyframes(keyframes);
             if (ShowOriginal)
                 ShowOriginal = false;
             QueuePreview();
@@ -2192,18 +2189,12 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
         Notify(nameof(IsAnalyzingClip));
     }
 
-    /// <summary>
-    /// Gathers a color-correction prompt for the photo or selected video frame without copying it.
-    /// </summary>
-    internal async Task<LlmPromptResult> GatherLlmPromptAsync(string additionalDetails = "", CancellationToken token = default,
-        string? expectedPath = null, double? selectedVideoSeconds = null)
+    internal LlmPromptRequest CapturePromptRequest(double? selectedVideoSeconds = null)
     {
         if (!CanGatherLlmPrompt || original is null || sourcePath is null || disposed)
-            throw new InvalidOperationException("The current media is not ready. Reopen Restoration after it finishes loading.");
-        if (expectedPath is not null && !string.Equals(sourcePath, expectedPath, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The current media changed. Reopen Restoration for the file you want to analyze.");
+            throw new InvalidOperationException("The current media is not ready. Try again after it finishes loading.");
         PausePlayback();
-        var request = new LlmPromptRequest
+        return new LlmPromptRequest
         {
             Path = sourcePath,
             MediaSummary = metadata,
@@ -2220,6 +2211,17 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             Loaded = loadedCorrection,
             Keyframes = correctionKeyframes.ToArray()
         };
+    }
+
+    /// <summary>
+    /// Gathers a color-correction prompt for the photo or selected video frame without copying it.
+    /// </summary>
+    internal async Task<LlmPromptResult> GatherLlmPromptAsync(string additionalDetails = "", CancellationToken token = default,
+        string? expectedPath = null, double? selectedVideoSeconds = null)
+    {
+        if (expectedPath is not null && !string.Equals(sourcePath, expectedPath, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The current media changed. Reopen Restoration for the file you want to analyze.");
+        var request = CapturePromptRequest(selectedVideoSeconds);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         llmPromptCancellation = cancellation;
         IsBusy = true;
@@ -2298,6 +2300,17 @@ public sealed partial class EditorViewModel : INotifyPropertyChanged, IDisposabl
             if (Math.Abs(correctionKeyframes[i].Seconds - seconds) < 0.000001)
                 return i;
         return -1;
+    }
+
+    private bool InRetainedRange(CorrectionKeyframe keyframe) =>
+        keyframe.Seconds >= VideoMinimum - VideoFrameStep / 2 && keyframe.Seconds <= VideoMaximum + VideoFrameStep / 2;
+
+    private void ReplaceRetainedKeyframes(IEnumerable<CorrectionKeyframe> keys)
+    {
+        var replacement = correctionKeyframes.Where(key => !InRetainedRange(key)).Concat(keys)
+            .OrderBy(key => key.Seconds).ToArray();
+        RebuildCorrectionTimeline(replacement);
+        ApplyCorrectionTimeline(framePosition);
     }
 
     private void RebuildCorrectionTimeline(CorrectionKeyframe[] replacement)

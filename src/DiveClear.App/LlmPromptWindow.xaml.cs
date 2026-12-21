@@ -18,6 +18,8 @@ public partial class LlmPromptWindow : Window
     private bool loadingConnection;
     private string connectionWarning = "";
     private string currentFileName = "";
+    private EditorViewModel? editor;
+    private RestorationPlan? restoration;
     private Func<string, CancellationToken, Task<LlmPromptResult>>? buildPrompt;
     private int previewGeneration;
 
@@ -37,10 +39,11 @@ public partial class LlmPromptWindow : Window
     internal Task PreviewTask { get; private set; } = Task.CompletedTask;
 
     internal void ShowRequest(string fileName, System.Windows.Media.Imaging.BitmapSource? preview,
-        Func<string, CancellationToken, Task<LlmPromptResult>> builder)
+        Func<string, CancellationToken, Task<LlmPromptResult>> builder, EditorViewModel? editor = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         CancelRequest();
+        this.editor = editor;
         int generation = ++previewGeneration;
         buildPrompt = null;
         DetailsText.Text = "";
@@ -82,6 +85,7 @@ public partial class LlmPromptWindow : Window
         ArgumentNullException.ThrowIfNull(result);
         CancelRequest();
         previewGeneration++;
+        editor = null;
         buildPrompt = null;
         DisplayPrompt(result.Prompt);
         ClearResponse();
@@ -135,7 +139,7 @@ public partial class LlmPromptWindow : Window
         RequestButton.Content = use ? "Get Restoration Advice" : "Build prompt";
         RequestButton.ToolTip = use ? "Send the complete restoration prompt and image/parade to this model (Enter)"
             : "Build and copy the complete prompt and images with your details, without calling an LLM (Enter)";
-        ResponseLabel.Visibility = ResponsePanel.Visibility = use ? Visibility.Visible : Visibility.Collapsed;
+        ApplyButton.Visibility = ResponseLabel.Visibility = ResponsePanel.Visibility = use ? Visibility.Visible : Visibility.Collapsed;
         var copyVisibility = use ? Visibility.Collapsed : Visibility.Visible;
         CopyAllButton.Visibility = CopyTextButton.Visibility = CopyImageButton.Visibility = copyVisibility;
         ResponseRow.Height = use ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
@@ -162,6 +166,7 @@ public partial class LlmPromptWindow : Window
     {
         UseLlmChoice.IsEnabled = !pending && connection is not null;
         ClipboardChoice.IsEnabled = RequestButton.IsEnabled = !pending;
+        ApplyButton.IsEnabled = !pending && restoration is not null;
         RequestButton.Visibility = pending ? Visibility.Collapsed : Visibility.Visible;
         DetailsText.IsEnabled = !pending && buildPrompt is not null;
         CancelRequestButton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
@@ -183,6 +188,7 @@ public partial class LlmPromptWindow : Window
         bool send = connection is not null && UseLlmChoice.IsChecked == true;
         var selectedConnection = connection;
         var builder = buildPrompt;
+        var source = editor?.RestorationSource;
         string details = DetailsText.Text.Trim();
         using var cancellation = new CancellationTokenSource();
         requesting = cancellation;
@@ -217,6 +223,18 @@ public partial class LlmPromptWindow : Window
             UpdateResponseView();
             ResponseView.ScrollToHome();
             CopyStatus.Text = $"Restoration advice received from {provider}. No settings have been changed.";
+            if (editor is not null && source is not null)
+            {
+                try
+                {
+                    restoration = editor.ReadRestoration(response, source);
+                }
+                catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException or ArgumentException)
+                {
+                    string reason = ex is JsonException ? "The settings JSON is incomplete or invalid." : ex.Message;
+                    CopyStatus.Text = $"Advice received, but Apply is unavailable. {reason}";
+                }
+            }
         }
         catch (OperationCanceledException)
         {
@@ -237,6 +255,44 @@ public partial class LlmPromptWindow : Window
                 requesting = null;
                 SetPending(false);
                 SetCopyEnabled(Prompt is not null);
+            }
+        }
+    }
+
+    private async void Apply_Click(object sender, RoutedEventArgs e)
+    {
+        if (requesting is not null || editor is null || restoration is null || UseLlmChoice.IsChecked != true)
+            return;
+        using var cancellation = new CancellationTokenSource();
+        requesting = cancellation;
+        SetPending(true);
+        CopyStatus.Text = "Preparing corrections for review...";
+        try
+        {
+            var plan = await editor.PrepareRestorationAsync(restoration, cancellation.Token);
+            var review = new RestorationReviewWindow(currentFileName, plan) { Owner = this };
+            if (review.ShowDialog() != true)
+            {
+                CopyStatus.Text = "Review canceled. No settings have been changed.";
+                return;
+            }
+            cancellation.Token.ThrowIfCancellationRequested();
+            editor.ApplyRestoration(plan);
+            Close();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+            or ArgumentException or UnauthorizedAccessException or NotSupportedException or System.ComponentModel.Win32Exception)
+        {
+            if (ReferenceEquals(requesting, cancellation))
+                CopyStatus.Text = $"Could not apply restoration: {ex.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(requesting, cancellation))
+            {
+                requesting = null;
+                SetPending(false);
             }
         }
     }
@@ -280,6 +336,8 @@ public partial class LlmPromptWindow : Window
 
     private void ClearResponse()
     {
+        restoration = null;
+        ApplyButton.IsEnabled = false;
         ResponseText.Text = "";
         ResponseView.Document = MarineLifeResponse.CreateDocument("");
         RawResponseChoice.IsChecked = false;

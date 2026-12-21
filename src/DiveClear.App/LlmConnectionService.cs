@@ -98,27 +98,32 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
 
     internal Task<string> TestAsync(LlmProvider provider, LlmConnectionProfile profile, string prompt, CancellationToken token,
         bool includeImage = false) =>
-        SendAsync(provider, profile, prompt, includeImage ? TestImage.Value : null, token, "image/png");
+        SendAsync(provider, profile, prompt, includeImage ? [TestImage.Value] : [], token, "image/png");
 
     internal Task<string> IdentifyAsync(LlmProvider provider, LlmConnectionProfile profile, IdentifyPrompt prompt, CancellationToken token) =>
-        SendAsync(provider, profile, prompt.Markdown, prompt.ImageJpeg, token);
+        SendAsync(provider, profile, prompt.Markdown, [prompt.ImageJpeg], token);
+
+    internal Task<string> CritiqueAsync(LlmProvider provider, LlmConnectionProfile profile, string prompt,
+        CritiquePrompt media, IProgress<int> upload, CancellationToken token) =>
+        SendAsync(provider, profile, prompt, media.Frames.Select(frame => frame.Jpeg).ToArray(), token, upload: upload);
 
     internal Task<string> RestoreAsync(LlmProvider provider, LlmConnectionProfile profile, LlmPrompt prompt, CancellationToken token)
     {
         byte[] image = LlmPromptService.Encode(new JpegBitmapEncoder { QualityLevel = 92 },
             new FormatConvertedBitmap(prompt.Composite, PixelFormats.Bgr24, null, 0));
-        return SendAsync(provider, profile, prompt.Markdown, image, token);
+        return SendAsync(provider, profile, prompt.Markdown, [image], token);
     }
 
-    private async Task<string> SendAsync(LlmProvider provider, LlmConnectionProfile profile, string prompt, byte[]? image,
-        CancellationToken token, string imageMimeType = "image/jpeg")
+    private async Task<string> SendAsync(LlmProvider provider, LlmConnectionProfile profile, string prompt, byte[][] images,
+        CancellationToken token, string imageMimeType = "image/jpeg", IProgress<int>? upload = null)
     {
         var endpoint = profile.Validate(provider, requireKey: true);
         if (string.IsNullOrWhiteSpace(prompt))
             throw new ArgumentException("Enter a test message.");
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(image is null ? TextTimeout : ImageTimeout);
+        bool textOnly = images.Length == 0;
+        limit.CancelAfter(textOnly ? TextTimeout : ImageTimeout);
         string key;
         try
         {
@@ -134,29 +139,28 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
             throw new InvalidOperationException("Could not read your provider credentials. Open Configure and sign in again.");
         }
         bool chatPlan = profile.Account is not null && provider == LlmProvider.OpenAI;
-        string? imageData = image is null ? null : Convert.ToBase64String(image);
         switch (provider)
         {
             case LlmProvider.OpenAI:
             case LlmProvider.xAI:
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-                object input = imageData is null ? prompt : new[]
+                object input = textOnly ? prompt : new[]
                 {
                     new
                     {
                         role = "user",
-                        content = new object[]
-                        {
+                        content = (object[])
+                        [
                             new { type = "input_text", text = prompt },
-                            new { type = "input_image", image_url = $"data:{imageMimeType};base64,{imageData}", detail = "high" }
-                        }
+                            .. images.Select(image => new { type = "input_image", image_url = $"data:{imageMimeType};base64,{Convert.ToBase64String(image)}", detail = "high" })
+                        ]
                     }
                 };
-                if (chatPlan && imageData is null)
+                if (chatPlan && textOnly)
                     input = new[] { new { role = "user", content = prompt } };
                 request.Content = chatPlan
                     ? JsonContent.Create(new { model = profile.Model.Trim(), input, store = false, stream = true })
-                    : JsonContent.Create(new { model = profile.Model.Trim(), input, max_output_tokens = image is null ? 2048 : 16384, store = false });
+                    : JsonContent.Create(new { model = profile.Model.Trim(), input, max_output_tokens = textOnly ? 2048 : 16384, store = false });
                 break;
             case LlmProvider.Claude:
                 if (profile.Account is null)
@@ -167,17 +171,17 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
                 request.Content = JsonContent.Create(new
                 {
                     model = profile.Model.Trim(),
-                    max_tokens = image is null ? 1024 : 8192,
+                    max_tokens = textOnly ? 1024 : 8192,
                     messages = new[]
                     {
                         new
                         {
                             role = "user",
-                            content = imageData is null ? (object)prompt : new object[]
-                            {
-                                new { type = "image", source = new { type = "base64", media_type = imageMimeType, data = imageData } },
+                            content = textOnly ? (object)prompt : (object[])
+                            [
+                                .. images.Select(image => new { type = "image", source = new { type = "base64", media_type = imageMimeType, data = image } }),
                                 new { type = "text", text = prompt }
-                            }
+                            ]
                         }
                     }
                 });
@@ -190,23 +194,23 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                     request.Headers.Add("x-goog-user-project", profile.Account.Gemini!.ProjectId);
                 }
-                object geminiInput = imageData is null ? prompt : new[]
+                object geminiInput = textOnly ? prompt : new[]
                 {
                     new
                     {
                         type = "user_input",
-                        content = new object[]
-                        {
+                        content = (object[])
+                        [
                             new { type = "text", text = prompt },
-                            new { type = "image", data = imageData, mime_type = imageMimeType }
-                        }
+                            .. images.Select(image => new { type = "image", data = image, mime_type = imageMimeType })
+                        ]
                     }
                 };
                 request.Content = JsonContent.Create(new
                 {
                     model = profile.Model.Trim(),
                     input = geminiInput,
-                    generation_config = new { max_output_tokens = image is null ? 2048 : 16384 },
+                    generation_config = new { max_output_tokens = textOnly ? 2048 : 16384 },
                     store = false
                 });
                 break;
@@ -217,13 +221,20 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
         HttpStatusCode? receivedStatus = null;
         try
         {
+            if (upload is not null)
+            {
+                using var jsonContent = request.Content;
+                byte[] bytes = await jsonContent.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false);
+                request.Content = new UploadContent(bytes, upload);
+                request.Content.Headers.ContentType = jsonContent.Headers.ContentType;
+            }
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
             receivedStatus = response.StatusCode;
             if (chatPlan && response.IsSuccessStatusCode)
                 return Redact(await ChatGptSignIn.ReadReplyAsync(response.Content, limit.Token), key);
 
             // Gemini image models can interleave the text we need with a multi-megabyte inline image.
-            bool allowImageReply = provider == LlmProvider.Gemini && image is not null && response.IsSuccessStatusCode;
+            bool allowImageReply = provider == LlmProvider.Gemini && !textOnly && response.IsSuccessStatusCode;
             int replyLimitMiB = allowImageReply ? 16 : 1;
             try
             {
@@ -330,7 +341,7 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new TimeoutException(image is null
+            throw new TimeoutException(textOnly
                 ? "The LLM did not respond within the connection timeout. Check the URI and try again."
                 : "The LLM did not finish its reply within 5 minutes. Try again, or choose a faster model in Configure > LLM.");
         }
@@ -345,6 +356,30 @@ internal sealed partial class LlmConnectionService(HttpClient? client = null, st
             throw new InvalidOperationException(receivedStatus is { } status
                 ? $"HTTP {(int)status}: {provider} responded, but its reply could not be read ({reason})."
                 : $"No HTTP response was received from {provider} ({reason}).", ex);
+        }
+    }
+
+    private sealed class UploadContent(byte[] bytes, IProgress<int> progress) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length)
+        {
+            length = bytes.Length;
+            return true;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken token)
+        {
+            int sent = 0;
+            while (sent < bytes.Length)
+            {
+                int count = Math.Min(64 * 1024, bytes.Length - sent);
+                await stream.WriteAsync(bytes.AsMemory(sent, count), token).ConfigureAwait(false);
+                sent += count;
+                progress.Report((int)(sent * 100L / bytes.Length));
+            }
         }
     }
 

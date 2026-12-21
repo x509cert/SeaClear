@@ -330,7 +330,7 @@ internal static class LlmPromptService
         context.DrawText(text, new Point(badge.Left + padX, badge.Top + padY));
     }
 
-    private static BitmapSource Render(Visual visual, int width, int height)
+    internal static BitmapSource Render(Visual visual, int width, int height)
     {
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);

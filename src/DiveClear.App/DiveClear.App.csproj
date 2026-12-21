@@ -8,6 +8,7 @@
     <EmbeddedResource Include="Shaders\ColorCorrection.hlsl" LogicalName="SeaClear.ColorCorrection.hlsl" />
     <Content Include="LlmPrompt.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="MarineLifePrompt.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="UnderwaterCritique.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="PhotoRebalancePrompt.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Help\*.png;Help\*.jpg;Help\*.jpeg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

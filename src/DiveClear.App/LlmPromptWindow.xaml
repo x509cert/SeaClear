@@ -108,7 +108,7 @@
                 </Grid>
             </Grid>
         </Grid>
-        <WrapPanel Grid.Row="3" HorizontalAlignment="Right" Margin="0,12,0,0">
+        <WrapPanel Grid.Row="3" HorizontalAlignment="Right" Margin="0,8,0,0">
             <Button x:Name="CopyAllButton" Content="Copy Prompt (All)" Click="CopyAll_Click" Margin="0,0,8,0"
                     ToolTip="Copy the text, the formatted prompt with images A and B, and the combined picture"
                     AutomationProperties.AutomationId="LlmPromptCopyAll"/>
@@ -117,6 +117,10 @@
             <Button x:Name="CopyImageButton" Content="Copy Prompt (Image)" Click="CopyImage_Click" Margin="0,0,8,0"
                     ToolTip="Copy only the combined picture of image A and its RGB parade (image B)"
                     AutomationProperties.AutomationId="LlmPromptCopyImage"/>
+            <Button x:Name="ApplyButton" Content="Apply" Click="Apply_Click" Margin="0,0,8,0" MinWidth="88"
+                    Background="{StaticResource AccentBrush}" Foreground="#10252B" IsEnabled="False"
+                    ToolTip="Review the proposed corrections before applying them"
+                    AutomationProperties.AutomationId="RestorationApply"/>
             <Button Content="Close" Click="Close_Click"/>
         </WrapPanel>
     </Grid>
