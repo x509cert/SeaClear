@@ -27,6 +27,44 @@ internal static partial class Program
             Check(Math.Abs(result.DurationSeconds - trimmed.EditedDurationSeconds) <= 1 / video.FrameRate,
                 "The variable-rate export did not preserve the selected duration.");
         });
+        foreach (var (extension, videoOffset) in new[] { ("mp4", 0.0), ("mp4", 0.1), ("mp4", -0.3), ("mts", 0.0), ("mts", 0.1), ("mts", -0.3) })
+            await TestAsync($"Exported sound stays with the picture for {extension} video starting {videoOffset:0.0} s after its audio", async () =>
+            {
+                string source = Path.Combine(TemporaryDirectory, $"sync-{videoOffset:0.0}.{extension}");
+                // The picture turns white and the tone starts at the same moment in the source.
+                await RunVideoToolAsync("ffmpeg", ["-v", "error",
+                    "-itsoffset", FormattableString.Invariant($"{Math.Max(0, videoOffset)}"), "-f", "lavfi", "-i",
+                    "color=black:size=64x48:rate=30:duration=2,drawbox=color=white:t=fill:enable='gte(t,0.99)'",
+                    "-itsoffset", FormattableString.Invariant($"{Math.Max(0, -videoOffset)}"), "-f", "lavfi", "-i",
+                    FormattableString.Invariant($"aevalsrc=if(gte(t\\,{1 + videoOffset})\\,0.5*sin(2*PI*1000*t)\\,0):s=48000:d={2 + videoOffset}"),
+                    "-c:v", "libx264", "-g", "15", "-pix_fmt", "yuv420p", "-c:a", "aac", source]);
+                var video = await VideoService.ProbeAsync(source);
+                double beforeFlash = video.VideoOffsetSeconds + 0.9;
+                Check((await VideoService.ReadFrameAsync(video, beforeFlash, true)).Pixels[0] < 64,
+                    "The preview skipped ahead of the requested position.");
+                await foreach (var (frame, _) in VideoService.ReadPlaybackAsync(video, beforeFlash))
+                {
+                    Check(frame.Pixels[0] < 64, "Playback skipped ahead of the requested position.");
+                    break;
+                }
+                foreach (var format in new[] { VideoExportFormat.H264, VideoExportFormat.Lossless })
+                    foreach (double trim in new[] { 0, 0.05, 0.5, 0.8 })
+                    {
+                        string output = Path.Combine(TemporaryDirectory, $"sync-{extension}-{videoOffset:0.0}-{format}-{trim:0.0}.mp4");
+                        await VideoService.ExportAsync(video with { TrimStartSeconds = trim }, output, CorrectionSettings.Neutral,
+                            options: new(false, false, format));
+                        string pictures = output + ".gray", sound = output + ".pcm";
+                        await RunVideoToolAsync("ffmpeg", ["-v", "error", "-i", output,
+                            "-map", "0:v:0", "-vf", "scale=1:1", "-pix_fmt", "gray", "-f", "rawvideo", pictures,
+                            "-map", "0:a:0", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "48000", "-f", "s16le", sound]);
+                        double flash = Array.FindIndex(File.ReadAllBytes(pictures), level => level > 128) / 30.0;
+                        byte[] samples = File.ReadAllBytes(sound);
+                        double tone = Enumerable.Range(0, samples.Length / 2)
+                            .First(i => Math.Abs((int)BitConverter.ToInt16(samples, i * 2)) > 3000) / 48000.0;
+                        Check(flash > 0 && Math.Abs(flash - tone) < 0.034,
+                            $"{format} trimmed at {trim}: the picture changed at {flash:0.000} s but its sound started at {tone:0.000} s.");
+                    }
+            });
         await TestAsync("A readable but truncated video cannot replace a complete export", async () =>
         {
             string source = Path.Combine(TemporaryDirectory, "short-decode.mkv");

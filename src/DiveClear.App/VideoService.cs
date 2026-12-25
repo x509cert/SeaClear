@@ -25,6 +25,16 @@ public sealed record VideoInfo(string Path, int Width, int Height, double Durati
     public double EndSeconds => TrimEndSeconds ?? DurationSeconds;
     public double EditedDurationSeconds => EndSeconds - TrimStartSeconds;
     public bool IsTrimmed => TrimStartSeconds > 0 || EndSeconds < DurationSeconds;
+    /// <summary>MTS files have no index, so FFmpeg seeks to a position and starts at the next keyframe, which can be late.</summary>
+    internal bool SeeksPastPosition { get; init; }
+    /// <summary>How long after the start of the file its first video frame is shown.</summary>
+    internal double VideoOffsetSeconds { get; init; }
+    /// <summary>
+    /// Where to start reading audio for an export. Exported video starts at its first frame, so sound recorded before a
+    /// late-starting picture is skipped. Smaller offsets are left alone; 0.95 allows for containers that round to 1 ms.
+    /// </summary>
+    internal double AudioStartSeconds => VideoOffsetSeconds * FrameRate >= 0.95
+        ? Math.Max(TrimStartSeconds, VideoOffsetSeconds) : TrimStartSeconds;
     public double LastFrameSeconds => Math.Max(TrimStartSeconds, EndSeconds - 1 / FrameRate);
     public string RateText => FrameRate.ToString("0.########", CultureInfo.InvariantCulture);
     public double PlaybackRate => Math.Min(30, FrameRate);
@@ -73,6 +83,8 @@ public sealed record VideoInfo(string Path, int Width, int Height, double Durati
 
 public static partial class VideoService
 {
+    // Cameras usually write MTS keyframes about every second; exports also cover encoders with intervals of 250 frames.
+    private const double PreviewSeekLead = 2, ExportSeekLead = 15;
     private static string? lastCleanupWarning;
     internal static string? LastCleanupWarning => Volatile.Read(ref lastCleanupWarning);
 
@@ -127,7 +139,7 @@ public static partial class VideoService
         arguments.AddRange(
         [
             "-select_streams", "v:0", "-show_entries",
-            "stream=width,height,avg_frame_rate,duration,nb_frames,codec_name,pix_fmt,sample_aspect_ratio,color_transfer:stream_side_data=rotation:format=duration:format_tags=comment,creation_time",
+            "stream=width,height,avg_frame_rate,duration,nb_frames,codec_name,pix_fmt,sample_aspect_ratio,color_transfer,start_time:stream_side_data=rotation:format=duration,start_time,format_name:format_tags=comment,creation_time",
             "-of", "json", "-i", path
         ]);
         using var process = Start("ffprobe", arguments, background: background);
@@ -179,6 +191,8 @@ public static partial class VideoService
                 CaptureTime = created,
                 Codec = Text(stream, "codec_name"),
                 PixelFormat = Text(stream, "pix_fmt"),
+                VideoOffsetSeconds = StartOffset(root, stream),
+                SeeksPastPosition = IsTransportStream(root),
                 FrameCount = long.TryParse(Text(stream, "nb_frames"), out long frames) && frames > 0 ? frames : null
             };
         }
@@ -345,14 +359,15 @@ public static partial class VideoService
         // With only keyframes decoded, the first frame output is the first keyframe at or after the position.
         if (keyframeOnly)
             arguments.AddRange(["-skip_frame", "nokey"]);
-        arguments.AddRange(["-ss", Seconds(seconds), "-i", video.Path]);
+        var seek = SeekVideo(video, seconds, keyframeOnly ? 0 : PreviewSeekLead);
+        arguments.AddRange(["-ss", seek.Position, "-i", video.Path]);
         // A keyframe beyond a trimmed range must not be shown; a normal read is already clamped to that range.
         if (keyframeOnly && video.IsTrimmed)
             arguments.AddRange(["-t", Seconds(Math.Max(0, video.EndSeconds - seconds))]);
         arguments.AddRange(
         [
             "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn",
-            "-vf", $"scale={width}:{height},setsar=1"
+            "-vf", $"{seek.Filter}scale={width}:{height},setsar=1"
         ]);
         if (background)
             arguments.AddRange(["-threads", "1"]);
@@ -604,13 +619,14 @@ public static partial class VideoService
         List<string> arguments = ["-v", "error", "-nostdin", "-y"];
         if (hardware)
             arguments.AddRange(HardwareDecodingArguments);
-        arguments.AddRange(["-ss", Seconds(seconds), "-i", video.Path]);
+        var seek = SeekVideo(video, seconds, PreviewSeekLead);
+        arguments.AddRange(["-ss", seek.Position, "-i", video.Path]);
         if (video.IsTrimmed)
             arguments.AddRange(["-t", Seconds(video.EndSeconds - seconds)]);
         arguments.AddRange(
         [
             "-map", "0:v:0", "-an", "-sn", "-dn",
-            "-vf", $"{DecodedFormat(video, hardware)}setpts=PTS-STARTPTS,fps={rate}{(video.IsTrimmed ? ":eof_action=pass" : "")},scale={width}:{height},setsar=1",
+            "-vf", $"{DecodedFormat(video, hardware)}{seek.Filter}setpts=PTS-STARTPTS,fps={rate}{(video.IsTrimmed ? ":eof_action=pass" : "")},scale={width}:{height},setsar=1",
             "-pix_fmt", "bgra", "-f", "rawvideo", pipe.Url
         ]);
         using var process = Start("ffmpeg", arguments);
@@ -697,7 +713,7 @@ public static partial class VideoService
 
     private sealed class VideoEncoderException(string message) : IOException(message);
     private sealed record AudioExport(string Codec, int SampleRate, int Channels, string Layout, double DurationSeconds,
-        string CodecName, double StartSeconds);
+        string CodecName, double StartSeconds, bool DurationIsMinimum);
 
     private sealed class ExportPipe : IDisposable
     {
@@ -832,11 +848,12 @@ public static partial class VideoService
         List<string> decoding = ["-v", "error", "-nostdin", "-y"];
         if (hardwareDecode)
             decoding.AddRange(HardwareDecodingArguments);
+        var seek = SeekVideo(video, video.TrimStartSeconds, ExportSeekLead);
         decoding.AddRange(
         [
-            "-ss", Seconds(video.TrimStartSeconds), "-i", video.Path,
+            "-ss", seek.Position, "-i", video.Path,
             "-t", Seconds(video.EditedDurationSeconds), "-map", "0:v:0", "-an", "-sn", "-dn",
-            "-vf", $"{DecodedFormat(video, hardwareDecode)}setpts=PTS-STARTPTS,fps={video.RateText},scale={video.Width}:{video.Height},setsar=1",
+            "-vf", $"{DecodedFormat(video, hardwareDecode)}{seek.Filter}setpts=PTS-STARTPTS,fps={video.RateText},scale={video.Width}:{video.Height},setsar=1",
             "-pix_fmt", "bgra", "-f", "rawvideo", decodedPipe.Url
         ]);
         using var decoder = Start("ffmpeg", decoding);
@@ -854,9 +871,15 @@ public static partial class VideoService
             List<string> encoding =
             [
                 "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pixel_format", "bgra",
-                "-video_size", $"{video.Width}x{video.Height}", "-framerate", video.RateText, "-i", encodingPipe.Url,
-                "-ss", Seconds(video.TrimStartSeconds), "-i", video.Path, "-map", "0:v:0", "-map", "1:a:0?", "-map_metadata", "-1"
+                "-video_size", $"{video.Width}x{video.Height}", "-framerate", video.RateText, "-i", encodingPipe.Url
             ];
+            // FFmpeg drops the silence before late-starting MTS audio, which would play the sound early; other formats keep it.
+            if (video.SeeksPastPosition && audio is not null && audio.StartSeconds > video.AudioStartSeconds)
+                encoding.AddRange(["-itsoffset", Seconds(audio.StartSeconds - video.AudioStartSeconds)]);
+            encoding.AddRange(
+            [
+                "-ss", Seconds(video.AudioStartSeconds), "-i", video.Path, "-map", "0:v:0", "-map", "1:a:0?", "-map_metadata", "-1"
+            ]);
             encoding.AddRange(EncoderArguments(options.Format, encoderChoice, video.Width % 2 != 0 || video.Height % 2 != 0));
             encoding.AddRange(
             [
@@ -967,7 +990,7 @@ public static partial class VideoService
     {
         token.ThrowIfCancellationRequested();
         using var probe = Start("ffprobe",
-            ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_fmt,sample_rate,channels,channel_layout,duration,start_time,codec_name", "-of", "json", "-i", path]);
+            ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_fmt,sample_rate,channels,channel_layout,duration,start_time,codec_name:format=start_time,format_name", "-of", "json", "-i", path]);
         using var cancellation = token.Register(() => Stop(probe));
         var errors = ReadToEndOffPoolAsync(probe.StandardError);
         var output = ReadToEndOffPoolAsync(probe.StandardOutput);
@@ -998,7 +1021,9 @@ public static partial class VideoService
             if (layout.Length == 0 && channels <= 2)
                 layout = channels == 1 ? "mono" : "stereo";
             return new AudioExport(codec, rate, channels, layout, Number(Text(streams[0], "duration")),
-                Text(streams[0], "codec_name"), Number(Text(streams[0], "start_time")));
+                Text(streams[0], "codec_name"), StartOffset(document.RootElement, streams[0]),
+                // MTS durations leave out the last audio packet, which can hold several tenths of a second.
+                IsTransportStream(document.RootElement));
         }
         finally { await StopAsync(probe); }
     }
@@ -1122,6 +1147,26 @@ public static partial class VideoService
 
     private static string Text(JsonElement element, string name)
         => element.TryGetProperty(name, out var value) ? value.ToString() : "";
+    // FFmpeg's -ss counts from the start of the file, but ffprobe reports absolute times and MTS files rarely start at zero.
+    private static double StartOffset(JsonElement root, JsonElement stream)
+        => Number(Text(stream, "start_time"))
+            - (root.TryGetProperty("format", out var format) ? Number(Text(format, "start_time")) : 0);
+
+    private static bool IsTransportStream(JsonElement root)
+        => root.TryGetProperty("format", out var format) && Text(format, "format_name") == "mpegts";
+
+    /// <summary>
+    /// Where to seek so the first frame is the one at <paramref name="seconds"/>, and a filter that drops the frames before it.
+    /// <paramref name="lead"/> must cover the keyframe interval; a longer lead decodes more unused frames.
+    /// </summary>
+    private static (string Position, string Filter) SeekVideo(VideoInfo video, double seconds, double lead)
+    {
+        double position = video.SeeksPastPosition ? Math.Max(0, seconds - lead) : seconds;
+        // FFmpeg counts MTS time from the seek position or from the first video frame, whichever is later.
+        double skipped = video.SeeksPastPosition ? seconds - Math.Max(position, video.VideoOffsetSeconds) : 0;
+        return (Seconds(position), skipped > 0 ? $"trim=start={Seconds(skipped)},setpts=PTS-{Seconds(skipped)}/TB," : "");
+    }
+
     private static double Number(string value)
         => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double result) ? result : 0;
     private static double Ratio(string text, char separator)

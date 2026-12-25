@@ -39,9 +39,11 @@ public static partial class VideoService
                     throw new VideoEncoderException("Export metadata: the audio duration is invalid.");
                 if (sourceAudio!.DurationSeconds > 0)
                 {
-                    double expectedDuration = Math.Max(0, Math.Min(sourceAudio.StartSeconds + sourceAudio.DurationSeconds, video.EndSeconds)
-                        - Math.Max(sourceAudio.StartSeconds, video.TrimStartSeconds));
-                    if (Math.Abs(audio.DurationSeconds - expectedDuration) > 0.1)
+                    double start = video.AudioStartSeconds, end = start + video.EditedDurationSeconds;
+                    double expectedDuration = Math.Max(0, Math.Min(sourceAudio.StartSeconds + sourceAudio.DurationSeconds, end)
+                        - Math.Max(sourceAudio.StartSeconds, start));
+                    if (audio.DurationSeconds < expectedDuration - 0.1
+                        || !sourceAudio.DurationIsMinimum && audio.DurationSeconds > expectedDuration + 0.1)
                         throw new VideoEncoderException("Export metadata: the audio duration does not match the retained source.");
                 }
             }

@@ -79,11 +79,16 @@ public static class RecycleBinService
         {
             var id = typeof(IShellItem).GUID;
             Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(path, IntPtr.Zero, ref id, out item));
-            // RECYCLEONDELETE forbids permanent deletion; EARLYFAILURE reports unsupported locations.
+            // RECYCLEONDELETE requests recycling but still deletes permanently where there is no Recycle Bin, such as
+            // network folders. The sink refuses those deletions.
             operation.SetOperationFlags(0x00080000 | 0x00100000 | 0x20000000 | 0x00000400 | 0x00000004 | 0x00000010 | 0x00002000);
             var sink = new OperationSink();
             operation.DeleteItem(item, sink);
-            operation.PerformOperations();
+            try { operation.PerformOperations(); }
+            catch (Exception ex) when (sink.RefusedPermanentDelete)
+            {
+                throw new IOException("Windows has no Recycle Bin for this location. The original was kept.", ex);
+            }
             operation.GetAnyOperationsAborted(out bool aborted);
             if (aborted || File.Exists(path))
                 throw new IOException("The file could not be moved to the Recycle Bin. The original was kept.");
@@ -150,6 +155,7 @@ public static class RecycleBinService
     private sealed class OperationSink : IFileOperationProgressSink
     {
         public string? ResultPath { get; private set; }
+        public bool RefusedPermanentDelete { get; private set; }
 
         private void Capture(int result, IShellItem? item)
         {
@@ -170,7 +176,13 @@ public static class RecycleBinService
         public void PreCopyItem(uint flags, IShellItem item, IShellItem destination, string name) { }
         public void PostCopyItem(uint flags, IShellItem item, IShellItem destination, string name, int result, IShellItem? created)
             => Capture(result, created);
-        public void PreDeleteItem(uint flags, IShellItem item) { }
+        public void PreDeleteItem(uint flags, IShellItem item)
+        {
+            if ((flags & 0x80) != 0) // TSF_DELETE_RECYCLE_IF_POSSIBLE
+                return;
+            RefusedPermanentDelete = true;
+            Marshal.ThrowExceptionForHR(unchecked((int)0x80004004)); // E_ABORT stops the deletion.
+        }
         public void PostDeleteItem(uint flags, IShellItem item, int result, IShellItem? created) => Capture(result, created);
         public void PreNewItem(uint flags, IShellItem destination, string name) { }
         public void PostNewItem(uint flags, IShellItem destination, string name, string template, uint attributes, int result, IShellItem? created) { }

@@ -58,6 +58,20 @@ internal static partial class Program
             }
         });
 
+        string local = Path.Combine(TemporaryDirectory, "no-recycle-bin.png");
+        string share = $@"\\localhost\{local[0]}${local[2..]}";
+        await File.WriteAllBytesAsync(local, [7, 8, 9]);
+        // Windows has no Recycle Bin for network paths. The administrative share needs an administrator account.
+        if (File.Exists(share))
+            await TestAsync("A file in a location without a Recycle Bin is kept rather than permanently deleted", async () =>
+            {
+                await ThrowsAsync<IOException>(() => RecycleBinService.MoveAsync(share));
+                Check(File.Exists(local) && File.ReadAllBytes(local).SequenceEqual(new byte[] { 7, 8, 9 }),
+                    "Recycling permanently deleted a file that Windows could not recycle.");
+            });
+        else
+            Console.WriteLine("SKIP: The administrative share is unavailable, so recycling without a Recycle Bin was not checked.");
+
         await TestAsync("Recycled photos can be viewed without restoring them, and unavailable recycled files report a viewing error", async () =>
         {
             string path = CreateFixture("recycled-photo-view.png", 48, 32);
